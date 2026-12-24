@@ -333,6 +333,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['accept']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').personalAnalyticsQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personal']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personal']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personal']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'ingest.turns.store': {
     methods: ["POST"]
     pattern: '/api/v1/ingest/turns'

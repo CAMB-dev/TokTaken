@@ -10,6 +10,12 @@ import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_con
 import TelemetryManager from '#telemetry/telemetry_manager'
 import type {
   HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
@@ -68,6 +74,24 @@ class InMemoryTelemetryStore extends TelemetryStoreContract {
       totalTokens: 0,
       totalCostUsd: 0,
       avgLatencyMs: null,
+    }
+  }
+
+  async queryBreakdown(_query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    return []
+  }
+
+  async queryRecentTurns(_query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]> {
+    return []
+  }
+
+  async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    return {
+      deviceIds: [],
+      harnesses: [],
+      models: [],
+      requestTypes: [],
+      reasoningEfforts: [],
     }
   }
 

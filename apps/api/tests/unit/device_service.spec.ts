@@ -2,6 +2,12 @@ import { test } from '@japa/runner'
 import type {
   DeviceStatus,
   HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
@@ -182,6 +188,24 @@ class RecordingTelemetryStore extends TelemetryStoreContract {
       totalTokens: 0,
       totalCostUsd: 0,
       avgLatencyMs: null,
+    }
+  }
+
+  async queryBreakdown(_query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    return []
+  }
+
+  async queryRecentTurns(_query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]> {
+    return []
+  }
+
+  async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    return {
+      deviceIds: [],
+      harnesses: [],
+      models: [],
+      requestTypes: [],
+      reasoningEfforts: [],
     }
   }
 

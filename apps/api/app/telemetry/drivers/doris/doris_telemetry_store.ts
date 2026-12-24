@@ -3,6 +3,12 @@ import { TelemetryDriverNotImplementedException } from '#exceptions/telemetry_ex
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 import type {
   HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
@@ -18,8 +24,9 @@ import type {
  * - Write path (`ingestTurn`): Dual HTTP Stream Load (JSON / NDJSON batching) against `feHttpUrl`
  *   targeting partitioned `turnsTable` (`telemetry_turns`) and `requestsTable` (`telemetry_requests`)
  *   UNIQUE/DUPLICATE KEY tables, mapping `cache_write_by_ttl` to Doris `MAP<INT, BIGINT>` columns.
- * - Read path (`queryTimeSeries`, `querySummary`): MySQL-protocol pool against
- *   `mysqlHost:mysqlPort` using Doris analytical functions and rollups / materialized views.
+ * - Read path (`queryTimeSeries`, `querySummary`, `queryBreakdown`, `queryRecentTurns`,
+ *   `queryFilterValues`): MySQL-protocol pool against `mysqlHost:mysqlPort` using Doris
+ *   analytical functions and rollups / materialized views.
  */
 export default class DorisTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'doris' as const
@@ -38,6 +45,18 @@ export default class DorisTelemetryStore extends TelemetryStoreContract {
 
   async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
     throw new TelemetryDriverNotImplementedException(this.driverName, 'querySummary')
+  }
+
+  async queryBreakdown(_query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'queryBreakdown')
+  }
+
+  async queryRecentTurns(_query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'queryRecentTurns')
+  }
+
+  async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'queryFilterValues')
   }
 
   async healthCheck(): Promise<HealthDependencyStatus> {

@@ -1,5 +1,11 @@
 import type {
   HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
   TelemetryStoreDriverName,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
@@ -35,6 +41,21 @@ export abstract class TelemetryStoreContract {
    * Execute a summary KPI aggregation query over a time range.
    */
   abstract querySummary(query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics>
+
+  /**
+   * Execute a grouped breakdown aggregation across a single telemetry dimension.
+   */
+  abstract queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]>
+
+  /**
+   * Retrieve the most recent logical turns with their distinct models list.
+   */
+  abstract queryRecentTurns(query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]>
+
+  /**
+   * Retrieve distinct filterable dimension values observed in the requested time range.
+   */
+  abstract queryFilterValues(query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues>
 
   /**
    * Report connectivity and readiness of the backing telemetry store.

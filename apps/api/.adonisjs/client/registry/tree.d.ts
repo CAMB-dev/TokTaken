@@ -43,6 +43,9 @@ export interface ApiDefinition {
     show: typeof routes['invitations.show']
     accept: typeof routes['invitations.accept']
   }
+  analytics: {
+    personal: typeof routes['analytics.personal']
+  }
   ingest: {
     turns: {
       store: typeof routes['ingest.turns.store']

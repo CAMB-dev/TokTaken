@@ -101,6 +101,14 @@ router
 
     router
       .group(() => {
+        router.get('personal', [controllers.TelemetryAnalytics, 'personal']).as('personal')
+      })
+      .prefix('analytics')
+      .as('analytics')
+      .use(middleware.auth({ guards: ['web'] }))
+
+    router
+      .group(() => {
         router.post('turns', [controllers.TelemetryIngest, 'storeTurn']).as('turns.store')
       })
       .prefix('ingest')
