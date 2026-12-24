@@ -22,6 +22,7 @@
     "clean": "rm -rf build .adonisjs"
   },
   "imports": {
+    "#auth/*": "./app/auth/*.js",
     "#controllers/*": "./app/controllers/*.js",
     "#dtos/*": "./app/dtos/*.js",
     "#exceptions/*": "./app/exceptions/*.js",

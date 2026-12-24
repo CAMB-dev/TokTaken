@@ -6,8 +6,9 @@ import type { InferAuthenticators, InferAuthEvents, Authenticators } from '@adon
 const authConfig = defineConfig({
   /**
    * Default guard used when no guard is explicitly specified.
+   * Browser sessions use the `web` guard; PAT clients use the `api` guard.
    */
-  default: 'api',
+  default: 'web',
 
   guards: {
     /**

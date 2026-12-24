@@ -21,6 +21,18 @@ export default await Env.create(new URL('../', import.meta.url), {
   // App
   APP_KEY: Env.schema.secret(),
   APP_URL: Env.schema.string({ format: 'url', tld: false }),
+  WEB_APP_URL: Env.schema.string.optional(),
+
+  // Third-Party OAuth / OIDC Providers
+  GITHUB_CLIENT_ID: Env.schema.string.optional(),
+  GITHUB_CLIENT_SECRET: Env.schema.secret.optional(),
+  GITHUB_CALLBACK_URL: Env.schema.string.optional(),
+
+  LOGTO_ENDPOINT: Env.schema.string.optional(),
+  LOGTO_APP_ID: Env.schema.string.optional(),
+  LOGTO_APP_SECRET: Env.schema.secret.optional(),
+  LOGTO_CALLBACK_URL: Env.schema.string.optional(),
+  LOGTO_SCOPES: Env.schema.string.optional(),
 
   // Session
   SESSION_DRIVER: Env.schema.enum(['cookie', 'memory', 'database'] as const),

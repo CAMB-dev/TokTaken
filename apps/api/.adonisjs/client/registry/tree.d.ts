@@ -6,19 +6,15 @@ export interface ApiDefinition {
     show: typeof routes['health.show']
   }
   auth: {
-    newAccount: {
-      store: typeof routes['auth.new_account.store']
-    }
-    accessTokens: {
-      store: typeof routes['auth.access_tokens.store']
+    providers: typeof routes['auth.providers']
+    session: typeof routes['auth.session']
+    logout: typeof routes['auth.logout']
+    oauth: {
+      redirect: typeof routes['auth.oauth.redirect']
+      callback: typeof routes['auth.oauth.callback']
     }
   }
-  profile: {
-    profile: {
-      show: typeof routes['profile.profile.show']
-    }
-    accessTokens: {
-      destroy: typeof routes['profile.access_tokens.destroy']
-    }
+  account: {
+    profile: typeof routes['account.profile']
   }
 }

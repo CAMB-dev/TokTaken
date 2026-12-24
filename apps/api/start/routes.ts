@@ -24,19 +24,27 @@ router
 
     router
       .group(() => {
-        router.post('signup', [controllers.NewAccount, 'store'])
-        router.post('login', [controllers.AccessTokens, 'store'])
+        router.get('providers', [controllers.Auth, 'providers']).as('providers')
+        router.get('session', [controllers.Auth, 'session']).use(middleware.scope()).as('session')
+        router.post('logout', [controllers.Auth, 'logout']).as('logout')
+
+        router
+          .group(() => {
+            router.get(':provider/redirect', [controllers.Oauth, 'redirect']).as('redirect')
+            router.get(':provider/callback', [controllers.Oauth, 'callback']).as('callback')
+          })
+          .prefix('oauth')
+          .as('oauth')
       })
       .prefix('auth')
       .as('auth')
 
     router
       .group(() => {
-        router.get('profile', [controllers.Profile, 'show'])
-        router.post('logout', [controllers.AccessTokens, 'destroy'])
+        router.get('profile', [controllers.Profile, 'show']).as('profile')
       })
       .prefix('account')
-      .as('profile')
-      .use(middleware.auth())
+      .as('account')
+      .use([middleware.auth({ guards: ['web', 'api'] }), middleware.scope()])
   })
   .prefix('/api/v1')
