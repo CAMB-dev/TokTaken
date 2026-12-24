@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { OAuthProviderName } from '@toktaken/shared'
-import { ArrowLeft, Loader2, ShieldCheck } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import { useOAuthCallbackMutation } from '~/composables/mutations/useOAuthCallbackMutation'
 
@@ -89,7 +88,7 @@ onMounted(async () => {
     <div class="flex flex-col items-center text-center">
       <TokTakenLogoMark size="lg" />
       <div class="mt-6 flex items-center justify-center gap-2.5 text-primary">
-        <Loader2 class="size-5 animate-spin" />
+        <GoogleIcon name="progress_activity" :size="22" class="animate-spin" />
         <h1 class="text-lg font-semibold tracking-tight text-foreground">{{ statusHeading }}</h1>
       </div>
       <p class="mt-2.5 text-sm leading-relaxed text-muted-foreground">
@@ -104,12 +103,12 @@ onMounted(async () => {
         to="/login"
         class="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        <ArrowLeft class="size-3.5" />
+        <GoogleIcon name="arrow_back" :size="16" />
         <span>返回登录页</span>
       </NuxtLink>
 
       <span class="inline-flex items-center gap-1">
-        <ShieldCheck class="size-3.5 text-primary" />
+        <GoogleIcon name="verified_user" :size="15" class="text-primary" />
         <span>OAuth 安全校验中</span>
       </span>
     </div>

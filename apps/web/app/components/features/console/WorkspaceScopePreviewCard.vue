@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ArrowRight, Building2, User } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
@@ -17,8 +16,7 @@ const { activeScope, activeScopeLabel, organizationScopes, isOrganizationScope }
       <div class="flex items-center justify-between gap-3 rounded-2xl border border-border/75 bg-background/70 p-3.5">
         <div class="flex min-w-0 items-center gap-3">
           <span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-nav-blue text-nav-blue-foreground">
-            <Building2 v-if="isOrganizationScope" class="size-5" />
-            <User v-else class="size-5" />
+            <GoogleIcon :name="isOrganizationScope ? 'corporate_fare' : 'person'" :size="20" />
           </span>
           <div class="min-w-0">
             <p class="truncate text-sm font-medium text-foreground">{{ activeScopeLabel }}</p>
@@ -36,7 +34,7 @@ const { activeScope, activeScopeLabel, organizationScopes, isOrganizationScope }
         <Button as-child variant="outline" size="sm" class="rounded-full">
           <NuxtLink to="/organizations">
             <span>管理分析空间</span>
-            <ArrowRight class="size-3.5" />
+            <GoogleIcon name="arrow_forward" :size="16" />
           </NuxtLink>
         </Button>
       </div>

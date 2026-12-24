@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { MonitorSmartphone, Plus } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
@@ -35,7 +34,7 @@ const workflowSteps = [
         class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/60 px-6 py-10 text-center"
       >
         <span class="flex size-12 items-center justify-center rounded-full bg-nav-emerald text-nav-emerald-foreground">
-          <MonitorSmartphone class="size-6" />
+          <GoogleIcon name="devices" :size="24" />
         </span>
         <h3 class="mt-4 text-base font-medium text-foreground">尚未注册任何设备</h3>
         <p class="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
@@ -43,7 +42,7 @@ const workflowSteps = [
         </p>
         <div class="mt-5 flex items-center gap-2">
           <Button variant="outline" size="sm" class="rounded-full" disabled>
-            <Plus class="size-4" />
+            <GoogleIcon name="add" :size="18" />
             <span>注册新设备</span>
           </Button>
           <Badge variant="secondary" class="rounded-full text-[11px]">即将接入 CRUD</Badge>

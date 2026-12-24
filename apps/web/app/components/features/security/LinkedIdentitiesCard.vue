@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { LinkedIdentitySummary, OAuthProviderName } from '@toktaken/shared'
-import { LogOut, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import { Button } from '~/components/ui/button'
 import { useLogoutMutation } from '~/composables/mutations/useLogoutMutation'
@@ -43,7 +42,7 @@ const identityByProvider = computed(() => {
       <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-3 text-xs text-muted-foreground">
           <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-nav-sky text-nav-sky-foreground">
-            <ShieldCheck class="size-4" />
+            <GoogleIcon name="verified_user" :size="18" />
           </span>
           <p class="leading-relaxed">
             当前登录身份为 <strong class="font-medium text-foreground">{{ user?.displayName ?? 'TokTaken 用户' }}</strong>，退出后将立即撤销服务端会话并返回未登录首页。
@@ -57,7 +56,7 @@ const identityByProvider = computed(() => {
           :disabled="isLoggingOut"
           @click="logout()"
         >
-          <LogOut class="size-4" />
+          <GoogleIcon name="logout" :size="18" />
           <span>{{ isLoggingOut ? '正在退出…' : '退出当前登录' }}</span>
         </Button>
       </div>

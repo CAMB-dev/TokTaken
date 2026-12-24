@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { AuthProviderDescriptor } from '@toktaken/shared'
-import { ArrowLeft, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import { useOAuthRedirect } from '~/composables/mutations/useOAuthRedirect'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
@@ -63,12 +62,12 @@ function handleSelectProvider(provider: AuthProviderDescriptor) {
         to="/"
         class="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        <ArrowLeft class="size-3.5" />
+        <GoogleIcon name="arrow_back" :size="16" />
         <span>返回首页</span>
       </NuxtLink>
 
       <span class="inline-flex items-center gap-1">
-        <ShieldCheck class="size-3.5 text-primary" />
+        <GoogleIcon name="verified_user" :size="15" class="text-primary" />
         <span>HttpOnly 会话保护</span>
       </span>
     </div>

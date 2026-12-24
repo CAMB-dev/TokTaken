@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ArrowRight, MonitorSmartphone } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 
@@ -14,7 +13,7 @@ const supportedKinds = ['桌面电脑', 'Mac', '服务器', '虚拟机'] as cons
     <div class="space-y-4">
       <div class="flex items-start gap-3 rounded-2xl border border-border/75 bg-background/70 p-3.5">
         <span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-nav-emerald text-nav-emerald-foreground">
-          <MonitorSmartphone class="size-5" />
+          <GoogleIcon name="devices" :size="20" />
         </span>
         <div class="space-y-2">
           <p class="text-xs leading-relaxed text-muted-foreground">
@@ -37,7 +36,7 @@ const supportedKinds = ['桌面电脑', 'Mac', '服务器', '虚拟机'] as cons
         <Button as-child variant="outline" size="sm" class="rounded-full">
           <NuxtLink to="/devices">
             <span>管理设备与密钥</span>
-            <ArrowRight class="size-3.5" />
+            <GoogleIcon name="arrow_forward" :size="16" />
           </NuxtLink>
         </Button>
       </div>

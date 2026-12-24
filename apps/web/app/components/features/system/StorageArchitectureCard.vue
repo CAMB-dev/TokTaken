@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { RefreshCw } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
 import { useHealthQuery } from '~/composables/queries/useHealthQuery'
 
@@ -24,7 +23,7 @@ const { data, isFetching, refetch } = useHealthQuery()
       />
       <div class="flex justify-end pt-1">
         <Button variant="outline" size="sm" :disabled="isFetching" @click="refetch()">
-          <RefreshCw :class="['size-3.5', isFetching ? 'animate-spin' : '']" />
+          <GoogleIcon name="refresh" :size="16" :class="isFetching ? 'animate-spin' : ''" />
           <span>Refresh Status</span>
         </Button>
       </div>

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { AnalyticsScopeRef } from '@toktaken/shared'
-import { Building2, Check, ChevronDown, Settings2, User } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
 import {
   DropdownMenu,
@@ -31,14 +30,17 @@ function isCurrentScope(scope: AnalyticsScopeRef): boolean {
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
-        class="h-9 max-w-[190px] gap-2 rounded-full border-border/80 bg-card px-3.5 text-xs font-medium shadow-2xs hover:bg-card/80"
+        class="h-9 max-w-[180px] gap-1.5 rounded-full border border-border/70 bg-card/85 px-3 text-xs font-medium text-foreground shadow-none hover:bg-card"
       >
-        <Building2 v-if="isOrganizationScope" class="size-3.5 shrink-0 text-primary" />
-        <User v-else class="size-3.5 shrink-0 text-primary" />
+        <GoogleIcon
+          :name="isOrganizationScope ? 'corporate_fare' : 'person'"
+          :size="16"
+          class="text-primary"
+        />
         <span class="truncate">{{ activeScopeLabel }}</span>
-        <ChevronDown class="size-3.5 shrink-0 text-muted-foreground" />
+        <GoogleIcon name="keyboard_arrow_down" :size="16" class="text-muted-foreground" />
       </Button>
     </DropdownMenuTrigger>
 
@@ -53,12 +55,12 @@ function isCurrentScope(scope: AnalyticsScopeRef): boolean {
           class="cursor-pointer rounded-xl px-2.5 py-2"
           @click="selectScope(personalScope)"
         >
-          <User class="size-4 text-muted-foreground" />
+          <GoogleIcon name="person" :size="18" class="text-muted-foreground" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-medium">个人空间</p>
             <p class="truncate text-[11px] text-muted-foreground">{{ personalScope.slug }}</p>
           </div>
-          <Check v-if="isCurrentScope(personalScope)" class="size-4 text-primary" />
+          <GoogleIcon v-if="isCurrentScope(personalScope)" name="check" :size="18" class="text-primary" />
         </DropdownMenuItem>
 
         <DropdownMenuItem
@@ -67,12 +69,12 @@ function isCurrentScope(scope: AnalyticsScopeRef): boolean {
           class="cursor-pointer rounded-xl px-2.5 py-2"
           @click="selectScope(org)"
         >
-          <Building2 class="size-4 text-muted-foreground" />
+          <GoogleIcon name="corporate_fare" :size="18" class="text-muted-foreground" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-medium">{{ org.name }}</p>
             <p class="truncate text-[11px] text-muted-foreground">组织 · {{ org.role ?? 'member' }}</p>
           </div>
-          <Check v-if="isCurrentScope(org)" class="size-4 text-primary" />
+          <GoogleIcon v-if="isCurrentScope(org)" name="check" :size="18" class="text-primary" />
         </DropdownMenuItem>
 
         <div
@@ -87,7 +89,7 @@ function isCurrentScope(scope: AnalyticsScopeRef): boolean {
 
       <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">
         <NuxtLink to="/organizations" class="flex items-center gap-2">
-          <Settings2 class="size-4 text-muted-foreground" />
+          <GoogleIcon name="tune" :size="18" class="text-muted-foreground" />
           <span>管理个人与组织</span>
         </NuxtLink>
       </DropdownMenuItem>

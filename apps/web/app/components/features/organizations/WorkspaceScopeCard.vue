@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { AnalyticsScopeRef } from '@toktaken/shared'
-import { Building2, Check, User } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { cn } from '~/lib/utils'
@@ -49,8 +48,10 @@ const roleLabels: Record<string, string> = {
           )
         "
       >
-        <Building2 v-if="props.scope.type === 'organization'" class="size-5" />
-        <User v-else class="size-5" />
+        <GoogleIcon
+          :name="props.scope.type === 'organization' ? 'corporate_fare' : 'person'"
+          :size="20"
+        />
       </span>
 
       <div class="min-w-0 space-y-0.5">
@@ -80,7 +81,7 @@ const roleLabels: Record<string, string> = {
         v-if="props.active"
         class="gap-1 rounded-full bg-sidebar-primary px-3 py-1 text-xs text-sidebar-primary-foreground"
       >
-        <Check class="size-3.5" />
+        <GoogleIcon name="check" :size="15" />
         <span>当前空间</span>
       </Badge>
       <Button

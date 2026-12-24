@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { AnalyticsScopeRef } from '@toktaken/shared'
-import { Building2, Plus } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
@@ -45,7 +44,7 @@ function isCurrent(scope: AnalyticsScopeRef): boolean {
         class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/60 px-6 py-10 text-center"
       >
         <span class="flex size-12 items-center justify-center rounded-full bg-nav-indigo text-nav-indigo-foreground">
-          <Building2 class="size-6" />
+          <GoogleIcon name="corporate_fare" :size="24" />
         </span>
         <h3 class="mt-4 text-base font-medium text-foreground">暂无所属组织</h3>
         <p class="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
@@ -53,7 +52,7 @@ function isCurrent(scope: AnalyticsScopeRef): boolean {
         </p>
         <div class="mt-5 flex items-center gap-2">
           <Button variant="outline" size="sm" class="rounded-full" disabled>
-            <Plus class="size-4" />
+            <GoogleIcon name="add" :size="18" />
             <span>创建组织</span>
           </Button>
           <Badge variant="secondary" class="rounded-full text-[11px]">即将推出</Badge>

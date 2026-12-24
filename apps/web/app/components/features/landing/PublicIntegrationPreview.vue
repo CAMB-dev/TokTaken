@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ArrowRight } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
 
 const steps = [
@@ -34,7 +33,7 @@ const steps = [
         <Button as-child variant="outline" class="w-fit rounded-full">
           <NuxtLink to="/login">
             <span>前往登录</span>
-            <ArrowRight class="size-4" />
+            <GoogleIcon name="arrow_forward" :size="16" />
           </NuxtLink>
         </Button>
       </div>

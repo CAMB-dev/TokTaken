@@ -30,7 +30,7 @@ const pastelToneClasses: Record<NavBadgeTone, string> = {
 
 const iconCircleClass = computed(() => {
   if (props.active) {
-    return 'bg-sidebar-primary text-sidebar-primary-foreground shadow-2xs'
+    return 'bg-sidebar-primary text-sidebar-primary-foreground'
   }
   return pastelToneClasses[props.item.tone]
 })
@@ -42,18 +42,22 @@ const iconCircleClass = computed(() => {
     :to="item.to"
     :class="
       cn(
-        'group flex items-center gap-3 rounded-full py-1.5 pr-4 pl-1.5 text-sm transition-colors',
+        'group flex w-fit max-w-full items-center gap-3.5 rounded-full p-1.5 text-[14px] leading-5 font-medium transition-colors',
         active
-          ? 'w-fit max-w-full bg-sidebar-accent pr-5 font-medium text-sidebar-accent-foreground'
-          : 'w-full text-sidebar-foreground hover:bg-foreground/[0.045]'
+          ? 'bg-sidebar-accent pr-5 text-sidebar-accent-foreground'
+          : 'pr-4 text-sidebar-foreground hover:bg-foreground/[0.06]'
       )
     "
     @click="emit('navigate')"
   >
     <span
-      :class="cn('flex size-9 shrink-0 items-center justify-center rounded-full transition-colors', iconCircleClass)"
+      :class="cn('flex size-10 shrink-0 items-center justify-center rounded-full transition-colors', iconCircleClass)"
     >
-      <component :is="item.icon" class="size-[18px]" />
+      <GoogleIcon
+        :name="item.icon"
+        :size="20"
+        :filled="active || Boolean(item.filled)"
+      />
     </span>
     <span class="truncate">{{ item.label }}</span>
   </NuxtLink>
@@ -61,17 +65,19 @@ const iconCircleClass = computed(() => {
   <div
     v-else
     aria-disabled="true"
-    class="group flex w-full cursor-not-allowed items-center justify-between gap-2 rounded-full py-1.5 pr-3 pl-1.5 text-sm text-sidebar-foreground/65"
+    class="group flex w-full cursor-not-allowed items-center justify-between gap-2 rounded-full p-1.5 pr-3 text-[14px] leading-5 font-medium text-sidebar-foreground"
   >
-    <span class="flex min-w-0 items-center gap-3">
+    <span class="flex min-w-0 items-center gap-3.5">
       <span
-        :class="cn('flex size-9 shrink-0 items-center justify-center rounded-full opacity-85', iconCircleClass)"
+        :class="cn('flex size-10 shrink-0 items-center justify-center rounded-full', iconCircleClass)"
       >
-        <component :is="item.icon" class="size-[18px]" />
+        <GoogleIcon :name="item.icon" :size="20" :filled="Boolean(item.filled)" />
       </span>
       <span class="truncate">{{ item.label }}</span>
     </span>
-    <span class="shrink-0 text-[10px] text-muted-foreground/70 opacity-0 transition-opacity group-hover:opacity-100">
+    <span
+      class="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-normal text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+    >
       即将上线
     </span>
   </div>

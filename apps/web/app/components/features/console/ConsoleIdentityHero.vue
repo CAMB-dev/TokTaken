@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Search } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { Avatar, AvatarFallback, AvatarImage } from '~/components/ui/avatar'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
@@ -68,21 +67,25 @@ async function handleSearchSubmit() {
       </NuxtLink>
     </div>
 
-    <h1 class="mt-4 text-3xl font-normal tracking-tight text-foreground">
+    <h1 class="mt-4 text-[28px] leading-9 font-normal tracking-tight text-foreground">
       {{ user?.displayName ?? 'TokTaken 用户' }}
     </h1>
-    <p class="mt-1 text-sm text-muted-foreground">
+    <p class="mt-1 text-[14px] text-muted-foreground">
       {{ contactSubtitle }}
     </p>
 
     <form class="mt-7 w-full max-w-xl" @submit.prevent="handleSearchSubmit">
       <label class="relative flex items-center">
-        <Search class="pointer-events-none absolute left-4 size-4 text-muted-foreground" />
+        <GoogleIcon
+          name="search"
+          :size="20"
+          class="pointer-events-none absolute left-4 text-muted-foreground"
+        />
         <input
           v-model="searchQuery"
           type="search"
           placeholder="搜索项目、设备、Harness 或模型..."
-          class="h-12 w-full rounded-full border border-border/75 bg-card pr-5 pl-11 text-sm text-foreground shadow-xs transition-shadow placeholder:text-muted-foreground focus:border-primary/50 focus:shadow-sm focus:outline-none"
+          class="h-12 w-full rounded-full border border-border/75 bg-card pr-5 pl-12 text-sm text-foreground shadow-xs transition-shadow placeholder:text-muted-foreground focus:border-primary/50 focus:shadow-sm focus:outline-none"
         >
       </label>
     </form>

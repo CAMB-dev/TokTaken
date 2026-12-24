@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ArrowRight, Sparkles } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
 
 const highlights = [
@@ -14,7 +13,7 @@ const highlights = [
     <div
       class="mx-auto inline-flex items-center gap-2 rounded-full border border-border/80 bg-card px-4 py-1.5 text-xs font-medium text-muted-foreground shadow-2xs"
     >
-      <Sparkles class="size-3.5 text-primary" />
+      <GoogleIcon name="auto_awesome" :size="15" filled class="text-primary" />
       <span>面向多 Agent Harness 的中心化 LLM Token 统计平台</span>
     </div>
 
@@ -34,7 +33,7 @@ const highlights = [
       <Button as-child size="lg" class="h-11 rounded-full px-7 text-sm font-medium">
         <NuxtLink to="/login">
           <span>立即登录控制台</span>
-          <ArrowRight class="size-4" />
+          <GoogleIcon name="arrow_forward" :size="18" />
         </NuxtLink>
       </Button>
       <Button

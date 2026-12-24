@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Component } from 'vue'
 import { Badge } from '~/components/ui/badge'
 import { cn } from '~/lib/utils'
 
@@ -9,7 +8,7 @@ const props = defineProps<{
   title: string
   description: string
   tag: string
-  icon: Component
+  icon: string
   tone: FeatureBadgeTone
 }>()
 
@@ -31,7 +30,7 @@ const toneClassMap: Record<FeatureBadgeTone, string> = {
             cn('flex size-11 items-center justify-center rounded-full', toneClassMap[props.tone])
           "
         >
-          <component :is="props.icon" class="size-5" />
+          <GoogleIcon :name="props.icon" :size="22" />
         </span>
         <Badge variant="secondary" class="rounded-full text-[11px] font-medium">
           {{ props.tag }}

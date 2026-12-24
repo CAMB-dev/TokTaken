@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import type { DeviceKind } from '@toktaken/shared'
-import type { Component } from 'vue'
-import { Box, Cpu, Laptop, Monitor, Server } from '@lucide/vue'
 import { Badge } from '~/components/ui/badge'
 
 interface DeviceKindMeta {
   kind: DeviceKind
   label: string
   description: string
-  icon: Component
+  icon: string
 }
 
 const deviceKinds: DeviceKindMeta[] = [
@@ -16,31 +14,31 @@ const deviceKinds: DeviceKindMeta[] = [
     kind: 'desktop',
     label: '电脑',
     description: 'Windows / Linux 桌面开发机与本地编码工作站。',
-    icon: Monitor,
+    icon: 'desktop_windows',
   },
   {
     kind: 'mac',
     label: 'Mac',
     description: 'MacBook Pro / Mac Studio 等 macOS 开发终端。',
-    icon: Laptop,
+    icon: 'laptop_mac',
   },
   {
     kind: 'server',
     label: '服务器',
     description: '物理主机、云服务器或持续运行的 Agent 计算节点。',
-    icon: Server,
+    icon: 'dns',
   },
   {
     kind: 'vm',
     label: '虚拟机',
     description: '沙箱虚机、CI Runner 或隔离的云端开发环境。',
-    icon: Box,
+    icon: 'deployed_code',
   },
   {
     kind: 'other',
     label: '其他',
     description: '容器实例、边缘设备或自定义运行环境。',
-    icon: Cpu,
+    icon: 'memory',
   },
 ]
 </script>
@@ -54,7 +52,7 @@ const deviceKinds: DeviceKindMeta[] = [
     >
       <div class="flex items-center justify-between gap-2">
         <span class="flex size-9 items-center justify-center rounded-full bg-nav-emerald text-nav-emerald-foreground">
-          <component :is="item.icon" class="size-4" />
+          <GoogleIcon :name="item.icon" :size="18" />
         </span>
         <Badge variant="secondary" class="rounded-full font-mono text-[11px]">
           {{ item.kind }}

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { AlertCircle } from '@lucide/vue'
 import { computed } from 'vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 
@@ -58,7 +57,7 @@ const errorContent = computed(() => {
 
 <template>
   <Alert v-if="errorContent" variant="destructive" class="rounded-2xl text-left">
-    <AlertCircle class="size-4" />
+    <GoogleIcon name="error" :size="18" />
     <AlertTitle>{{ errorContent.title }}</AlertTitle>
     <AlertDescription>{{ errorContent.description }}</AlertDescription>
   </Alert>
