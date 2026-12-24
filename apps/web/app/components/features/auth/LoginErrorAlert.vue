@@ -26,17 +26,22 @@ const errorContent = computed(() => {
       }
     case 'oauth_state_mismatch':
     case 'invalid_state':
+    case 'E_OAUTH_STATE_MISMATCH':
       return {
         title: '安全校验未通过',
         description: '登录状态已过期或校验不匹配，请重新点击登录按钮重试。',
       }
     case 'oauth_provider_not_configured':
+    case 'E_OAUTH_PROVIDER_NOT_CONFIGURED':
+    case 'E_OAUTH_PROVIDER_NOT_FOUND':
       return {
         title: '登录方式尚未配置',
         description: `${providerDisplayName.value} 的服务端环境变量尚未完成配置，请联系管理员或切换其他登录方式。`,
       }
     case 'oauth_exchange_failed':
     case 'oauth_profile_failed':
+    case 'E_OAUTH_EXCHANGE_FAILED':
+    case 'E_OAUTH_CALLBACK_FAILED':
       return {
         title: '身份验证失败',
         description: `无法从 ${providerDisplayName.value} 完成授权凭证交换，请稍后再试。`,
