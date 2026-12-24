@@ -3,20 +3,21 @@ import { TelemetryDriverNotImplementedException } from '#exceptions/telemetry_ex
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 import type {
   HealthDependencyStatus,
-  TelemetryEventRecord,
-  TelemetryIngestBatchResponse,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
 
 /**
  * Apache Doris adapter skeleton for the pluggable telemetry store.
  *
  * Planned architecture when migrating OLAP / time-series storage to Apache Doris:
- * - Write path (`ingestBatch`): HTTP Stream Load (JSON / NDJSON batching) against `feHttpUrl`
- *   targeting a DUPLICATE KEY / partitioned `telemetry_events` table.
+ * - Write path (`ingestTurn`): Dual HTTP Stream Load (JSON / NDJSON batching) against `feHttpUrl`
+ *   targeting partitioned `turnsTable` (`telemetry_turns`) and `requestsTable` (`telemetry_requests`)
+ *   UNIQUE/DUPLICATE KEY tables, mapping `cache_write_by_ttl` to Doris `MAP<INT, BIGINT>` columns.
  * - Read path (`queryTimeSeries`, `querySummary`): MySQL-protocol pool against
  *   `mysqlHost:mysqlPort` using Doris analytical functions and rollups / materialized views.
  */
@@ -27,8 +28,8 @@ export default class DorisTelemetryStore extends TelemetryStoreContract {
     super()
   }
 
-  async ingestBatch(_events: TelemetryEventRecord[]): Promise<TelemetryIngestBatchResponse> {
-    throw new TelemetryDriverNotImplementedException(this.driverName, 'ingestBatch')
+  async ingestTurn(_record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'ingestTurn')
   }
 
   async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {

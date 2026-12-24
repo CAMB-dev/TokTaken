@@ -32,6 +32,7 @@ const dbConfig = defineConfig({
       schemaGeneration: {
         enabled: true,
         rulesPaths: ['./database/schema_rules.js'],
+        excludeTables: ['telemetry_turns', 'telemetry_requests'],
       },
       debug: app.inDev,
     },

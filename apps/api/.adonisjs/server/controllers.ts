@@ -9,4 +9,5 @@ export const controllers = {
   Health: () => import('#controllers/health_controller'),
   Oauth: () => import('#controllers/oauth_controller'),
   Profile: () => import('#controllers/profile_controller'),
+  TelemetryIngest: () => import('#controllers/telemetry_ingest_controller'),
 }

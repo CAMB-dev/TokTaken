@@ -27,7 +27,8 @@ export default class DevicesController {
     const payload = await request.validateUsing(createDeviceValidator)
 
     const result = await this.deviceService.createDevice(user.id, payload)
-    return response.status(201).send(serialize(result))
+    response.status(201)
+    return serialize(result)
   }
 
   async show({ auth, params, request, serialize }: HttpContext) {

@@ -190,6 +190,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['destroy']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'ingest.turns.store': {
+    methods: ["POST"]
+    pattern: '/api/v1/ingest/turns'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/telemetry').ingestTurnValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/telemetry').ingestTurnValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
 }
 
 export namespace Route {

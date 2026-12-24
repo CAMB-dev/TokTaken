@@ -20,3 +20,12 @@ export class TelemetryDriverNotImplementedException extends DomainException {
     )
   }
 }
+
+export class TelemetryPayloadValidationException extends DomainException {
+  constructor(message: string) {
+    super(message, {
+      code: 'E_INVALID_TELEMETRY_PAYLOAD',
+      status: 422,
+    })
+  }
+}

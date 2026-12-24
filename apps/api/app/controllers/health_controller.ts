@@ -9,6 +9,7 @@ export default class HealthController {
   async show({ response, serialize }: HttpContext) {
     const status = await this.healthService.check()
     const httpStatus = status.status === 'ok' ? 200 : 503
-    return response.status(httpStatus).send(serialize(status))
+    response.status(httpStatus)
+    return serialize(status)
   }
 }

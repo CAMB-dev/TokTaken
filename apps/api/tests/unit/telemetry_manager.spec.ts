@@ -1,29 +1,51 @@
 import { test } from '@japa/runner'
 import type { TelemetryConfig } from '#config/telemetry'
-import { TelemetryDriverNotFoundException } from '#exceptions/telemetry_exception'
+import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
+import {
+  TelemetryDriverNotFoundException,
+  TelemetryPayloadValidationException,
+} from '#exceptions/telemetry_exception'
 import TelemetryIngestService from '#services/telemetry_ingest_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 import TelemetryManager from '#telemetry/telemetry_manager'
 import type {
   HealthDependencyStatus,
-  TelemetryEventInput,
-  TelemetryEventRecord,
-  TelemetryIngestBatchResponse,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestInput,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
 
 class InMemoryTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'memory'
-  readonly ingested: TelemetryEventRecord[] = []
+  readonly ingestedTurns: TelemetryTurnIngestRecord[] = []
+  readonly #seenKeys = new Set<string>()
 
-  async ingestBatch(events: TelemetryEventRecord[]): Promise<TelemetryIngestBatchResponse> {
-    this.ingested.push(...events)
+  async ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+    const key = `${record.turn.deviceId}:${record.turn.sessionId}:${record.turn.turnId}`
+    if (this.#seenKeys.has(key)) {
+      return {
+        turnId: record.turn.turnId,
+        sessionId: record.turn.sessionId,
+        deviceId: record.turn.deviceId,
+        acceptedRequests: 0,
+        duplicate: true,
+        driver: this.driverName,
+      }
+    }
+
+    this.#seenKeys.add(key)
+    this.ingestedTurns.push(record)
+
     return {
-      accepted: events.length,
-      rejected: 0,
+      turnId: record.turn.turnId,
+      sessionId: record.turn.sessionId,
+      deviceId: record.turn.deviceId,
+      acceptedRequests: record.requests.length,
+      duplicate: false,
       driver: this.driverName,
     }
   }
@@ -34,9 +56,9 @@ class InMemoryTelemetryStore extends TelemetryStoreContract {
 
   async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
     return {
-      eventCount: this.ingested.length,
-      requestCount: 0,
-      turnCount: 0,
+      eventCount: this.ingestedTurns.length,
+      requestCount: this.ingestedTurns.reduce((sum, item) => sum + item.requests.length, 0),
+      turnCount: this.ingestedTurns.length,
       errorCount: 0,
       inputTokens: 0,
       outputTokens: 0,
@@ -62,15 +84,27 @@ const sampleConfig: TelemetryConfig = {
   drivers: {
     postgres: {
       connection: 'pg',
-      eventsTable: 'telemetry_events',
+      turnsTable: 'telemetry_turns',
+      requestsTable: 'telemetry_requests',
       enableTimescaleExtensions: true,
     },
     doris: {
       mysqlPort: 9030,
       database: 'toktaken_telemetry',
-      eventsTable: 'telemetry_events',
+      turnsTable: 'telemetry_turns',
+      requestsTable: 'telemetry_requests',
     },
   },
+}
+
+const sampleDeviceContext: AuthenticatedDeviceContext = {
+  deviceId: '11111111-2222-4333-8444-555555555555',
+  ownerUserId: 12,
+  organizationId: null,
+  scopeType: 'personal',
+  scopeId: '12',
+  name: 'Dev MacBook',
+  kind: 'mac',
 }
 
 test.group('Pluggable TelemetryManager & TelemetryIngestService', () => {
@@ -93,38 +127,179 @@ test.group('Pluggable TelemetryManager & TelemetryIngestService', () => {
     assert.throws(() => manager.use('clickhouse'), TelemetryDriverNotFoundException)
   })
 
-  test('TelemetryIngestService delegates seamlessly to any TelemetryStoreContract implementation', async ({
+  test('normalizes multi-request turn, merges Anthropic TTL tiers, derives cacheWriteTokens, and does not double-count reasoningTokens', async ({
     assert,
   }) => {
     const store = new InMemoryTelemetryStore()
     const service = new TelemetryIngestService(store)
 
-    const sampleEvent: TelemetryEventInput = {
-      eventId: 'evt-01',
-      occurredAt: '2026-12-24T12:00:00.000Z',
-      projectKey: 'toktaken-core',
-      harnessId: 'agent-harness-01',
-      granularity: 'request',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4',
-      status: 'ok',
-      latencyMs: 420,
-      usage: {
-        inputTokens: 1200,
-        outputTokens: 350,
-        cacheReadTokens: 800,
-        cacheWriteTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 2350,
-      },
+    const payload: TelemetryTurnIngestInput = {
+      sessionId: 'sess-001',
+      turnId: 'turn-001',
+      harness: 'claude-code',
+      harnessVersion: '2.1.0',
+      projectKey: 'toktaken',
+      startedAt: '2026-12-24T12:00:00+08:00',
+      endedAt: '2026-12-24T12:00:10+08:00',
+      durationMs: 10000,
+      requests: [
+        {
+          requestId: 'req-main',
+          sequence: 0,
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          type: 'main',
+          reasoningEffort: ' HIGH ',
+          status: 'ok',
+          stopReason: 'tool_use',
+          streaming: true,
+          startedAt: '2026-12-24T12:00:00+08:00',
+          ttftMs: 420,
+          durationMs: 4500,
+          usage: {
+            inputTokens: 1200,
+            outputTokens: 600,
+            cacheReadTokens: 8000,
+            cacheWriteTiers: [
+              { ttlSeconds: 300, tokens: 1500 },
+              { ttlSeconds: 3600, tokens: 500 },
+            ],
+            reasoningTokens: 250,
+          },
+        },
+        {
+          // requestId & sequence omitted -> defaults to turn-001:1 and sequence 1
+          provider: 'anthropic',
+          model: 'claude-haiku-4-5',
+          type: 'subagent',
+          subagentRole: 'research',
+          reasoningEffort: 'Medium',
+          status: 'error',
+          errorCode: 'rate_limit',
+          httpStatus: 429,
+          durationMs: 1200,
+          usage: {
+            inputTokens: 300,
+            outputTokens: 100,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 400,
+            cacheWriteTiers: [{ ttlSeconds: 300, tokens: 300 }],
+            reasoningTokens: 0,
+          },
+        },
+      ],
     }
 
-    const response = await service.ingestBatch([sampleEvent])
+    const response = await service.ingestTurn(payload, sampleDeviceContext)
 
-    assert.equal(response.accepted, 1)
-    assert.equal(response.rejected, 0)
+    assert.equal(response.turnId, 'turn-001')
+    assert.equal(response.sessionId, 'sess-001')
+    assert.equal(response.deviceId, sampleDeviceContext.deviceId)
+    assert.equal(response.acceptedRequests, 2)
+    assert.isFalse(response.duplicate)
     assert.equal(response.driver, 'memory')
-    assert.lengthOf(store.ingested, 1)
-    assert.isString(store.ingested[0]?.ingestedAt)
+    assert.lengthOf(store.ingestedTurns, 1)
+
+    const persisted = store.ingestedTurns[0]!
+    assert.equal(persisted.turn.occurredAt, '2026-12-24T04:00:10.000Z')
+    assert.equal(persisted.turn.startedAt, '2026-12-24T04:00:00.000Z')
+    assert.equal(persisted.turn.requestCount, 2)
+    assert.equal(persisted.turn.errorRequestCount, 1)
+    assert.equal(persisted.turn.usage.inputTokens, 1500)
+    assert.equal(persisted.turn.usage.outputTokens, 700)
+    assert.equal(persisted.turn.usage.cacheReadTokens, 8000)
+    assert.equal(persisted.turn.usage.cacheWriteTokens, 2400)
+    assert.deepEqual(persisted.turn.usage.cacheWriteByTtl, { '300': 1800, '3600': 500 })
+    assert.equal(persisted.turn.usage.reasoningTokens, 250)
+    // totalTokens = 1500 + 8000 + 2400 + 700 = 12600 (reasoningTokens 250 NOT double-counted)
+    assert.equal(persisted.turn.usage.totalTokens, 12600)
+
+    assert.equal(persisted.requests[0]?.reasoningEffort, 'high')
+    assert.equal(persisted.requests[0]?.usage.cacheWriteTokens, 2000)
+    assert.equal(persisted.requests[0]?.usage.totalTokens, 11800)
+    assert.equal(persisted.requests[1]?.requestId, 'turn-001:1')
+    assert.equal(persisted.requests[1]?.sequence, 1)
+    assert.equal(persisted.requests[1]?.reasoningEffort, 'medium')
+    assert.equal(persisted.requests[1]?.usage.totalTokens, 800)
+  })
+
+  test('rejects invalid token accounting, duplicate ttlSeconds, duplicate requestId, and malformed timestamps with 422', async ({
+    assert,
+  }) => {
+    const store = new InMemoryTelemetryStore()
+    const service = new TelemetryIngestService(store)
+
+    const baseInput = (): TelemetryTurnIngestInput => ({
+      sessionId: 'sess-err',
+      turnId: 'turn-err',
+      harness: 'codex',
+      endedAt: '2026-12-24T12:00:00.000Z',
+      durationMs: 1000,
+      requests: [
+        {
+          requestId: 'req-1',
+          model: 'gpt-5',
+          type: 'main',
+          durationMs: 1000,
+          usage: {
+            inputTokens: 100,
+            outputTokens: 50,
+          },
+        },
+      ],
+    })
+
+    // 1. reasoningTokens > outputTokens
+    const overReasoning = baseInput()
+    overReasoning.requests[0]!.usage.reasoningTokens = 51
+    await assert.rejects(
+      () => service.ingestTurn(overReasoning, sampleDeviceContext),
+      TelemetryPayloadValidationException
+    )
+
+    // 2. sum(cacheWriteTiers) > cacheWriteTokens
+    const overTierSum = baseInput()
+    overTierSum.requests[0]!.usage.cacheWriteTokens = 100
+    overTierSum.requests[0]!.usage.cacheWriteTiers = [
+      { ttlSeconds: 300, tokens: 80 },
+      { ttlSeconds: 3600, tokens: 50 },
+    ]
+    await assert.rejects(
+      () => service.ingestTurn(overTierSum, sampleDeviceContext),
+      TelemetryPayloadValidationException
+    )
+
+    // 3. duplicate ttlSeconds within a request
+    const dupTtl = baseInput()
+    dupTtl.requests[0]!.usage.cacheWriteTiers = [
+      { ttlSeconds: 300, tokens: 40 },
+      { ttlSeconds: 300, tokens: 60 },
+    ]
+    await assert.rejects(
+      () => service.ingestTurn(dupTtl, sampleDeviceContext),
+      TelemetryPayloadValidationException
+    )
+
+    // 4. duplicate requestId within same turn
+    const dupReqId = baseInput()
+    dupReqId.requests.push({
+      requestId: 'req-1',
+      model: 'gpt-5',
+      type: 'compact',
+      durationMs: 200,
+      usage: { inputTokens: 10, outputTokens: 5 },
+    })
+    await assert.rejects(
+      () => service.ingestTurn(dupReqId, sampleDeviceContext),
+      TelemetryPayloadValidationException
+    )
+
+    // 5. malformed timestamp
+    const badTimestamp = baseInput()
+    badTimestamp.endedAt = 'not-a-timestamp'
+    await assert.rejects(
+      () => service.ingestTurn(badTimestamp, sampleDeviceContext),
+      TelemetryPayloadValidationException
+    )
   })
 })

@@ -2,13 +2,13 @@ import { test } from '@japa/runner'
 import type {
   DeviceStatus,
   HealthDependencyStatus,
-  TelemetryEventInput,
-  TelemetryEventRecord,
-  TelemetryIngestBatchResponse,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestInput,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
 import { DateTime } from 'luxon'
 import DeviceKeyGenerator, { DEVICE_KEY_PREFIX } from '#auth/device/device_key_generator'
@@ -150,13 +150,16 @@ class InMemoryOrganizationRepository {
 
 class RecordingTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'memory'
-  readonly ingested: TelemetryEventRecord[] = []
+  readonly ingestedTurns: TelemetryTurnIngestRecord[] = []
 
-  async ingestBatch(events: TelemetryEventRecord[]): Promise<TelemetryIngestBatchResponse> {
-    this.ingested.push(...events)
+  async ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+    this.ingestedTurns.push(record)
     return {
-      accepted: events.length,
-      rejected: 0,
+      turnId: record.turn.turnId,
+      sessionId: record.turn.sessionId,
+      deviceId: record.turn.deviceId,
+      acceptedRequests: record.requests.length,
+      duplicate: false,
       driver: this.driverName,
     }
   }
@@ -167,9 +170,9 @@ class RecordingTelemetryStore extends TelemetryStoreContract {
 
   async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
     return {
-      eventCount: this.ingested.length,
-      requestCount: 0,
-      turnCount: 0,
+      eventCount: this.ingestedTurns.length,
+      requestCount: this.ingestedTurns.reduce((sum, item) => sum + item.requests.length, 0),
+      turnCount: this.ingestedTurns.length,
       errorCount: 0,
       inputTokens: 0,
       outputTokens: 0,
@@ -425,34 +428,47 @@ test.group('DeviceAuthService & TelemetryIngestService', () => {
       kind: 'vm',
     }
 
-    const spoofedEvent: TelemetryEventInput = {
-      eventId: 'evt-device-01',
-      occurredAt: '2026-12-24T12:00:00.000Z',
-      scopeType: 'personal',
-      scopeId: '99999',
-      deviceId: 'spoofed-device-id',
+    const turnInput: TelemetryTurnIngestInput = {
+      sessionId: 'sess-device-01',
+      turnId: 'turn-device-01',
+      harness: 'claude-code',
       projectKey: 'toktaken-core',
-      harnessId: 'claude-code',
-      granularity: 'request',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4',
-      status: 'ok',
-      usage: {
-        inputTokens: 100,
-        outputTokens: 50,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 150,
-      },
+      endedAt: '2026-12-24T12:00:00.000Z',
+      durationMs: 1500,
+      requests: [
+        {
+          requestId: 'req-device-01',
+          provider: 'anthropic',
+          model: 'claude-sonnet-4',
+          type: 'main',
+          status: 'ok',
+          durationMs: 1500,
+          usage: {
+            inputTokens: 100,
+            outputTokens: 50,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+          },
+        },
+      ],
     }
 
-    const response = await ingestService.ingestBatch([spoofedEvent], deviceContext)
+    const response = await ingestService.ingestTurn(turnInput, deviceContext)
 
-    assert.equal(response.accepted, 1)
-    assert.lengthOf(store.ingested, 1)
-    assert.equal(store.ingested[0]?.deviceId, deviceContext.deviceId)
-    assert.equal(store.ingested[0]?.scopeType, 'organization')
-    assert.equal(store.ingested[0]?.scopeId, '42')
+    assert.equal(response.acceptedRequests, 1)
+    assert.equal(response.deviceId, deviceContext.deviceId)
+    assert.isFalse(response.duplicate)
+    assert.lengthOf(store.ingestedTurns, 1)
+
+    const persisted = store.ingestedTurns[0]!
+    assert.equal(persisted.turn.deviceId, deviceContext.deviceId)
+    assert.equal(persisted.turn.ownerUserId, 9)
+    assert.equal(persisted.turn.organizationId, 42)
+    assert.equal(persisted.turn.scopeType, 'organization')
+    assert.equal(persisted.turn.scopeId, '42')
+    assert.equal(persisted.requests[0]?.deviceId, deviceContext.deviceId)
+    assert.equal(persisted.requests[0]?.scopeType, 'organization')
+    assert.equal(persisted.requests[0]?.scopeId, '42')
   })
 })

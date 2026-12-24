@@ -60,5 +60,13 @@ router
       .prefix('devices')
       .as('devices')
       .use(middleware.auth({ guards: ['web'] }))
+
+    router
+      .group(() => {
+        router.post('turns', [controllers.TelemetryIngest, 'storeTurn']).as('turns.store')
+      })
+      .prefix('ingest')
+      .as('ingest')
+      .use(middleware.deviceAuth())
   })
   .prefix('/api/v1')

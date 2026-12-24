@@ -4,8 +4,10 @@ import type { TelemetryStoreDriverName } from '@toktaken/shared'
 export interface PostgresTelemetryDriverConfig {
   /** Lucid database connection name used by the PostgreSQL telemetry driver */
   connection: string
-  /** Table name storing canonical token telemetry events */
-  eventsTable: string
+  /** Table name storing turn-level telemetry aggregates */
+  turnsTable: string
+  /** Table name storing request-level telemetry observations */
+  requestsTable: string
   /** Whether TimescaleDB hypertable optimizations may be used when installed */
   enableTimescaleExtensions: boolean
 }
@@ -20,7 +22,10 @@ export interface DorisTelemetryDriverConfig {
   user?: string
   password?: string
   database: string
-  eventsTable: string
+  /** Table name storing turn-level telemetry aggregates */
+  turnsTable: string
+  /** Table name storing request-level telemetry observations */
+  requestsTable: string
 }
 
 export interface TelemetryConfig {
@@ -37,7 +42,8 @@ const telemetryConfig: TelemetryConfig = {
   drivers: {
     postgres: {
       connection: 'pg',
-      eventsTable: 'telemetry_events',
+      turnsTable: 'telemetry_turns',
+      requestsTable: 'telemetry_requests',
       enableTimescaleExtensions: true,
     },
 
@@ -48,7 +54,8 @@ const telemetryConfig: TelemetryConfig = {
       user: env.get('DORIS_USER'),
       password: env.get('DORIS_PASSWORD')?.release(),
       database: env.get('DORIS_DATABASE') ?? 'toktaken_telemetry',
-      eventsTable: 'telemetry_events',
+      turnsTable: 'telemetry_turns',
+      requestsTable: 'telemetry_requests',
     },
   },
 }

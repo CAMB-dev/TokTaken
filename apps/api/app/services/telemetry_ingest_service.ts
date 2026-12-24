@@ -1,15 +1,21 @@
 import { inject } from '@adonisjs/core'
-import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
-import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 import type {
-  TelemetryEventInput,
-  TelemetryEventRecord,
-  TelemetryIngestBatchResponse,
+  NormalizedTokenUsage,
+  RequestTokenUsageInput,
+  TelemetryRequestRecord,
+  TelemetryTurnIngestInput,
+  TelemetryTurnIngestResponse,
+  TelemetryTurnRecord,
 } from '@toktaken/shared'
+import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
+import { TelemetryPayloadValidationException } from '#exceptions/telemetry_exception'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+
+const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
 /**
- * Application service responsible for normalizing and ingesting real-time
- * per-request and per-turn token usage telemetry reported by harnesses.
+ * Application service responsible for validating, normalizing, aggregating, and
+ * persisting turn-level LLM token telemetry batches reported by registered devices.
  *
  * Depends strictly on `TelemetryStoreContract`, making it completely agnostic
  * to whether events are persisted into PostgreSQL/TimescaleDB or Apache Doris.
@@ -18,31 +24,222 @@ import type {
 export default class TelemetryIngestService {
   constructor(private readonly telemetryStore: TelemetryStoreContract) {}
 
-  async ingestBatch(
-    events: TelemetryEventInput[],
-    deviceContext?: AuthenticatedDeviceContext
-  ): Promise<TelemetryIngestBatchResponse> {
-    if (events.length === 0) {
-      return {
-        accepted: 0,
-        rejected: 0,
-        driver: this.telemetryStore.driverName,
+  async ingestTurn(
+    input: TelemetryTurnIngestInput,
+    deviceContext: AuthenticatedDeviceContext
+  ): Promise<TelemetryTurnIngestResponse> {
+    const ingestedAt = new Date().toISOString()
+    const endedAt = parseIsoTimestamp(input.endedAt, 'endedAt')
+    const turnStartedAt = input.startedAt ? parseIsoTimestamp(input.startedAt, 'startedAt') : null
+
+    const harness = input.harness.trim()
+    const harnessVersion = normalizeOptionalString(input.harnessVersion)
+    const projectKey = normalizeOptionalString(input.projectKey)
+    const parentTurnId = normalizeOptionalString(input.parentTurnId)
+
+    const seenRequestIds = new Set<string>()
+    const normalizedRequests: TelemetryRequestRecord[] = []
+
+    let turnInputTokens = 0
+    let turnOutputTokens = 0
+    let turnCacheReadTokens = 0
+    let turnCacheWriteTokens = 0
+    let turnReasoningTokens = 0
+    let turnTotalTokens = 0
+    let errorRequestCount = 0
+    const turnCacheWriteByTtl: Record<string, number> = {}
+
+    for (const [index, req] of input.requests.entries()) {
+      const sequence = req.sequence ?? index
+      const requestId = req.requestId?.trim() || `${input.turnId}:${sequence}`
+
+      if (seenRequestIds.has(requestId)) {
+        throw new TelemetryPayloadValidationException(
+          `Duplicate requestId "${requestId}" within turn "${input.turnId}".`
+        )
       }
+      seenRequestIds.add(requestId)
+
+      const requestStartedAt = req.startedAt
+        ? parseIsoTimestamp(req.startedAt, `requests[${index}].startedAt`)
+        : null
+      const requestOccurredAt = requestStartedAt
+        ? new Date(Date.parse(requestStartedAt) + req.durationMs).toISOString()
+        : endedAt
+
+      const normalizedUsage = normalizeRequestUsage(req.usage, requestId)
+      const requestStatus = req.status ?? 'ok'
+      if (requestStatus !== 'ok') {
+        errorRequestCount += 1
+      }
+
+      turnInputTokens += normalizedUsage.inputTokens
+      turnOutputTokens += normalizedUsage.outputTokens
+      turnCacheReadTokens += normalizedUsage.cacheReadTokens
+      turnCacheWriteTokens += normalizedUsage.cacheWriteTokens
+      turnReasoningTokens += normalizedUsage.reasoningTokens
+      turnTotalTokens += normalizedUsage.totalTokens
+
+      for (const [ttlKey, tokens] of Object.entries(normalizedUsage.cacheWriteByTtl)) {
+        turnCacheWriteByTtl[ttlKey] = (turnCacheWriteByTtl[ttlKey] ?? 0) + tokens
+      }
+
+      normalizedRequests.push({
+        occurredAt: requestOccurredAt,
+        ingestedAt,
+        deviceId: deviceContext.deviceId,
+        ownerUserId: deviceContext.ownerUserId,
+        organizationId: deviceContext.organizationId,
+        scopeType: deviceContext.scopeType,
+        scopeId: deviceContext.scopeId,
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        requestId,
+        sequence,
+        harness,
+        harnessVersion,
+        projectKey,
+        provider: normalizeOptionalString(req.provider),
+        model: req.model.trim(),
+        type: req.type,
+        subagentRole: normalizeOptionalString(req.subagentRole),
+        reasoningEffort: normalizeReasoningEffort(req.reasoningEffort),
+        status: requestStatus,
+        errorCode: normalizeOptionalString(req.errorCode),
+        httpStatus: req.httpStatus ?? null,
+        stopReason: req.stopReason ?? null,
+        streaming: req.streaming ?? null,
+        startedAt: requestStartedAt,
+        ttftMs: req.ttftMs ?? null,
+        durationMs: req.durationMs,
+        usage: normalizedUsage,
+        tags: req.tags ? { ...req.tags } : null,
+      })
     }
 
-    const ingestedAt = new Date().toISOString()
-    const normalized: TelemetryEventRecord[] = events.map((event) => ({
-      ...event,
-      ...(deviceContext
-        ? {
-            deviceId: deviceContext.deviceId,
-            scopeType: deviceContext.scopeType,
-            scopeId: deviceContext.scopeId,
-          }
-        : {}),
+    const turnRecord: TelemetryTurnRecord = {
+      occurredAt: endedAt,
       ingestedAt,
-    }))
+      deviceId: deviceContext.deviceId,
+      ownerUserId: deviceContext.ownerUserId,
+      organizationId: deviceContext.organizationId,
+      scopeType: deviceContext.scopeType,
+      scopeId: deviceContext.scopeId,
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      parentTurnId,
+      harness,
+      harnessVersion,
+      projectKey,
+      status: input.status ?? 'completed',
+      startedAt: turnStartedAt,
+      endedAt,
+      durationMs: input.durationMs,
+      requestCount: normalizedRequests.length,
+      errorRequestCount,
+      usage: {
+        inputTokens: turnInputTokens,
+        outputTokens: turnOutputTokens,
+        cacheReadTokens: turnCacheReadTokens,
+        cacheWriteTokens: turnCacheWriteTokens,
+        cacheWriteByTtl: turnCacheWriteByTtl,
+        reasoningTokens: turnReasoningTokens,
+        totalTokens: turnTotalTokens,
+      },
+      tags: input.tags ? { ...input.tags } : null,
+    }
 
-    return this.telemetryStore.ingestBatch(normalized)
+    return this.telemetryStore.ingestTurn({
+      turn: turnRecord,
+      requests: normalizedRequests,
+    })
   }
+}
+
+function normalizeRequestUsage(
+  usage: RequestTokenUsageInput,
+  requestId: string
+): NormalizedTokenUsage {
+  const inputTokens = usage.inputTokens
+  const outputTokens = usage.outputTokens
+  const cacheReadTokens = usage.cacheReadTokens ?? 0
+  const reasoningTokens = usage.reasoningTokens ?? 0
+
+  if (reasoningTokens > outputTokens) {
+    throw new TelemetryPayloadValidationException(
+      `Request "${requestId}" reasoningTokens (${reasoningTokens}) cannot exceed outputTokens (${outputTokens}).`
+    )
+  }
+
+  const seenTtls = new Set<number>()
+  const cacheWriteByTtl: Record<string, number> = {}
+  let tierSum = 0
+
+  for (const tier of usage.cacheWriteTiers ?? []) {
+    if (seenTtls.has(tier.ttlSeconds)) {
+      throw new TelemetryPayloadValidationException(
+        `Request "${requestId}" contains duplicate cacheWriteTiers ttlSeconds (${tier.ttlSeconds}).`
+      )
+    }
+    seenTtls.add(tier.ttlSeconds)
+    tierSum += tier.tokens
+    if (tier.tokens > 0) {
+      cacheWriteByTtl[String(tier.ttlSeconds)] = tier.tokens
+    }
+  }
+
+  let cacheWriteTokens: number
+  if (usage.cacheWriteTokens === undefined) {
+    cacheWriteTokens = tierSum
+  } else {
+    if (tierSum > usage.cacheWriteTokens) {
+      throw new TelemetryPayloadValidationException(
+        `Request "${requestId}" cacheWriteTiers sum (${tierSum}) exceeds cacheWriteTokens (${usage.cacheWriteTokens}).`
+      )
+    }
+    cacheWriteTokens = usage.cacheWriteTokens
+  }
+
+  const totalTokens = inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWriteByTtl,
+    reasoningTokens,
+    totalTokens,
+  }
+}
+
+function parseIsoTimestamp(rawValue: string, fieldName: string): string {
+  const trimmed = rawValue.trim()
+  if (!ISO_TIMESTAMP_PATTERN.test(trimmed)) {
+    throw new TelemetryPayloadValidationException(
+      `Field "${fieldName}" must be a valid ISO-8601 timestamp with timezone offset.`
+    )
+  }
+
+  const parsedMs = Date.parse(trimmed)
+  if (Number.isNaN(parsedMs)) {
+    throw new TelemetryPayloadValidationException(
+      `Field "${fieldName}" could not be parsed as a valid timestamp.`
+    )
+  }
+
+  return new Date(parsedMs).toISOString()
+}
+
+function normalizeOptionalString(value: string | undefined): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function normalizeReasoningEffort(value: string | undefined): string | null {
+  const normalized = normalizeOptionalString(value)
+  return normalized ? normalized.toLowerCase() : null
 }

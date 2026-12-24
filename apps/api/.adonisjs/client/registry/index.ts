@@ -92,6 +92,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"]],
     types: placeholder as Registry['devices.destroy']['types'],
   },
+  'ingest.turns.store': {
+    methods: ["POST"],
+    pattern: '/api/v1/ingest/turns',
+    tokens: [[0,"api"],[0,"v1"],[0,"ingest"],[0,"turns"]],
+    types: placeholder as Registry['ingest.turns.store']['types'],
+  },
 } as const satisfies Record<string, AdonisEndpoint>
 
 export { routes }

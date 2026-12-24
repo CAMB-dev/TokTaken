@@ -26,4 +26,9 @@ export interface ApiDefinition {
     revoke: typeof routes['devices.revoke']
     destroy: typeof routes['devices.destroy']
   }
+  ingest: {
+    turns: {
+      store: typeof routes['ingest.turns.store']
+    }
+  }
 }

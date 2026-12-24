@@ -1,12 +1,12 @@
 import type {
   HealthDependencyStatus,
-  TelemetryEventRecord,
-  TelemetryIngestBatchResponse,
   TelemetryStoreDriverName,
   TelemetrySummaryMetrics,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
 
 /**
@@ -21,11 +21,10 @@ export abstract class TelemetryStoreContract {
   abstract readonly driverName: TelemetryStoreDriverName | (string & {})
 
   /**
-   * Append a batch of canonical token telemetry events (per-request or per-turn).
-   * Designed as a batch-oriented, append-only contract to align with both
-   * PostgreSQL COPY / multi-row INSERT and Apache Doris HTTP Stream Load.
+   * Append a normalized logical turn aggregate together with its 1..N underlying
+   * LLM request observations in an idempotent, append-only manner.
    */
-  abstract ingestBatch(events: TelemetryEventRecord[]): Promise<TelemetryIngestBatchResponse>
+  abstract ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse>
 
   /**
    * Execute a bucketed time-series analytical query.
