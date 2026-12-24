@@ -1,4 +1,5 @@
 import type { AnalyticsScopeType } from '../scope/scope.js'
+import type { TelemetryRequestType } from './turn.js'
 
 export type TelemetryStoreDriverName = 'postgres' | 'doris'
 
@@ -7,7 +8,9 @@ export type TimeBucketInterval = '1m' | '5m' | '15m' | '1h' | '6h' | '1d'
 export type TelemetryDimension =
   | 'deviceId'
   | 'projectKey'
+  | 'harness'
   | 'harnessId'
+  | 'requestType'
   | 'provider'
   | 'model'
   | 'status'
@@ -24,8 +27,11 @@ export interface TelemetryFilter {
   scopeType?: AnalyticsScopeType
   scopeIds?: string[]
   deviceIds?: string[]
+  sessionIds?: string[]
   projectKeys?: string[]
+  harnesses?: string[]
   harnessIds?: string[]
+  requestTypes?: TelemetryRequestType[]
   providers?: string[]
   models?: string[]
   granularities?: Array<'request' | 'turn'>
@@ -48,10 +54,12 @@ export interface TelemetryTimeSeriesPoint {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  cacheWriteByTtl?: Record<string, number>
   reasoningTokens: number
   totalTokens: number
   totalCostUsd: number
   avgLatencyMs: number | null
+  avgTtftMs?: number | null
 }
 
 export interface TelemetrySummaryQuery {
@@ -68,8 +76,10 @@ export interface TelemetrySummaryMetrics {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  cacheWriteByTtl?: Record<string, number>
   reasoningTokens: number
   totalTokens: number
   totalCostUsd: number
   avgLatencyMs: number | null
+  avgTtftMs?: number | null
 }

@@ -1,0 +1,167 @@
+import type { AnalyticsScopeType } from '../scope/scope.js'
+
+export interface CacheWriteTier {
+  /** Positive integer TTL in seconds (e.g. 300 for 5m, 3600 for 1h) */
+  ttlSeconds: number
+  tokens: number
+}
+
+export type TelemetryRequestType = 'main' | 'subagent' | 'compact' | 'other'
+
+export type TelemetryRequestStatus = 'ok' | 'error' | 'rate_limited' | 'timeout' | 'cancelled'
+
+export type TelemetryStopReason =
+  | 'end_turn'
+  | 'tool_use'
+  | 'max_tokens'
+  | 'stop_sequence'
+  | 'error'
+  | 'other'
+
+export type TelemetryTurnStatus = 'completed' | 'error' | 'cancelled' | 'max_steps'
+
+/**
+ * Canonical request-level token usage input.
+ * - `inputTokens` MUST represent uncached normal input tokens ONLY (excludes cache read & cache write).
+ * - `reasoningTokens` is a subset of `outputTokens` (`0 <= reasoningTokens <= outputTokens`) and is NOT added again to `totalTokens`.
+ * - If `cacheWriteTokens` is omitted while `cacheWriteTiers` is provided, the server derives `cacheWriteTokens` as the sum of tier tokens.
+ */
+export interface RequestTokenUsageInput {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  cacheWriteTiers?: CacheWriteTier[]
+  reasoningTokens?: number
+}
+
+/**
+ * Normalized, storage-ready token usage metrics.
+ * - `inputTokens`: mutually exclusive uncached normal input tokens ONLY (excludes `cacheReadTokens` and `cacheWriteTokens`).
+ *   Total input = `inputTokens + cacheReadTokens + cacheWriteTokens`.
+ * - `outputTokens`: total output tokens, including `reasoningTokens` as a subset (`0 <= reasoningTokens <= outputTokens`).
+ * - `totalTokens`: `inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens` (does NOT double-count `reasoningTokens`).
+ */
+export interface NormalizedTokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  /** Canonical TTL seconds (as stringified integer keys, e.g. "300", "3600") -> token count */
+  cacheWriteByTtl: Record<string, number>
+  /** Subset of `outputTokens` */
+  reasoningTokens: number
+  /** `inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens` */
+  totalTokens: number
+}
+
+export interface TelemetryRequestInput {
+  requestId?: string
+  sequence?: number
+  model: string
+  provider?: string
+  type: TelemetryRequestType
+  subagentRole?: string
+  status?: TelemetryRequestStatus
+  errorCode?: string
+  httpStatus?: number
+  stopReason?: TelemetryStopReason
+  streaming?: boolean
+  startedAt?: string
+  ttftMs?: number | null
+  durationMs: number
+  usage: RequestTokenUsageInput
+  tags?: Record<string, string>
+}
+
+export interface TelemetryTurnIngestInput {
+  sessionId: string
+  turnId: string
+  parentTurnId?: string
+  harness: string
+  harnessVersion?: string
+  projectKey?: string
+  status?: TelemetryTurnStatus
+  startedAt?: string
+  endedAt: string
+  durationMs: number
+  requests: TelemetryRequestInput[]
+  tags?: Record<string, string>
+}
+
+/**
+ * Flat, append-only, server-attributed request telemetry record.
+ * Designed to map cleanly to PostgreSQL/TimescaleDB (JSONB) and Apache Doris (MAP<INT, BIGINT>).
+ */
+export interface TelemetryRequestRecord {
+  occurredAt: string
+  ingestedAt: string
+  deviceId: string
+  ownerUserId: number
+  organizationId: number | null
+  scopeType: AnalyticsScopeType
+  scopeId: string
+  sessionId: string
+  turnId: string
+  requestId: string
+  sequence: number
+  harness: string
+  harnessVersion: string | null
+  projectKey: string | null
+  provider: string | null
+  model: string
+  type: TelemetryRequestType
+  subagentRole: string | null
+  status: TelemetryRequestStatus
+  errorCode: string | null
+  httpStatus: number | null
+  stopReason: TelemetryStopReason | null
+  streaming: boolean | null
+  startedAt: string | null
+  ttftMs: number | null
+  durationMs: number
+  usage: NormalizedTokenUsage
+  tags: Record<string, string> | null
+}
+
+/**
+ * Flat, append-only, server-attributed turn telemetry record.
+ * Aggregates the 1..N requests reported within a logical agent turn.
+ */
+export interface TelemetryTurnRecord {
+  occurredAt: string
+  ingestedAt: string
+  deviceId: string
+  ownerUserId: number
+  organizationId: number | null
+  scopeType: AnalyticsScopeType
+  scopeId: string
+  sessionId: string
+  turnId: string
+  parentTurnId: string | null
+  harness: string
+  harnessVersion: string | null
+  projectKey: string | null
+  status: TelemetryTurnStatus
+  startedAt: string | null
+  endedAt: string
+  durationMs: number
+  requestCount: number
+  errorRequestCount: number
+  usage: NormalizedTokenUsage
+  tags: Record<string, string> | null
+}
+
+export interface TelemetryTurnIngestRecord {
+  turn: TelemetryTurnRecord
+  requests: TelemetryRequestRecord[]
+}
+
+export interface TelemetryTurnIngestResponse {
+  turnId: string
+  sessionId: string
+  deviceId: string
+  acceptedRequests: number
+  duplicate: boolean
+  driver: string
+}
