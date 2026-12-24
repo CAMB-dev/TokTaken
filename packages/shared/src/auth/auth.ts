@@ -2,6 +2,12 @@ import type { AnalyticsScopeRef } from '../scope/scope.js'
 
 export type OAuthProviderName = 'github' | 'logto'
 
+export const OAUTH_FRONTEND_CALLBACK_PATH_PREFIX = '/auth/callback' as const
+
+export function getOAuthFrontendCallbackPath(provider: OAuthProviderName): string {
+  return `${OAUTH_FRONTEND_CALLBACK_PATH_PREFIX}/${provider}`
+}
+
 export interface AuthProviderDescriptor {
   id: OAuthProviderName
   label: string
@@ -43,4 +49,16 @@ export interface AuthSessionResponse {
 
 export interface AuthLogoutResponse {
   loggedOut: boolean
+}
+
+export interface OAuthCallbackRequest {
+  code?: string
+  state?: string
+  error?: string
+  errorDescription?: string
+}
+
+export interface OAuthCallbackResponse {
+  user: AuthUserProfile
+  nextPath: string
 }
