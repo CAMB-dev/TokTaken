@@ -77,6 +77,15 @@ export function useWorkspaceScope() {
     await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session() })
   }
 
+  async function resetToPersonalScope() {
+    if (personalScope.value) {
+      await selectScope(personalScope.value)
+      return
+    }
+    selectedScopeHeader.value = 'personal'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session() })
+  }
+
   return {
     activeScope,
     availableScopes,
@@ -86,5 +95,6 @@ export function useWorkspaceScope() {
     activeScopeLabel,
     selectedScopeHeader,
     selectScope,
+    resetToPersonalScope,
   }
 }

@@ -113,6 +113,12 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 | **退出登录** | `logout` | `FILL 0` | — | `18px` | 账户菜单登出动作 |
 | **下拉展开 / 切换** | `expand_more` / `unfold_more` | `FILL 0` | — | `18px` | 空间切换器与下拉选择器 |
 | **新建 / 复制 / 关闭** | `add` / `content_copy` / `close` | `FILL 0` | — | `18px` | 通用工具动作图标 |
+| **邀请链接 / 失效链接** | `link` / `link_off` | `FILL 0` | — | `18px` / `28px` | 组织分享邀请链接与无效链接兜底 |
+| **重置 / 刷新** | `refresh` | `FILL 0` | — | `18px` | 重置邀请链接与手动刷新 |
+| **邀请成员 / 移除成员** | `person_add` / `person_remove` | `FILL 0` | — | `18px` | 邀请确认卡片标头与移除成员操作 |
+| **角色权限与创建人转让** | `admin_panel_settings` / `shield_person` / `swap_horiz` | `FILL 0` | — | `18px` | 设为管理员、取消管理员与转让创建人身份 |
+| **退出组织 / 更多操作** | `exit_to_app` / `more_vert` | `FILL 0` | — | `18px` / `20px` | 退出组织入口与成员行 RBAC 菜单触发器 |
+| **确认成功 / 已过期 / 已失效** | `check_circle` / `schedule` / `cancel` | `FILL 0` / `FILL 1` | `FILL 1` | `16px`–`28px` | 选中态、已是成员提示、过期与撤销邀请状态 |
 
 ---
 
@@ -233,7 +239,17 @@ TokTaken 根路径 `/`（`apps/web/app/pages/index.vue`）遵循 **GitHub 模式
 
 > **子路由守卫**：所有控制台业务路由（`/organizations`、`/devices`、`/security` 及未来 `/telemetry`、`/harnesses` 等）固定使用 `layout: 'console'`，并在未登录时由认证中间件引导至 `/login`。
 
-### 5.5 通用卡片、圆角与间距约定
+### 5.5 组织管理页、确认弹窗与邀请同意页模式
+
+- **组织列表与详情管理（`/organizations`、`/organizations/[id]`）**：
+  - 使用 `layout: 'console'`，主内容沿用 `rounded-3xl` 纯白 `SectionPanel` 承载，面板头部通过 `#actions` 槽位放置圆角胶囊主操作（如 `创建组织`）或成员计数徽标（`tabular-nums`）。
+  - 成员行与组织卡片统一采用 `rounded-2xl` 轻量嵌套表面（`bg-background/60 border border-border/75`），成员 RBAC 操作收敛在行尾 `DropdownMenu`（`more_vert`），对不可操作对象（自身与 `创建人`）不渲染冗余菜单按钮。
+  - 高风险操作（创建组织、转让创建人身份、移除成员、退出组织）统一使用 CLI 托管的 `Dialog`（`rounded-3xl` 纯白弹窗，按钮采用 `rounded-full`）。
+- **组织邀请同意页（`/invites/[token]`）**：
+  - 公开可访问（未登录与已登录均可进入），复用 `layout: 'auth'` 的全视口居中单卡布局（`max-w-[460px] rounded-3xl bg-card border border-border/80`）。
+  - 未登录访客展示明确登录引导并携带 `?next=/invites/<token>` 跳转 `/login`，登录后自动返回邀请页完成同意加入；无效 / 过期 / 已撤销状态展示居中圆形图标徽标（`link_off` / `schedule` / `cancel`）与清晰说明。
+
+### 5.6 通用卡片、圆角与间距约定
 
 - **圆角阶梯**：
   - 标准功能卡片 / 区块容器：`rounded-2xl`（`16px`–`18px`）

@@ -1,13 +1,27 @@
 <script setup lang="ts">
-import type { AnalyticsScopeRef } from '@toktaken/shared'
-import { Badge } from '~/components/ui/badge'
+import type { AnalyticsScopeRef, OrganizationListItem } from '@toktaken/shared'
+import { ref } from 'vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
+import { Skeleton } from '~/components/ui/skeleton'
+import { useOrganizationsQuery } from '~/composables/queries/useOrganizationsQuery'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
+import { formatOrganizationError, toOrganizationScopeRef } from '~/lib/organization-utils'
 
-const { activeScope, personalScope, organizationScopes, selectScope } = useWorkspaceScope()
+const createDialogOpen = ref(false)
+const { activeScope, personalScope, selectScope } = useWorkspaceScope()
+const { organizations, isPending, isError, error, refetch } = useOrganizationsQuery()
 
-function isCurrent(scope: AnalyticsScopeRef): boolean {
+function isCurrentScope(scope: AnalyticsScopeRef): boolean {
   return activeScope.value?.type === scope.type && activeScope.value?.slug === scope.slug
+}
+
+function isActiveOrganization(org: OrganizationListItem): boolean {
+  return activeScope.value?.type === 'organization' && activeScope.value?.slug === org.slug
+}
+
+async function handleSelectOrganizationScope(org: OrganizationListItem) {
+  await selectScope(toOrganizationScopeRef(org))
 }
 </script>
 
@@ -20,22 +34,44 @@ function isCurrent(scope: AnalyticsScopeRef): boolean {
       <WorkspaceScopeCard
         v-if="personalScope"
         :scope="personalScope"
-        :active="isCurrent(personalScope)"
+        :active="isCurrentScope(personalScope)"
         @select="selectScope"
       />
     </SectionPanel>
 
     <SectionPanel
       title="组织空间"
-      description="支持将多个项目、成员与组织级设备密钥聚合至统一组织空间，实现团队级成本分摊与配额治理。"
+      description="创建或加入团队组织，按角色管理成员、生成可分享邀请链接并聚合组织级 Token 统计。"
     >
-      <div v-if="organizationScopes.length > 0" class="space-y-3">
-        <WorkspaceScopeCard
-          v-for="org in organizationScopes"
-          :key="org.slug"
-          :scope="org"
-          :active="isCurrent(org)"
-          @select="selectScope"
+      <template #actions>
+        <Button size="sm" class="rounded-full" @click="createDialogOpen = true">
+          <GoogleIcon name="add" :size="18" />
+          <span>创建组织</span>
+        </Button>
+      </template>
+
+      <div v-if="isPending" class="space-y-3">
+        <Skeleton class="h-20 w-full rounded-2xl" />
+        <Skeleton class="h-20 w-full rounded-2xl" />
+      </div>
+
+      <Alert v-else-if="isError" variant="destructive" class="rounded-2xl">
+        <GoogleIcon name="error" :size="18" />
+        <AlertDescription class="flex items-center justify-between gap-3">
+          <span>{{ formatOrganizationError(error, '无法加载组织列表，请稍后重试') }}</span>
+          <Button variant="outline" size="sm" class="rounded-full" @click="refetch()">
+            重试
+          </Button>
+        </AlertDescription>
+      </Alert>
+
+      <div v-else-if="organizations.length > 0" class="space-y-3">
+        <OrganizationListCard
+          v-for="org in organizations"
+          :key="org.id"
+          :organization="org"
+          :active="isActiveOrganization(org)"
+          @select-scope="handleSelectOrganizationScope"
         />
       </div>
 
@@ -48,16 +84,17 @@ function isCurrent(scope: AnalyticsScopeRef): boolean {
         </span>
         <h3 class="mt-4 text-base font-medium text-foreground">暂无所属组织</h3>
         <p class="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-          组织创建、成员邀请与组织级 Token 汇总报表已预留完整数据模型（`org:&lt;slug&gt;` 作用域与 RBAC 角色），将在下一阶段开放自助创建。
+          创建您的第一个组织，或通过管理员分享的邀请链接加入现有组织，开启团队级协作与 Token 归因分析。
         </p>
-        <div class="mt-5 flex items-center gap-2">
-          <Button variant="outline" size="sm" class="rounded-full" disabled>
+        <div class="mt-5">
+          <Button size="sm" class="rounded-full" @click="createDialogOpen = true">
             <GoogleIcon name="add" :size="18" />
             <span>创建组织</span>
           </Button>
-          <Badge variant="secondary" class="rounded-full text-[11px]">即将推出</Badge>
         </div>
       </div>
     </SectionPanel>
+
+    <CreateOrganizationDialog v-model:open="createDialogOpen" />
   </div>
 </template>

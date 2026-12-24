@@ -17,6 +17,12 @@ export const queryKeys = {
   organizations: {
     all: ['organizations'] as const,
     list: () => [...queryKeys.organizations.all, 'list'] as const,
+    detail: (id: number) => [...queryKeys.organizations.all, 'detail', id] as const,
+    inviteLink: (id: number) => [...queryKeys.organizations.all, 'invite-link', id] as const,
+  },
+  invitations: {
+    all: ['invitations'] as const,
+    preview: (token: string) => [...queryKeys.invitations.all, 'preview', token] as const,
   },
   telemetry: {
     all: ['telemetry'] as const,

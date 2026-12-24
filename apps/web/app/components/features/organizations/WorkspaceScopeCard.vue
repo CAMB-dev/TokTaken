@@ -2,6 +2,7 @@
 import type { AnalyticsScopeRef } from '@toktaken/shared'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
+import { getOrganizationRoleLabel } from '~/lib/organization-utils'
 import { cn } from '~/lib/utils'
 
 const props = withDefaults(
@@ -17,13 +18,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   select: [scope: AnalyticsScopeRef]
 }>()
-
-const roleLabels: Record<string, string> = {
-  owner: '所有者',
-  admin: '管理员',
-  member: '成员',
-  viewer: '只读成员',
-}
 </script>
 
 <template>
@@ -67,7 +61,7 @@ const roleLabels: Record<string, string> = {
             variant="outline"
             class="rounded-full text-[11px]"
           >
-            {{ roleLabels[props.scope.role] ?? props.scope.role }}
+            {{ getOrganizationRoleLabel(props.scope.role) }}
           </Badge>
         </div>
         <p class="truncate font-mono text-xs text-muted-foreground">

@@ -16,6 +16,14 @@ function isProtectedConsoleRoute(path: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
 }
 
+function resolveSafeNextPath(value: unknown): string {
+  const raw = typeof value === 'string' ? value : Array.isArray(value) ? value[0] : ''
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && raw !== '/login') {
+    return raw
+  }
+  return '/'
+}
+
 export default defineNuxtRouteMiddleware(async (to) => {
   if (isOAuthCallbackRoute(to.path)) {
     return
@@ -40,7 +48,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
 
   if (to.path === '/login') {
     if (isAuthenticated) {
-      return navigateTo('/')
+      return navigateTo(resolveSafeNextPath(to.query.next))
     }
     return
   }
