@@ -124,14 +124,14 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 
 | 语义 Token | Tailwind 工具类前缀 | 浅色基准参考（Light） | 暗色适配规则（Dark） | 职责说明 |
 | --- | --- | --- | --- | --- |
-| `--background` | `bg-background` | 浅冷灰 `#f0f4f9` / `#f8fafd` 体系（`oklch(0.976 0.007 248)`） | 深冷岩灰（`oklch(0.16 0.012 255)`） | 全局主画布，与顶栏、侧边栏无缝融合 |
+| `--background` | `bg-background` | 浅冷灰 `#f0f4f9` / `#f5f8fc` 体系（`oklch(0.972 0.008 250)`） | 深冷岩灰（`oklch(0.16 0.012 255)`） | 全局主画布，与顶栏、侧边栏无缝融合 |
 | `--card` / `--popover` | `bg-card` / `bg-popover` | 纯白 `#ffffff`（`oklch(1 0 0)`） | 抬升深灰（`oklch(0.21 0.014 255)`） | 内容卡片、登录卡片、下拉菜单与弹窗表面 |
-| `--foreground` | `text-foreground` | 高对比深中性色 `#1f1f1f` 级（`oklch(0.22 0.015 255)`） | 浅冷白（`oklch(0.95 0.008 248)`） | 标题、品牌主名、正文与核心数据 |
-| `--muted-foreground` | `text-muted-foreground` | 中灰 `#444746` 级（`oklch(0.49 0.018 255)`） | 柔和浅灰（`oklch(0.71 0.018 250)`） | 品牌中文后缀、副标题、辅助说明、底部链接 |
+| `--foreground` | `text-foreground` | 高对比深中性色 `#1f1f1f` 级（`oklch(0.24 0.004 250)`） | 浅冷白（`oklch(0.95 0.008 248)`） | 标题、品牌主名、正文与核心数据 |
+| `--muted-foreground` | `text-muted-foreground` | 中灰 `#444746` 级（`oklch(0.41 0.006 250)`） | 柔和浅灰（`oklch(0.71 0.018 250)`） | 品牌中文后缀、副标题、辅助说明、底部链接 |
 | `--primary` | `bg-primary` / `text-primary` | Google Blue（`oklch(0.51 0.185 258)`） | 提亮天青蓝（`oklch(0.72 0.14 252)`） | 主操作按钮、链接高亮与核心焦点态 |
 | `--primary-foreground` | `text-primary-foreground` | 纯白（`oklch(0.99 0 0)`） | 深海蓝（`oklch(0.18 0.04 255)`） | 主按钮前景文字与图标 |
-| `--secondary` / `--muted` | `bg-secondary` / `bg-muted` | 极浅冷灰底（`oklch(0.945 0.014 248)`） | 次级深表面（`oklch(0.26 0.018 255)`） | 次要按钮、标签底色、骨架占位 |
-| `--border` / `--input` | `border-border` / `border-input` | 极细浅冷灰边框（`oklch(0.895 0.012 248)`） | 低透明白边（`oklch(1 0 0 / 12%–16%)`） | 卡片描边、输入框边界与轻量分组 |
+| `--secondary` / `--muted` | `bg-secondary` / `bg-muted` | 极浅冷灰底（`oklch(0.942 0.012 250)`） | 次级深表面（`oklch(0.26 0.018 255)`） | 次要按钮、标签底色、骨架占位 |
+| `--border` / `--input` | `border-border` / `border-input` | 极细浅冷灰边框（`oklch(0.89 0.01 250)`） | 低透明白边（`oklch(1 0 0 / 12%–16%)`） | 卡片描边、输入框边界与轻量分组 |
 | `--destructive` | `bg-destructive` / `text-destructive` | 语义警示红（`oklch(0.577 0.245 27.325)`） | 提亮珊瑚红（`oklch(0.704 0.191 22.216)`） | 删除、吊销密钥与错误告警 |
 | `--chart-1` ~ `--chart-5` | `bg-chart-1..5` | 蓝 / 青绿 / 紫 / 琥珀 / 玫红 5 色序列 | 暗色高可读性提亮 5 色序列 | Token 时间序列、模型分布与成本拆解图表 |
 
@@ -139,11 +139,11 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 
 | 语义 Token | Tailwind 类 | 浅色基准参考（Light） | 暗色适配规则（Dark） | 视觉用途 |
 | --- | --- | --- | --- | --- |
-| `--sidebar` | `bg-sidebar` | 与 `--background` 一致（透明融合） | 与暗色 `--background` 一致 | 侧边栏背景（与画布浑然一体） |
-| `--sidebar-foreground` | `text-sidebar-foreground` | 高可读深中性 `#1f1f1f` 级（`oklch(0.22–0.27 0.015 255)`） | 浅冷白（`oklch(0.92 0.008 248)`） | 非激活态导航文字 |
-| `--sidebar-accent` | `bg-sidebar-accent` | 标志性天蓝 `#c2e7ff` 级（`oklch(0.905 0.055 234)`） | 深蓝胶囊底（`oklch(0.29 0.055 245)`） | 激活项 `w-fit` 完整圆角胶囊背景 |
-| `--sidebar-accent-foreground` | `text-sidebar-accent-foreground` | 深海蓝近黑（`oklch(0.24 0.06 252)`） | 浅冰蓝（`oklch(0.92 0.04 235)`） | 激活项导航文字 |
-| `--sidebar-primary` | `bg-sidebar-primary` | 深海蓝 `#184973` 级（`oklch(0.32 0.072 252)`） | 亮天蓝实心圆（`oklch(0.74 0.13 245)`） | 激活项 `40px` 实心正圆图标底色 |
+| `--sidebar` | `bg-sidebar` | 与 `--background` 一致（`oklch(0.972 0.008 250)`） | 与暗色 `--background` 一致 | 侧边栏背景（与画布浑然一体） |
+| `--sidebar-foreground` | `text-sidebar-foreground` | 高可读深中性 `#1f1f1f` 级（`oklch(0.24 0.004 250)`） | 浅冷白（`oklch(0.92 0.008 248)`） | 非激活态导航文字 |
+| `--sidebar-accent` | `bg-sidebar-accent` | 标志性天蓝 `#c2e7ff` 级（`oklch(0.902 0.068 232)`） | 深蓝胶囊底（`oklch(0.29 0.055 245)`） | 激活项 `w-fit` 完整圆角胶囊背景 |
+| `--sidebar-accent-foreground` | `text-sidebar-accent-foreground` | 深海蓝近黑 `#001d35` 级（`oklch(0.22 0.055 248)`） | 浅冰蓝（`oklch(0.92 0.04 235)`） | 激活项导航文字 |
+| `--sidebar-primary` | `bg-sidebar-primary` | 深海蓝 `#184973` 级（`oklch(0.39 0.088 246)`） | 亮天蓝实心圆（`oklch(0.74 0.13 245)`） | 激活项 `40px` 实心正圆图标底色 |
 | `--sidebar-primary-foreground` | `text-sidebar-primary-foreground` | 纯白 `#ffffff`（`oklch(0.99 0 0)`） | 深海蓝（`oklch(0.18 0.04 255)`） | 激活项内部 `FILL 1` 实心图标前景色 |
 
 ### 4.3 侧边栏 8 组柔和彩色圆形徽标 Token
@@ -152,14 +152,14 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 
 | Token 组 | 背景类 / 前景类 | 浅色模式（Light：柔和马卡龙圆底 + 深同色图标） | 暗色模式（Dark：低明度同色圆底 + 高亮柔和前景图标） | 推荐映射模块 |
 | --- | --- | --- | --- | --- |
-| **`nav-blue`** | `bg-nav-blue` / `text-nav-blue-foreground` | 柔靛蓝底 `oklch(0.875 0.068 256)` / 深蓝 `oklch(0.35 0.115 258)` | 深蓝底 `oklch(0.32 0.065 256)` / 亮蓝 `oklch(0.84 0.09 256)` | 概览、个人与组织 |
-| **`nav-purple`** | `bg-nav-purple` / `text-nav-purple-foreground` | 柔丁香紫底 `oklch(0.865 0.075 296)` / 深紫 `oklch(0.36 0.135 296)` | 深紫底 `oklch(0.32 0.075 296)` / 亮紫 `oklch(0.84 0.1 296)` | Token 统计、AI 方案与洞察 |
-| **`nav-indigo`** | `bg-nav-indigo` / `text-nav-indigo-foreground` | 柔紫蓝底 `oklch(0.86 0.072 276)` / 深紫蓝 `oklch(0.35 0.125 276)` | 深紫蓝底 `oklch(0.32 0.07 276)` / 亮紫蓝 `oklch(0.84 0.095 276)` | Harness 接入、模型与钱包 |
-| **`nav-emerald`** | `bg-nav-emerald` / `text-nav-emerald-foreground` | 柔薄荷绿底 `oklch(0.865 0.095 148)` / 深翠绿 `oklch(0.34 0.11 148)` | 深绿底 `oklch(0.32 0.07 148)` / 亮绿 `oklch(0.84 0.1 148)` | 设备与密钥、个人档案 |
-| **`nav-sky`** | `bg-nav-sky` / `text-nav-sky-foreground` | 柔晴空蓝底 `oklch(0.88 0.068 232)` / 深空蓝 `oklch(0.34 0.095 236)` | 深空蓝底 `oklch(0.32 0.065 232)` / 亮空蓝 `oklch(0.85 0.09 232)` | 安全性与登录 |
-| **`nav-cyan`** | `bg-nav-cyan` / `text-nav-cyan-foreground` | 柔冰青蓝底 `oklch(0.89 0.065 215)` / 深青蓝 `oklch(0.35 0.09 218)` | 深青底 `oklch(0.32 0.065 215)` / 亮青 `oklch(0.85 0.09 215)` | 模型与成本、关联应用 |
-| **`nav-amber`** | `bg-nav-amber` / `text-nav-amber-foreground` | 柔暖杏橙底 `oklch(0.875 0.095 62)` / 深褐橙 `oklch(0.36 0.105 52)` | 深琥珀底 `oklch(0.34 0.07 62)` / 亮杏 `oklch(0.86 0.095 62)` | 数据与存储、隐私设置 |
-| **`nav-rose`** | `bg-nav-rose` / `text-nav-rose-foreground` | 柔樱花粉底 `oklch(0.875 0.082 350)` / 深玫红 `oklch(0.38 0.135 352)` | 深玫底 `oklch(0.33 0.075 350)` / 亮粉 `oklch(0.85 0.1 350)` | 成员协作、分享与告警 |
+| **`nav-blue`** | `bg-nav-blue` / `text-nav-blue-foreground` | 柔靛蓝底 `oklch(0.835 0.088 260)` / 深蓝 `oklch(0.39 0.145 262)` | 深蓝底 `oklch(0.32 0.065 256)` / 亮蓝 `oklch(0.84 0.09 256)` | 概览、个人与组织 |
+| **`nav-purple`** | `bg-nav-purple` / `text-nav-purple-foreground` | 柔丁香紫底 `oklch(0.83 0.105 300)` / 深紫 `oklch(0.36 0.165 296)` | 深紫底 `oklch(0.32 0.075 296)` / 亮紫 `oklch(0.84 0.1 296)` | Token 统计、AI 方案与洞察 |
+| **`nav-indigo`** | `bg-nav-indigo` / `text-nav-indigo-foreground` | 柔紫蓝底 `oklch(0.835 0.098 286)` / 深紫蓝 `oklch(0.35 0.155 285)` | 深紫蓝底 `oklch(0.32 0.07 276)` / 亮紫蓝 `oklch(0.84 0.095 276)` | Harness 接入、关联拓扑 |
+| **`nav-emerald`** | `bg-nav-emerald` / `text-nav-emerald-foreground` | 柔薄荷绿底 `oklch(0.815 0.118 148)` / 深翠绿 `oklch(0.38 0.11 148)` | 深绿底 `oklch(0.32 0.07 148)` / 亮绿 `oklch(0.84 0.1 148)` | 设备与密钥、个人档案 |
+| **`nav-sky`** | `bg-nav-sky` / `text-nav-sky-foreground` | 柔晴空蓝底 `oklch(0.825 0.098 240)` / 深空蓝 `oklch(0.38 0.105 245)` | 深空蓝底 `oklch(0.32 0.065 232)` / 亮空蓝 `oklch(0.85 0.09 232)` | 安全性与登录 |
+| **`nav-cyan`** | `bg-nav-cyan` / `text-nav-cyan-foreground` | 柔冰青蓝底 `oklch(0.83 0.095 232)` / 深青蓝 `oklch(0.38 0.1 236)` | 深青底 `oklch(0.32 0.065 215)` / 亮青 `oklch(0.85 0.09 215)` | 模型与成本、钱包与配额 |
+| **`nav-amber`** | `bg-nav-amber` / `text-nav-amber-foreground` | 柔暖杏橙底 `oklch(0.81 0.112 55)` / 深褐橙 `oklch(0.38 0.105 46)` | 深琥珀底 `oklch(0.34 0.07 62)` / 亮杏 `oklch(0.86 0.095 62)` | 数据与存储、隐私设置 |
+| **`nav-rose`** | `bg-nav-rose` / `text-nav-rose-foreground` | 柔樱花粉底 `oklch(0.815 0.115 348)` / 深玫红 `oklch(0.38 0.145 352)` | 深玫底 `oklch(0.33 0.075 350)` / 亮粉 `oklch(0.85 0.1 350)` | 成员协作、分享与告警 |
 
 ### 4.4 禁止魔法颜色硬编码（铁律）
 
@@ -193,19 +193,19 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 对应组件：`apps/web/app/components/layout/console/ConsoleSidebar.vue`、`ConsoleSidebarNav.vue`、`ConsoleSidebarNavItem.vue`、`ConsoleSidebarFooter.vue`、`ConsoleMobileDrawer.vue`。
 
 - **容器尺寸与定位**：
-  - 桌面端宽度 **`268px`**（`md:w-[268px]`），左内边距 **`16px`**（`pl-4`），右侧保留适度留白（`pr-3`），高度 `calc(100vh - 4rem)` 吸顶定位（`md:sticky md:top-16`）。
+  - 桌面端宽度 **`272px`**（`md:w-[272px]`），水平内边距 **`16px`**（`px-4`），顶部间距 `12px`（`pt-3`），高度 `calc(100vh - 4rem)` 吸顶定位（`md:sticky md:top-16`）。
   - 背景为 `bg-sidebar`（与 `--background` 一致），**无右侧分割线**。
 - **垂直轴线对齐规则（关键细节）**：
   - 每一项导航图标均为 **`40px`（`size-10`）正圆徽标**，内部图标尺寸 `20px`。
-  - **激活态与非激活态的 `40px` 圆形徽标必须严格对齐在同一垂直轴线上**：所有导航项（无论激活与否）统一采用左侧 `6px` 内边距（`pl-1.5`）与 `12px` 图标文字间距（`gap-3`），确保从上到下所有圆形徽标左缘笔直对齐，绝不因激活胶囊包裹而左右错位。
+  - **激活态与非激活态的 `40px` 圆形徽标必须严格对齐在同一垂直轴线上**：所有导航项（无论激活与否）统一采用左侧 `6px` 内边距（`p-1.5`）与 `14px` 图标文字间距（`gap-3.5`），确保从上到下所有圆形徽标左缘笔直对齐，绝不因激活胶囊包裹而左右错位。
 - **激活态（Active Pill）**：
   - 采用 **`w-fit max-w-full`** 完整圆角天蓝胶囊包裹（`rounded-full bg-sidebar-accent p-1.5 pr-5`），胶囊宽度贴合当前条目文字内容，而非铺满整行。
   - 内部 `40px` 正圆为深海蓝实心底（`bg-sidebar-primary`），内嵌纯白实心填充图标（`text-sidebar-primary-foreground`，`<GoogleIcon :name="item.icon" :filled="true" :size="20" />`）。
   - 文字为 `14px` / `font-medium` / `leading-5` / `text-sidebar-accent-foreground`。
 - **非激活态（Default & Hover）**：
-  - 整行圆角容器（`w-full rounded-full p-1.5 pr-4`），悬停时呈现柔和全圆角胶囊底色（`hover:bg-foreground/[0.045]`）。
-  - 内部 `40px` 正圆采用对应模块语义色（`bg-nav-*`）+ 深色同色系描边图标（`text-nav-*-foreground`，`<GoogleIcon :name="item.icon" :filled="false" :size="20" />`）。
-  - 文字保持高对比可读性（`text-sm font-medium leading-5 text-sidebar-foreground`），**不得大面积降透明发灰**。尚未开放的路线图条目可提供轻度态说明（如悬停可见 `即将上线`），但图标尺寸与对齐轴线必须与常规条目保持一致。
+  - 采用圆角胶囊容器（可点击项为 `w-fit max-w-full rounded-full p-1.5 pr-4`，悬停时呈现 `hover:bg-foreground/[0.06]` 柔和胶囊底色）。
+  - 内部 `40px` 正圆采用对应模块语义色（`bg-nav-*`）+ 深色同色系图标（`text-nav-*-foreground`，默认描边或按模块规范使用实心 `<GoogleIcon :name="item.icon" :filled="Boolean(item.filled)" :size="20" />`）。
+  - 文字保持高对比可读性（`text-[14px] font-medium leading-5 text-sidebar-foreground`），**不得大面积降透明发灰**。尚未开放的路线图条目可提供轻度态说明（如悬停可见 `即将上线`），但图标尺寸与对齐轴线必须与常规条目保持一致。
 - **侧边栏底部（Sidebar Footer）**：
   - 固定沉底的横向辅助链接行：`12px`（`text-xs`）`text-muted-foreground`，包含 `隐私权`、`条款`、`帮助`、`关于`，悬停转为 `text-foreground`。
 - **移动端抽屉（Mobile Drawer）**：
@@ -218,7 +218,7 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 - **页面布局**：全视口水平垂直居中（`flex min-h-screen w-full items-center justify-center bg-background p-4`），页面中不渲染顶栏与侧边栏。
 - **登录卡片规格**：
   - 单卡片容器，最大宽度 **`420px`**（`w-full max-w-[420px]`），大圆角 **`rounded-3xl`**，纯白表面（`bg-card`）+ 极轻边框（`border border-border/70`），内边距充裕（`p-8`）。
-  - **无密码设计**：仅展示 TokTaken 品牌标识、简洁标题说明、第三方 OAuth 登录入口（如 GitHub 无密码登录按钮）与必要错误提示（`LoginErrorAlert`）；**不提供**邮箱/密码表单、营销横幅或复杂多栏排版。
+  - **无密码设计**：仅展示 TokTaken 品牌标识、简洁标题说明、第三方 OAuth/OIDC 登录入口（GitHub 登录与 Logto 手机号登录）与必要错误提示（`LoginErrorAlert`）；**不提供**邮箱/密码表单、营销横幅或复杂多栏排版。
 
 ### 5.4 未登录首页 vs 已登录控制台隔离规范（GitHub 模式）
 
