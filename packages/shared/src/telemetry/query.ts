@@ -5,6 +5,8 @@ export type TelemetryStoreDriverName = 'postgres' | 'doris'
 
 export type TimeBucketInterval = '1m' | '5m' | '15m' | '1h' | '6h' | '1d'
 
+export type TelemetryRangePreset = '24h' | '7d' | '30d'
+
 export type TelemetryDimension =
   | 'deviceId'
   | 'projectKey'
@@ -51,6 +53,8 @@ export interface TelemetryTimeSeriesPoint {
   bucketStart: string
   dimensions: Partial<Record<TelemetryDimension, string>>
   eventCount: number
+  requestCount?: number
+  turnCount?: number
   errorCount: number
   inputTokens: number
   outputTokens: number
@@ -84,4 +88,123 @@ export interface TelemetrySummaryMetrics {
   totalCostUsd: number
   avgLatencyMs: number | null
   avgTtftMs?: number | null
+  avgTurnDurationMs?: number | null
+}
+
+export interface TelemetryBreakdownQuery {
+  timeRange: TelemetryTimeRange
+  dimension: TelemetryDimension
+  filters?: TelemetryFilter
+  limit?: number
+}
+
+export interface TelemetryBreakdownItem {
+  key: string
+  label?: string
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  cacheWriteByTtl: Record<string, number>
+  reasoningTokens: number
+  totalTokens: number
+  avgLatencyMs: number | null
+  avgTtftMs: number | null
+}
+
+export interface TelemetryRecentTurnsQuery {
+  timeRange: TelemetryTimeRange
+  filters?: TelemetryFilter
+  limit?: number
+}
+
+export interface TelemetryRecentTurnItem {
+  turnId: string
+  sessionId: string
+  deviceId: string
+  deviceName?: string
+  deviceKind?: string
+  harness: string
+  harnessVersion: string | null
+  projectKey: string | null
+  status: string
+  startedAt: string | null
+  endedAt: string
+  durationMs: number
+  requestCount: number
+  errorRequestCount: number
+  models: string[]
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  cacheWriteByTtl: Record<string, number>
+  reasoningTokens: number
+  totalTokens: number
+}
+
+export interface TelemetryFilterValuesQuery {
+  timeRange: TelemetryTimeRange
+  filters?: TelemetryFilter
+}
+
+export interface TelemetryFilterValues {
+  deviceIds: string[]
+  harnesses: string[]
+  models: string[]
+  requestTypes: TelemetryRequestType[]
+  reasoningEfforts: string[]
+}
+
+export interface TelemetryAnalyticsDeviceOption {
+  id: string
+  name: string
+  kind: string
+}
+
+export interface TelemetryAnalyticsFilterOptions {
+  devices: TelemetryAnalyticsDeviceOption[]
+  harnesses: string[]
+  models: string[]
+  requestTypes: TelemetryRequestType[]
+  reasoningEfforts: string[]
+}
+
+export interface PersonalAnalyticsSummary extends TelemetrySummaryMetrics {
+  avgTurnDurationMs: number | null
+  /** cacheReadTokens / (inputTokens + cacheReadTokens), clamped 0..1 */
+  cacheHitRate: number
+  /** reasoningTokens / outputTokens, clamped 0..1 */
+  reasoningShare: number
+  /** errorCount / requestCount, clamped 0..1 */
+  errorRate: number
+}
+
+export interface PersonalAnalyticsQueryParams {
+  range?: TelemetryRangePreset
+  bucket?: TimeBucketInterval
+  deviceId?: string
+  harness?: string
+  model?: string
+  requestType?: TelemetryRequestType
+}
+
+export interface PersonalAnalyticsDashboardResponse {
+  range: TelemetryRangePreset
+  bucket: TimeBucketInterval
+  timeRange: TelemetryTimeRange
+  summary: PersonalAnalyticsSummary
+  timeSeries: TelemetryTimeSeriesPoint[]
+  breakdowns: {
+    models: TelemetryBreakdownItem[]
+    requestTypes: TelemetryBreakdownItem[]
+    harnesses: TelemetryBreakdownItem[]
+    devices: TelemetryBreakdownItem[]
+    reasoningEfforts: TelemetryBreakdownItem[]
+  }
+  recentTurns: TelemetryRecentTurnItem[]
+  filterOptions: TelemetryAnalyticsFilterOptions
 }
