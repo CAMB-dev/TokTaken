@@ -190,6 +190,149 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['destroy']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'organizations.index': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/organizations'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['index']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['index']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['index']>>>
+    }
+  }
+  'organizations.store': {
+    methods: ["POST"]
+    pattern: '/api/v1/organizations'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').createOrganizationValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').createOrganizationValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['store']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.inviteLink': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/organizations/:id/invite-link'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['inviteLink']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['inviteLink']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['inviteLink']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.resetInviteLink': {
+    methods: ["POST"]
+    pattern: '/api/v1/organizations/:id/invite-link/reset'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['resetInviteLink']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['resetInviteLink']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['resetInviteLink']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.members.updateRole': {
+    methods: ["PATCH"]
+    pattern: '/api/v1/organizations/:id/members/:userId'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').organizationMemberParamsValidator)>|InferInput<(typeof import('#validators/organization').updateOrganizationMemberRoleValidator)>>
+      paramsTuple: [ParamValue, ParamValue]
+      params: { id: ParamValue; userId: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').organizationMemberParamsValidator)>|InferInput<(typeof import('#validators/organization').updateOrganizationMemberRoleValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['updateMemberRole']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['updateMemberRole']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['updateMemberRole']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.members.remove': {
+    methods: ["DELETE"]
+    pattern: '/api/v1/organizations/:id/members/:userId'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').organizationMemberParamsValidator)>>
+      paramsTuple: [ParamValue, ParamValue]
+      params: { id: ParamValue; userId: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').organizationMemberParamsValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['removeMember']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['removeMember']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['removeMember']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.transferOwnership': {
+    methods: ["POST"]
+    pattern: '/api/v1/organizations/:id/transfer-ownership'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/organization').transferOrganizationOwnershipValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/organization').transferOrganizationOwnershipValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['transferOwnership']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['transferOwnership']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['transferOwnership']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'organizations.leave': {
+    methods: ["POST"]
+    pattern: '/api/v1/organizations/:id/leave'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['leave']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['leave']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/organizations_controller').default['leave']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'invitations.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/invitations/:token'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').invitationTokenParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'invitations.accept': {
+    methods: ["POST"]
+    pattern: '/api/v1/invitations/:token/accept'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/organization').invitationTokenParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/organization').invitationTokenParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['accept']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['accept']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['accept']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'ingest.turns.store': {
     methods: ["POST"]
     pattern: '/api/v1/ingest/turns'

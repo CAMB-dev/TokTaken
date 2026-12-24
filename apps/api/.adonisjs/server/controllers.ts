@@ -7,7 +7,9 @@ export const controllers = {
   Auth: () => import('#controllers/auth_controller'),
   Devices: () => import('#controllers/devices_controller'),
   Health: () => import('#controllers/health_controller'),
+  Invitations: () => import('#controllers/invitations_controller'),
   Oauth: () => import('#controllers/oauth_controller'),
+  Organizations: () => import('#controllers/organizations_controller'),
   Profile: () => import('#controllers/profile_controller'),
   TelemetryIngest: () => import('#controllers/telemetry_ingest_controller'),
 }

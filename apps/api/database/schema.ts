@@ -100,6 +100,42 @@ export class DeviceSchema extends BaseModel {
   declare updatedAt: DateTime | null
 }
 
+export class OrganizationInvitationSchema extends BaseModel {
+  static $columns = [
+    'createdAt',
+    'createdByUserId',
+    'expiresAt',
+    'id',
+    'organizationId',
+    'revokedAt',
+    'role',
+    'token',
+    'updatedAt',
+    'useCount',
+  ] as const
+  $columns = OrganizationInvitationSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare createdByUserId: number | null
+  @column.dateTime()
+  declare expiresAt: DateTime | null
+  @column({ isPrimary: true })
+  declare id: number
+  @column()
+  declare organizationId: number
+  @column.dateTime()
+  declare revokedAt: DateTime | null
+  @column()
+  declare role: string
+  @column()
+  declare token: string
+  @column.dateTime({ autoCreate: true, autoUpdate: true })
+  declare updatedAt: DateTime
+  @column()
+  declare useCount: number
+}
+
 export class OrganizationMemberSchema extends BaseModel {
   static $columns = ['createdAt', 'id', 'organizationId', 'role', 'updatedAt', 'userId'] as const
   $columns = OrganizationMemberSchema.$columns

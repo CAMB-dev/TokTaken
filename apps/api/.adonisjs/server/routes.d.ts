@@ -18,6 +18,17 @@ export type ScannedRoutes = {
     'devices.rotateKey': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'devices.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'devices.destroy': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.index': { paramsTuple?: []; params?: {} }
+    'organizations.store': { paramsTuple?: []; params?: {} }
+    'organizations.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.resetInviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.members.updateRole': { paramsTuple: [ParamValue,ParamValue]; params: {'id': ParamValue,'userId': ParamValue} }
+    'organizations.members.remove': { paramsTuple: [ParamValue,ParamValue]; params: {'id': ParamValue,'userId': ParamValue} }
+    'organizations.transferOwnership': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.leave': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'invitations.accept': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
   }
   GET: {
@@ -28,6 +39,10 @@ export type ScannedRoutes = {
     'account.profile': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.index': { paramsTuple?: []; params?: {} }
+    'organizations.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
   }
   HEAD: {
     'health.show': { paramsTuple?: []; params?: {} }
@@ -37,6 +52,10 @@ export type ScannedRoutes = {
     'account.profile': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.index': { paramsTuple?: []; params?: {} }
+    'organizations.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
   }
   POST: {
     'auth.logout': { paramsTuple?: []; params?: {} }
@@ -44,13 +63,20 @@ export type ScannedRoutes = {
     'devices.store': { paramsTuple?: []; params?: {} }
     'devices.rotateKey': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'devices.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.store': { paramsTuple?: []; params?: {} }
+    'organizations.resetInviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.transferOwnership': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.leave': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'invitations.accept': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
   }
   PATCH: {
     'devices.update': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.members.updateRole': { paramsTuple: [ParamValue,ParamValue]; params: {'id': ParamValue,'userId': ParamValue} }
   }
   DELETE: {
     'devices.destroy': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'organizations.members.remove': { paramsTuple: [ParamValue,ParamValue]; params: {'id': ParamValue,'userId': ParamValue} }
   }
 }
 declare module '@adonisjs/core/types/http' {

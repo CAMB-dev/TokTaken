@@ -26,6 +26,23 @@ export interface ApiDefinition {
     revoke: typeof routes['devices.revoke']
     destroy: typeof routes['devices.destroy']
   }
+  organizations: {
+    index: typeof routes['organizations.index']
+    store: typeof routes['organizations.store']
+    show: typeof routes['organizations.show']
+    inviteLink: typeof routes['organizations.inviteLink']
+    resetInviteLink: typeof routes['organizations.resetInviteLink']
+    members: {
+      updateRole: typeof routes['organizations.members.updateRole']
+      remove: typeof routes['organizations.members.remove']
+    }
+    transferOwnership: typeof routes['organizations.transferOwnership']
+    leave: typeof routes['organizations.leave']
+  }
+  invitations: {
+    show: typeof routes['invitations.show']
+    accept: typeof routes['invitations.accept']
+  }
   ingest: {
     turns: {
       store: typeof routes['ingest.turns.store']

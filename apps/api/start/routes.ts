@@ -66,6 +66,41 @@ router
 
     router
       .group(() => {
+        router.get('/', [controllers.Organizations, 'index']).as('index')
+        router.post('/', [controllers.Organizations, 'store']).as('store')
+        router.get(':id', [controllers.Organizations, 'show']).as('show')
+        router.get(':id/invite-link', [controllers.Organizations, 'inviteLink']).as('inviteLink')
+        router
+          .post(':id/invite-link/reset', [controllers.Organizations, 'resetInviteLink'])
+          .as('resetInviteLink')
+        router
+          .patch(':id/members/:userId', [controllers.Organizations, 'updateMemberRole'])
+          .as('members.updateRole')
+        router
+          .delete(':id/members/:userId', [controllers.Organizations, 'removeMember'])
+          .as('members.remove')
+        router
+          .post(':id/transfer-ownership', [controllers.Organizations, 'transferOwnership'])
+          .as('transferOwnership')
+        router.post(':id/leave', [controllers.Organizations, 'leave']).as('leave')
+      })
+      .prefix('organizations')
+      .as('organizations')
+      .use(middleware.auth({ guards: ['web'] }))
+
+    router
+      .group(() => {
+        router.get(':token', [controllers.Invitations, 'show']).as('show')
+        router
+          .post(':token/accept', [controllers.Invitations, 'accept'])
+          .as('accept')
+          .use(middleware.auth({ guards: ['web'] }))
+      })
+      .prefix('invitations')
+      .as('invitations')
+
+    router
+      .group(() => {
         router.post('turns', [controllers.TelemetryIngest, 'storeTurn']).as('turns.store')
       })
       .prefix('ingest')
