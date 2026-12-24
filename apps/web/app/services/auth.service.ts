@@ -3,6 +3,8 @@ import type {
   AuthLogoutResponse,
   AuthProviderDescriptor,
   AuthSessionResponse,
+  OAuthCallbackRequest,
+  OAuthCallbackResponse,
   OAuthProviderName,
 } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
@@ -61,6 +63,22 @@ export const authService = {
     const response = await client<ApiSuccessResponse<AuthLogoutResponse>>('/api/v1/auth/logout', {
       method: 'POST',
     })
+    return response.data
+  },
+
+  async completeOAuthCallback(
+    provider: OAuthProviderName,
+    payload: OAuthCallbackRequest,
+    scopeHeader?: string
+  ): Promise<OAuthCallbackResponse> {
+    const client = useApiClient(scopeHeader)
+    const response = await client<ApiSuccessResponse<OAuthCallbackResponse>>(
+      `/api/v1/auth/oauth/${provider}/callback`,
+      {
+        method: 'POST',
+        body: payload,
+      }
+    )
     return response.data
   },
 

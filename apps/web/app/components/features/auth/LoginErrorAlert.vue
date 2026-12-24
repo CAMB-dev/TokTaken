@@ -42,6 +42,7 @@ const errorContent = computed(() => {
     case 'oauth_profile_failed':
     case 'E_OAUTH_EXCHANGE_FAILED':
     case 'E_OAUTH_CALLBACK_FAILED':
+    case 'E_OAUTH_REDIRECT_FAILED':
       return {
         title: '身份验证失败',
         description: `无法从 ${providerDisplayName.value} 完成授权凭证交换，请稍后再试。`,

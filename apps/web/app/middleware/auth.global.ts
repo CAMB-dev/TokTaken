@@ -1,14 +1,26 @@
+import { OAUTH_FRONTEND_CALLBACK_PATH_PREFIX } from '@toktaken/shared'
 import { AUTH_SESSION_STALE_TIME_MS } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
 import { authService } from '~/services/auth.service'
 
 const PROTECTED_PREFIXES = ['/devices', '/organizations', '/security'] as const
 
+function isOAuthCallbackRoute(path: string): boolean {
+  return (
+    path === OAUTH_FRONTEND_CALLBACK_PATH_PREFIX ||
+    path.startsWith(`${OAUTH_FRONTEND_CALLBACK_PATH_PREFIX}/`)
+  )
+}
+
 function isProtectedConsoleRoute(path: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {
+  if (isOAuthCallbackRoute(to.path)) {
+    return
+  }
+
   const { $queryClient } = useNuxtApp()
   const scopeHeaderState = useState<string | null>('toktaken-workspace-scope', () => null)
 
