@@ -18,10 +18,6 @@ export const queryKeys = {
     all: ['organizations'] as const,
     list: () => [...queryKeys.organizations.all, 'list'] as const,
   },
-  health: {
-    all: ['health'] as const,
-    status: () => [...queryKeys.health.all, 'status'] as const,
-  },
   telemetry: {
     all: ['telemetry'] as const,
     summary: (query: TelemetrySummaryQuery) =>

@@ -12,7 +12,6 @@ const quickActions = [
   { label: '个人与组织', to: '/organizations', keywords: '个人 组织 org workspace scope' },
   { label: '管理设备', to: '/devices', keywords: '设备 device key 密钥 电脑 mac 服务器 虚拟机' },
   { label: '登录与安全', to: '/security', keywords: '登录 安全 github logto 手机号 oauth' },
-  { label: '查看存储状态', to: '#storage-status', keywords: '存储 postgres timescale doris health' },
 ] as const
 
 const contactSubtitle = computed(
@@ -29,11 +28,6 @@ const visibleActions = computed(() => {
 })
 
 async function handleActionSelect(to: string) {
-  if (to.startsWith('#')) {
-    const el = document.querySelector(to)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    return
-  }
   await navigateTo(to)
 }
 
