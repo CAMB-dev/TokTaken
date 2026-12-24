@@ -21,5 +21,6 @@ export interface OrganizationSummary {
   name: string
   role: OrganizationRole
   avatarUrl: string | null
+  memberCount?: number
   createdAt: string
 }
