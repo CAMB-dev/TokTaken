@@ -1,5 +1,6 @@
 export * from './api/envelope.js'
 export * from './auth/auth.js'
+export * from './device/device.js'
 export * from './pat/pat.js'
 export * from './scope/scope.js'
 export * from './telemetry/event.js'

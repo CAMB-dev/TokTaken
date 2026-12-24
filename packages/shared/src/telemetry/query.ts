@@ -4,7 +4,14 @@ export type TelemetryStoreDriverName = 'postgres' | 'doris'
 
 export type TimeBucketInterval = '1m' | '5m' | '15m' | '1h' | '6h' | '1d'
 
-export type TelemetryDimension = 'projectKey' | 'harnessId' | 'provider' | 'model' | 'status' | 'granularity'
+export type TelemetryDimension =
+  | 'deviceId'
+  | 'projectKey'
+  | 'harnessId'
+  | 'provider'
+  | 'model'
+  | 'status'
+  | 'granularity'
 
 export interface TelemetryTimeRange {
   /** Inclusive ISO-8601 UTC start timestamp */
@@ -16,6 +23,7 @@ export interface TelemetryTimeRange {
 export interface TelemetryFilter {
   scopeType?: AnalyticsScopeType
   scopeIds?: string[]
+  deviceIds?: string[]
   projectKeys?: string[]
   harnessIds?: string[]
   providers?: string[]

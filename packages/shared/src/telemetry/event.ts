@@ -38,6 +38,12 @@ export interface TelemetryEventInput {
   occurredAt: string
   scopeType?: AnalyticsScopeType
   scopeId?: string
+  /**
+   * Identifier of the registered Device that reported this telemetry event.
+   * When ingested via a device key, the server authoritatively stamps `deviceId`
+   * from the authenticated device record.
+   */
+  deviceId?: string
   projectKey: string
   harnessId: string
   harnessVersion?: string
