@@ -12,21 +12,33 @@ export default class OAuthController {
   constructor(private readonly oauthService: OAuthService) {}
 
   async redirect({ params, request, response, session }: HttpContext) {
-    const payload = await request.validateUsing(oauthRedirectValidator, {
-      data: {
-        provider: params.provider,
-        next: request.qs().next,
-      },
-    })
+    const rawProvider = typeof params.provider === 'string' ? params.provider : 'unknown'
 
-    const { authorizationUrl, transaction } = this.oauthService.createAuthorizationRequest(
-      payload.provider,
-      payload.next
-    )
+    try {
+      const payload = await request.validateUsing(oauthRedirectValidator, {
+        data: {
+          provider: params.provider,
+          next: request.qs().next,
+        },
+      })
 
-    session.put(OAUTH_TRANSACTION_SESSION_KEY, transaction)
+      const { authorizationUrl, transaction } = this.oauthService.createAuthorizationRequest(
+        payload.provider,
+        payload.next
+      )
 
-    return response.redirect().withQs(false).toPath(authorizationUrl)
+      session.put(OAUTH_TRANSACTION_SESSION_KEY, transaction)
+
+      return response.redirect().withQs(false).toPath(authorizationUrl)
+    } catch (error) {
+      const errorCode =
+        error instanceof DomainException && error.code ? error.code : 'E_OAUTH_REDIRECT_FAILED'
+      const failureUrl = new URL(`${this.oauthService.webAppUrl}/login`)
+      failureUrl.searchParams.set('error', errorCode)
+      failureUrl.searchParams.set('provider', rawProvider)
+
+      return response.redirect().withQs(false).toPath(failureUrl.toString())
+    }
   }
 
   async callback({ auth, params, request, response, session }: HttpContext) {

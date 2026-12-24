@@ -92,10 +92,6 @@ export default class AuthSessionService {
     }
   }
 
-  async revokeApiTokenIfPresent(user: User): Promise<void> {
-    await this.userRepository.revokeCurrentAccessToken(user)
-  }
-
   private resolveActiveScope(
     availableScopes: AnalyticsScopeRef[],
     fallbackScope: AnalyticsScopeRef,

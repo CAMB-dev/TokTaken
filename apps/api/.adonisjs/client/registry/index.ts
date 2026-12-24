@@ -50,6 +50,48 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"]],
     types: placeholder as Registry['account.profile']['types'],
   },
+  'devices.index': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/devices',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"]],
+    types: placeholder as Registry['devices.index']['types'],
+  },
+  'devices.store': {
+    methods: ["POST"],
+    pattern: '/api/v1/devices',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"]],
+    types: placeholder as Registry['devices.store']['types'],
+  },
+  'devices.show': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/devices/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"]],
+    types: placeholder as Registry['devices.show']['types'],
+  },
+  'devices.update': {
+    methods: ["PATCH"],
+    pattern: '/api/v1/devices/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"]],
+    types: placeholder as Registry['devices.update']['types'],
+  },
+  'devices.rotateKey': {
+    methods: ["POST"],
+    pattern: '/api/v1/devices/:id/rotate-key',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"],[0,"rotate-key"]],
+    types: placeholder as Registry['devices.rotateKey']['types'],
+  },
+  'devices.revoke': {
+    methods: ["POST"],
+    pattern: '/api/v1/devices/:id/revoke',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"],[0,"revoke"]],
+    types: placeholder as Registry['devices.revoke']['types'],
+  },
+  'devices.destroy': {
+    methods: ["DELETE"],
+    pattern: '/api/v1/devices/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"devices"],[1,"id"]],
+    types: placeholder as Registry['devices.destroy']['types'],
+  },
 } as const satisfies Record<string, AdonisEndpoint>
 
 export { routes }

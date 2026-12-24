@@ -99,6 +99,97 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['show']>>>
     }
   }
+  'devices.index': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/devices'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/device').listDevicesQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['index']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.store': {
+    methods: ["POST"]
+    pattern: '/api/v1/devices'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device').createDeviceValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/device').createDeviceValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['store']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/devices/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.update': {
+    methods: ["PATCH"]
+    pattern: '/api/v1/devices/:id'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>|InferInput<(typeof import('#validators/device').updateDeviceValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>|InferInput<(typeof import('#validators/device').updateDeviceValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['update']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['update']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['update']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.rotateKey': {
+    methods: ["POST"]
+    pattern: '/api/v1/devices/:id/rotate-key'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['rotateKey']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['rotateKey']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['rotateKey']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.revoke': {
+    methods: ["POST"]
+    pattern: '/api/v1/devices/:id/revoke'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['revoke']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['revoke']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['revoke']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'devices.destroy': {
+    methods: ["DELETE"]
+    pattern: '/api/v1/devices/:id'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device').deviceIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['destroy']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['destroy']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/devices_controller').default['destroy']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
 }
 
 export namespace Route {

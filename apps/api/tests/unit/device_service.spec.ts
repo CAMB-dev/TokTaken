@@ -1,0 +1,458 @@
+import { test } from '@japa/runner'
+import type {
+  DeviceStatus,
+  HealthDependencyStatus,
+  TelemetryEventInput,
+  TelemetryEventRecord,
+  TelemetryIngestBatchResponse,
+  TelemetrySummaryMetrics,
+  TelemetrySummaryQuery,
+  TelemetryTimeSeriesPoint,
+  TelemetryTimeSeriesQuery,
+} from '@toktaken/shared'
+import { DateTime } from 'luxon'
+import DeviceKeyGenerator, { DEVICE_KEY_PREFIX } from '#auth/device/device_key_generator'
+import type {
+  AuthenticatedDeviceContext,
+  CreateDeviceRecordDto,
+  RotateDeviceKeyRecordDto,
+  UpdateDeviceRecordDto,
+} from '#dtos/device_dto'
+import { OrganizationAccessDeniedException } from '#exceptions/auth_exception'
+import {
+  DeviceAccessDeniedException,
+  DeviceAlreadyRevokedException,
+  DeviceNotFoundException,
+  InvalidDeviceKeyException,
+} from '#exceptions/device_exception'
+import Device from '#models/device'
+import OrganizationMember from '#models/organization_member'
+import type DeviceRepository from '#repositories/device_repository'
+import type OrganizationRepository from '#repositories/organization_repository'
+import DeviceAuthService from '#services/device_auth_service'
+import DeviceService from '#services/device_service'
+import TelemetryIngestService from '#services/telemetry_ingest_service'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+
+class InMemoryDeviceRepository {
+  readonly records = new Map<string, Device>()
+  readonly touchCalls: Array<{ deviceId: string; ipAddress: string | null }> = []
+  failTouchLastSeen = false
+
+  async listPersonalByOwner(userId: number, status?: DeviceStatus): Promise<Device[]> {
+    return Array.from(this.records.values()).filter(
+      (device) =>
+        device.ownerUserId === userId &&
+        device.organizationId === null &&
+        (!status || device.status === status)
+    )
+  }
+
+  async listByOrganization(organizationId: number, status?: DeviceStatus): Promise<Device[]> {
+    return Array.from(this.records.values()).filter(
+      (device) => device.organizationId === organizationId && (!status || device.status === status)
+    )
+  }
+
+  async findById(deviceId: string): Promise<Device | null> {
+    return this.records.get(deviceId) ?? null
+  }
+
+  async findByKeyHash(keyHash: string): Promise<Device | null> {
+    for (const device of this.records.values()) {
+      if (device.keyHash === keyHash) {
+        return device
+      }
+    }
+    return null
+  }
+
+  async create(record: CreateDeviceRecordDto): Promise<Device> {
+    const device = new Device()
+    device.id = record.id
+    device.ownerUserId = record.ownerUserId
+    device.organizationId = record.organizationId
+    device.name = record.name
+    device.kind = record.kind
+    device.os = record.os
+    device.hostname = record.hostname
+    device.description = record.description
+    device.status = record.status
+    device.keyPrefix = record.keyPrefix
+    device.keyHash = record.keyHash
+    device.keyRotatedAt = null
+    device.lastSeenAt = null
+    device.lastSeenIp = null
+    device.revokedAt = null
+    device.createdAt = DateTime.utc()
+    device.updatedAt = device.createdAt
+    this.records.set(device.id, device)
+    return device
+  }
+
+  async update(device: Device, patch: UpdateDeviceRecordDto): Promise<Device> {
+    if (patch.name !== undefined) device.name = patch.name
+    if (patch.kind !== undefined) device.kind = patch.kind
+    if (patch.os !== undefined) device.os = patch.os
+    if (patch.hostname !== undefined) device.hostname = patch.hostname
+    if (patch.description !== undefined) device.description = patch.description
+    device.updatedAt = DateTime.utc()
+    return device
+  }
+
+  async rotateKey(device: Device, payload: RotateDeviceKeyRecordDto): Promise<Device> {
+    device.keyPrefix = payload.keyPrefix
+    device.keyHash = payload.keyHash
+    device.keyRotatedAt = payload.keyRotatedAt
+    device.updatedAt = DateTime.utc()
+    return device
+  }
+
+  async revoke(device: Device, revokedAt: DateTime): Promise<Device> {
+    device.status = 'revoked'
+    device.revokedAt = revokedAt
+    device.updatedAt = DateTime.utc()
+    return device
+  }
+
+  async delete(device: Device): Promise<void> {
+    this.records.delete(device.id)
+  }
+
+  async touchLastSeen(deviceId: string, ipAddress?: string | null): Promise<void> {
+    if (this.failTouchLastSeen) {
+      throw new Error('transient db write error')
+    }
+    this.touchCalls.push({ deviceId, ipAddress: ipAddress ?? null })
+    const device = this.records.get(deviceId)
+    if (device) {
+      device.lastSeenAt = DateTime.utc()
+      device.lastSeenIp = ipAddress ?? null
+    }
+  }
+}
+
+class InMemoryOrganizationRepository {
+  readonly memberships = new Map<string, OrganizationMember>()
+
+  addMembership(organizationId: number, userId: number, role: string): void {
+    const member = new OrganizationMember()
+    member.organizationId = organizationId
+    member.userId = userId
+    member.role = role
+    this.memberships.set(`${organizationId}:${userId}`, member)
+  }
+
+  async findMembership(organizationId: number, userId: number): Promise<OrganizationMember | null> {
+    return this.memberships.get(`${organizationId}:${userId}`) ?? null
+  }
+}
+
+class RecordingTelemetryStore extends TelemetryStoreContract {
+  readonly driverName = 'memory'
+  readonly ingested: TelemetryEventRecord[] = []
+
+  async ingestBatch(events: TelemetryEventRecord[]): Promise<TelemetryIngestBatchResponse> {
+    this.ingested.push(...events)
+    return {
+      accepted: events.length,
+      rejected: 0,
+      driver: this.driverName,
+    }
+  }
+
+  async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
+    return []
+  }
+
+  async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
+    return {
+      eventCount: this.ingested.length,
+      requestCount: 0,
+      turnCount: 0,
+      errorCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      totalCostUsd: 0,
+      avgLatencyMs: null,
+    }
+  }
+
+  async healthCheck(): Promise<HealthDependencyStatus> {
+    return { status: 'up', driver: this.driverName }
+  }
+}
+
+test.group('DeviceKeyGenerator', () => {
+  test('generates unique prefixed keys and verifies SHA-256 digests in constant time', async ({
+    assert,
+  }) => {
+    const generator = new DeviceKeyGenerator()
+    const first = generator.generate()
+    const second = generator.generate()
+
+    assert.isTrue(first.rawKey.startsWith(DEVICE_KEY_PREFIX))
+    assert.isTrue(generator.isValidKeyFormat(first.rawKey))
+    assert.equal(first.keyPrefix, first.rawKey.slice(0, 15))
+    assert.lengthOf(first.keyHash, 64)
+    assert.notEqual(first.rawKey, second.rawKey)
+    assert.notEqual(first.keyHash, second.keyHash)
+
+    assert.isTrue(generator.verifyKeyHash(first.rawKey, first.keyHash))
+    assert.isFalse(generator.verifyKeyHash(second.rawKey, first.keyHash))
+    assert.isFalse(generator.verifyKeyHash('invalid_key', first.keyHash))
+    assert.isFalse(generator.verifyKeyHash(first.rawKey, 'short'))
+  })
+})
+
+test.group('DeviceService', () => {
+  test('creates, lists, updates, rotates key, revokes, and deletes personal devices with hash-only storage', async ({
+    assert,
+  }) => {
+    const deviceRepo = new InMemoryDeviceRepository()
+    const orgRepo = new InMemoryOrganizationRepository()
+    const keyGen = new DeviceKeyGenerator()
+    const service = new DeviceService(
+      deviceRepo as unknown as DeviceRepository,
+      orgRepo as unknown as OrganizationRepository,
+      keyGen
+    )
+
+    const created = await service.createDevice(10, {
+      name: 'MacBook Pro M4',
+      kind: 'mac',
+      os: 'macOS 15.2',
+      hostname: 'mbp-local',
+      description: 'Primary dev machine',
+    })
+
+    assert.isTrue(created.deviceKey.startsWith(DEVICE_KEY_PREFIX))
+    assert.equal(created.device.name, 'MacBook Pro M4')
+    assert.equal(created.device.scopeType, 'personal')
+    assert.isNull(created.device.organizationId)
+    assert.equal(created.device.status, 'active')
+    assert.equal(created.device.keyPrefix, created.deviceKey.slice(0, 15))
+
+    const storedRecord = deviceRepo.records.get(created.device.id)!
+    assert.equal(storedRecord.keyHash, keyGen.hashKey(created.deviceKey))
+    assert.notEqual(storedRecord.keyHash, created.deviceKey)
+
+    const listed = await service.listDevices(10)
+    assert.lengthOf(listed.devices, 1)
+    assert.equal(listed.devices[0]?.id, created.device.id)
+
+    const updated = await service.updateDevice(10, created.device.id, {
+      name: 'Workstation M4',
+      description: null,
+    })
+    assert.equal(updated.name, 'Workstation M4')
+    assert.isNull(updated.description)
+
+    const rotated = await service.rotateDeviceKey(10, created.device.id)
+    assert.notEqual(rotated.deviceKey, created.deviceKey)
+    assert.equal(rotated.device.keyPrefix, rotated.deviceKey.slice(0, 15))
+    assert.isNotNull(rotated.device.keyRotatedAt)
+    assert.equal(storedRecord.keyHash, keyGen.hashKey(rotated.deviceKey))
+
+    const revoked = await service.revokeDevice(10, created.device.id)
+    assert.equal(revoked.status, 'revoked')
+    assert.isNotNull(revoked.revokedAt)
+
+    await assert.rejects(
+      () => service.rotateDeviceKey(10, created.device.id),
+      DeviceAlreadyRevokedException
+    )
+    await assert.rejects(
+      () => service.revokeDevice(10, created.device.id),
+      DeviceAlreadyRevokedException
+    )
+
+    await service.deleteDevice(10, created.device.id)
+    await assert.rejects(() => service.getDevice(10, created.device.id), DeviceNotFoundException)
+  })
+
+  test('enforces personal ownership and organization membership/admin roles', async ({
+    assert,
+  }) => {
+    const deviceRepo = new InMemoryDeviceRepository()
+    const orgRepo = new InMemoryOrganizationRepository()
+    const keyGen = new DeviceKeyGenerator()
+    const service = new DeviceService(
+      deviceRepo as unknown as DeviceRepository,
+      orgRepo as unknown as OrganizationRepository,
+      keyGen
+    )
+
+    orgRepo.addMembership(77, 1, 'owner')
+    orgRepo.addMembership(77, 2, 'member')
+
+    const personal = await service.createDevice(1, { name: 'Linux Box', kind: 'desktop' })
+
+    await assert.rejects(
+      () => service.getDevice(2, personal.device.id),
+      DeviceAccessDeniedException
+    )
+    await assert.rejects(
+      () => service.updateDevice(2, personal.device.id, { name: 'Hijacked' }),
+      DeviceAccessDeniedException
+    )
+    await assert.rejects(
+      () => service.deleteDevice(2, personal.device.id),
+      DeviceAccessDeniedException
+    )
+
+    await assert.rejects(
+      () => service.createDevice(2, { name: 'Org Runner', kind: 'server', organizationId: 77 }),
+      OrganizationAccessDeniedException
+    )
+    await assert.rejects(
+      () => service.listDevices(3, { organizationId: 77 }),
+      OrganizationAccessDeniedException
+    )
+
+    const orgDevice = await service.createDevice(1, {
+      name: 'Prod GPU Node',
+      kind: 'server',
+      organizationId: 77,
+    })
+    assert.equal(orgDevice.device.scopeType, 'organization')
+    assert.equal(orgDevice.device.organizationId, 77)
+
+    const memberList = await service.listDevices(2, { organizationId: 77 })
+    assert.lengthOf(memberList.devices, 1)
+
+    const memberRead = await service.getDevice(2, orgDevice.device.id)
+    assert.equal(memberRead.id, orgDevice.device.id)
+
+    await assert.rejects(
+      () => service.rotateDeviceKey(2, orgDevice.device.id),
+      DeviceAccessDeniedException
+    )
+  })
+})
+
+test.group('DeviceAuthService & TelemetryIngestService', () => {
+  test('extracts keys from Bearer and X-TokTaken-Device-Key headers and authenticates active devices', async ({
+    assert,
+  }) => {
+    const deviceRepo = new InMemoryDeviceRepository()
+    const orgRepo = new InMemoryOrganizationRepository()
+    const keyGen = new DeviceKeyGenerator()
+    const deviceService = new DeviceService(
+      deviceRepo as unknown as DeviceRepository,
+      orgRepo as unknown as OrganizationRepository,
+      keyGen
+    )
+    const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
+
+    orgRepo.addMembership(42, 9, 'admin')
+
+    assert.equal(
+      authService.extractKeyFromHeaders('Bearer tt_dev_token123', undefined),
+      'tt_dev_token123'
+    )
+    assert.equal(
+      authService.extractKeyFromHeaders(undefined, 'tt_dev_header456'),
+      'tt_dev_header456'
+    )
+    assert.isNull(authService.extractKeyFromHeaders(undefined, undefined))
+
+    const personalCreated = await deviceService.createDevice(9, {
+      name: 'Dev Laptop',
+      kind: 'mac',
+    })
+    const personalCtx = await authService.authenticate(personalCreated.deviceKey, '203.0.113.10')
+
+    assert.deepEqual(personalCtx, {
+      deviceId: personalCreated.device.id,
+      ownerUserId: 9,
+      organizationId: null,
+      scopeType: 'personal',
+      scopeId: '9',
+      name: 'Dev Laptop',
+      kind: 'mac',
+    })
+    assert.lengthOf(deviceRepo.touchCalls, 1)
+    assert.equal(deviceRepo.touchCalls[0]?.ipAddress, '203.0.113.10')
+
+    const orgCreated = await deviceService.createDevice(9, {
+      name: 'CI VM',
+      kind: 'vm',
+      organizationId: 42,
+    })
+
+    deviceRepo.failTouchLastSeen = true
+    const orgCtx = await authService.authenticate(orgCreated.deviceKey, '198.51.100.5')
+    assert.equal(orgCtx.scopeType, 'organization')
+    assert.equal(orgCtx.scopeId, '42')
+    assert.equal(orgCtx.deviceId, orgCreated.device.id)
+    deviceRepo.failTouchLastSeen = false
+
+    await deviceService.revokeDevice(9, personalCreated.device.id)
+
+    await assert.rejects(
+      () => authService.authenticate(personalCreated.deviceKey),
+      InvalidDeviceKeyException
+    )
+    await assert.rejects(() => authService.authenticate(''), InvalidDeviceKeyException)
+    await assert.rejects(
+      () => authService.authenticate('not-a-valid-key'),
+      InvalidDeviceKeyException
+    )
+    await assert.rejects(
+      () => authService.authenticate(keyGen.generate().rawKey),
+      InvalidDeviceKeyException
+    )
+  })
+
+  test('TelemetryIngestService authoritatively stamps deviceId, scopeType, and scopeId from AuthenticatedDeviceContext', async ({
+    assert,
+  }) => {
+    const store = new RecordingTelemetryStore()
+    const ingestService = new TelemetryIngestService(store)
+
+    const deviceContext: AuthenticatedDeviceContext = {
+      deviceId: '550e8400-e29b-41d4-a716-446655440000',
+      ownerUserId: 9,
+      organizationId: 42,
+      scopeType: 'organization',
+      scopeId: '42',
+      name: 'CI VM',
+      kind: 'vm',
+    }
+
+    const spoofedEvent: TelemetryEventInput = {
+      eventId: 'evt-device-01',
+      occurredAt: '2026-12-24T12:00:00.000Z',
+      scopeType: 'personal',
+      scopeId: '99999',
+      deviceId: 'spoofed-device-id',
+      projectKey: 'toktaken-core',
+      harnessId: 'claude-code',
+      granularity: 'request',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4',
+      status: 'ok',
+      usage: {
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 150,
+      },
+    }
+
+    const response = await ingestService.ingestBatch([spoofedEvent], deviceContext)
+
+    assert.equal(response.accepted, 1)
+    assert.lengthOf(store.ingested, 1)
+    assert.equal(store.ingested[0]?.deviceId, deviceContext.deviceId)
+    assert.equal(store.ingested[0]?.scopeType, 'organization')
+    assert.equal(store.ingested[0]?.scopeId, '42')
+  })
+})

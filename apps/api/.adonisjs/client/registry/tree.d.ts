@@ -17,4 +17,13 @@ export interface ApiDefinition {
   account: {
     profile: typeof routes['account.profile']
   }
+  devices: {
+    index: typeof routes['devices.index']
+    store: typeof routes['devices.store']
+    show: typeof routes['devices.show']
+    update: typeof routes['devices.update']
+    rotateKey: typeof routes['devices.rotateKey']
+    revoke: typeof routes['devices.revoke']
+    destroy: typeof routes['devices.destroy']
+  }
 }

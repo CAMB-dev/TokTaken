@@ -1,0 +1,83 @@
+import type { DeviceStatus } from '@toktaken/shared'
+import type { DateTime } from 'luxon'
+import type {
+  CreateDeviceRecordDto,
+  RotateDeviceKeyRecordDto,
+  UpdateDeviceRecordDto,
+} from '#dtos/device_dto'
+import Device from '#models/device'
+
+/**
+ * Control-plane relational repository for Device persistence (PostgreSQL / Lucid).
+ */
+export default class DeviceRepository {
+  async listPersonalByOwner(userId: number, status?: DeviceStatus): Promise<Device[]> {
+    const query = Device.query().where('ownerUserId', userId).whereNull('organizationId')
+
+    if (status) {
+      query.where('status', status)
+    }
+
+    return query.orderBy('createdAt', 'desc')
+  }
+
+  async listByOrganization(organizationId: number, status?: DeviceStatus): Promise<Device[]> {
+    const query = Device.query().where('organizationId', organizationId)
+
+    if (status) {
+      query.where('status', status)
+    }
+
+    return query.orderBy('createdAt', 'desc')
+  }
+
+  async findById(deviceId: string): Promise<Device | null> {
+    return Device.find(deviceId)
+  }
+
+  async findByKeyHash(keyHash: string): Promise<Device | null> {
+    return Device.query().where('keyHash', keyHash).first()
+  }
+
+  async create(record: CreateDeviceRecordDto): Promise<Device> {
+    return Device.create(record)
+  }
+
+  async update(device: Device, patch: UpdateDeviceRecordDto): Promise<Device> {
+    device.merge(patch)
+    await device.save()
+    return device
+  }
+
+  async rotateKey(device: Device, payload: RotateDeviceKeyRecordDto): Promise<Device> {
+    device.merge({
+      keyPrefix: payload.keyPrefix,
+      keyHash: payload.keyHash,
+      keyRotatedAt: payload.keyRotatedAt,
+    })
+    await device.save()
+    return device
+  }
+
+  async revoke(device: Device, revokedAt: DateTime): Promise<Device> {
+    device.merge({
+      status: 'revoked',
+      revokedAt,
+    })
+    await device.save()
+    return device
+  }
+
+  async delete(device: Device): Promise<void> {
+    await device.delete()
+  }
+
+  async touchLastSeen(deviceId: string, ipAddress?: string | null): Promise<void> {
+    await Device.query()
+      .where('id', deviceId)
+      .update({
+        last_seen_at: new Date(),
+        last_seen_ip: ipAddress ?? null,
+      })
+  }
+}

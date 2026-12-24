@@ -90,12 +90,6 @@ export default class UserRepository {
     })
   }
 
-  async revokeCurrentAccessToken(user: User): Promise<void> {
-    if (user.currentAccessToken) {
-      await User.accessTokens.delete(user, user.currentAccessToken.identifier)
-    }
-  }
-
   private async resolveOrCreateUser(
     profile: OAuthExternalProfile,
     currentUserId: number | null | undefined,

@@ -46,5 +46,6 @@ router.use([
  */
 export const middleware = router.named({
   auth: () => import('#middleware/auth_middleware'),
+  deviceAuth: () => import('#middleware/device_auth_middleware'),
   scope: () => import('#middleware/scope_context_middleware'),
 })

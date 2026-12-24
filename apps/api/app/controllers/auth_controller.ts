@@ -16,13 +16,9 @@ export default class AuthController {
   }
 
   async session({ auth, request, serialize, requestedScope }: HttpContext) {
-    let authenticatedUser = null
-
-    if (await auth.use('web').check()) {
-      authenticatedUser = auth.use('web').user ?? null
-    } else if (request.header('authorization') && (await auth.use('api').check())) {
-      authenticatedUser = auth.use('api').user ?? null
-    }
+    const authenticatedUser = (await auth.use('web').check())
+      ? (auth.use('web').user ?? null)
+      : null
 
     const scopeHeader = requestedScope ?? request.header('x-toktaken-scope') ?? null
     const sessionState = await this.authSessionService.buildSessionResponse(
@@ -33,16 +29,9 @@ export default class AuthController {
     return serialize(sessionState)
   }
 
-  async logout({ auth, request, serialize }: HttpContext) {
+  async logout({ auth, serialize }: HttpContext) {
     if (await auth.use('web').check()) {
       await auth.use('web').logout()
-    }
-
-    if (request.header('authorization') && (await auth.use('api').check())) {
-      const apiUser = auth.use('api').user
-      if (apiUser) {
-        await this.authSessionService.revokeApiTokenIfPresent(apiUser)
-      }
     }
 
     const payload: AuthLogoutResponse = { loggedOut: true }

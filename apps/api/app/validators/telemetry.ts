@@ -22,6 +22,7 @@ const telemetryEventSchema = vine.object({
   occurredAt: vine.string().trim().minLength(1).maxLength(64),
   scopeType: vine.enum(['personal', 'organization'] as const).optional(),
   scopeId: vine.string().trim().minLength(1).maxLength(128).optional(),
+  deviceId: vine.string().trim().minLength(1).maxLength(128).optional(),
   projectKey: vine.string().trim().minLength(1).maxLength(128),
   harnessId: vine.string().trim().minLength(1).maxLength(128),
   harnessVersion: vine.string().trim().maxLength(64).optional(),

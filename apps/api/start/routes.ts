@@ -45,6 +45,20 @@ router
       })
       .prefix('account')
       .as('account')
-      .use([middleware.auth({ guards: ['web', 'api'] }), middleware.scope()])
+      .use([middleware.auth({ guards: ['web'] }), middleware.scope()])
+
+    router
+      .group(() => {
+        router.get('/', [controllers.Devices, 'index']).as('index')
+        router.post('/', [controllers.Devices, 'store']).as('store')
+        router.get(':id', [controllers.Devices, 'show']).as('show')
+        router.patch(':id', [controllers.Devices, 'update']).as('update')
+        router.post(':id/rotate-key', [controllers.Devices, 'rotateKey']).as('rotateKey')
+        router.post(':id/revoke', [controllers.Devices, 'revoke']).as('revoke')
+        router.delete(':id', [controllers.Devices, 'destroy']).as('destroy')
+      })
+      .prefix('devices')
+      .as('devices')
+      .use(middleware.auth({ guards: ['web'] }))
   })
   .prefix('/api/v1')

@@ -1,4 +1,5 @@
 import { inject } from '@adonisjs/core'
+import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 import type {
   TelemetryEventInput,
@@ -17,7 +18,10 @@ import type {
 export default class TelemetryIngestService {
   constructor(private readonly telemetryStore: TelemetryStoreContract) {}
 
-  async ingestBatch(events: TelemetryEventInput[]): Promise<TelemetryIngestBatchResponse> {
+  async ingestBatch(
+    events: TelemetryEventInput[],
+    deviceContext?: AuthenticatedDeviceContext
+  ): Promise<TelemetryIngestBatchResponse> {
     if (events.length === 0) {
       return {
         accepted: 0,
@@ -29,6 +33,13 @@ export default class TelemetryIngestService {
     const ingestedAt = new Date().toISOString()
     const normalized: TelemetryEventRecord[] = events.map((event) => ({
       ...event,
+      ...(deviceContext
+        ? {
+            deviceId: deviceContext.deviceId,
+            scopeType: deviceContext.scopeType,
+            scopeId: deviceContext.scopeId,
+          }
+        : {}),
       ingestedAt,
     }))
 

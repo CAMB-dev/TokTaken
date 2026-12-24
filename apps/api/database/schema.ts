@@ -16,8 +16,6 @@ export class AuthAccessTokenSchema extends BaseModel {
     'id',
     'lastUsedAt',
     'name',
-    'organizationId',
-    'tokenPrefix',
     'tokenableId',
     'type',
     'updatedAt',
@@ -38,13 +36,66 @@ export class AuthAccessTokenSchema extends BaseModel {
   @column()
   declare name: string | null
   @column()
-  declare organizationId: number | null
-  @column()
-  declare tokenPrefix: string | null
-  @column()
   declare tokenableId: number
   @column()
   declare type: string
+  @column.dateTime({ autoCreate: true, autoUpdate: true })
+  declare updatedAt: DateTime | null
+}
+
+export class DeviceSchema extends BaseModel {
+  static $columns = [
+    'createdAt',
+    'description',
+    'hostname',
+    'id',
+    'keyHash',
+    'keyPrefix',
+    'keyRotatedAt',
+    'kind',
+    'lastSeenAt',
+    'lastSeenIp',
+    'name',
+    'organizationId',
+    'os',
+    'ownerUserId',
+    'revokedAt',
+    'status',
+    'updatedAt',
+  ] as const
+  $columns = DeviceSchema.$columns
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column()
+  declare description: string | null
+  @column()
+  declare hostname: string | null
+  @column({ isPrimary: true })
+  declare id: string
+  @column({ serializeAs: null })
+  declare keyHash: string
+  @column()
+  declare keyPrefix: string
+  @column.dateTime()
+  declare keyRotatedAt: DateTime | null
+  @column()
+  declare kind: string
+  @column.dateTime()
+  declare lastSeenAt: DateTime | null
+  @column()
+  declare lastSeenIp: string | null
+  @column()
+  declare name: string
+  @column()
+  declare organizationId: number | null
+  @column()
+  declare os: string | null
+  @column()
+  declare ownerUserId: number
+  @column.dateTime()
+  declare revokedAt: DateTime | null
+  @column()
+  declare status: string
   @column.dateTime({ autoCreate: true, autoUpdate: true })
   declare updatedAt: DateTime | null
 }
