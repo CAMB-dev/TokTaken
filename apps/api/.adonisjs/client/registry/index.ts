@@ -39,7 +39,7 @@ const routes = {
     types: placeholder as Registry['auth.oauth.redirect']['types'],
   },
   'auth.oauth.callback': {
-    methods: ["GET","HEAD"],
+    methods: ["POST"],
     pattern: '/api/v1/auth/oauth/:provider/callback',
     tokens: [[0,"api"],[0,"v1"],[0,"auth"],[0,"oauth"],[1,"provider"],[0,"callback"]],
     types: placeholder as Registry['auth.oauth.callback']['types'],

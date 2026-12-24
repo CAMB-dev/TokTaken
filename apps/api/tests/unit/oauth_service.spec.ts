@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
 import { test } from '@japa/runner'
+import { getOAuthFrontendCallbackPath } from '@toktaken/shared'
 import { DateTime } from 'luxon'
 import type { OAuthExternalProfile } from '#auth/oauth/contracts/oauth_provider_contract'
 import GitHubOAuthProvider from '#auth/oauth/drivers/github_oauth_provider'
 import LogtoOAuthProvider from '#auth/oauth/drivers/logto_oauth_provider'
 import OAuthManager from '#auth/oauth/oauth_manager'
-import type { OAuthConfig } from '#config/oauth'
+import oauthConfig, { type OAuthConfig } from '#config/oauth'
 import {
   OAuthExchangeFailedException,
   OAuthProviderNotConfiguredException,
@@ -24,19 +25,19 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const fullOAuthConfig: OAuthConfig = {
-  webAppUrl: 'http://127.0.0.1:3000',
+  webAppUrl: 'http://localhost:3000',
   transactionTtlSeconds: 600,
   providers: {
     github: {
       clientId: 'gh-client-id',
       clientSecret: 'gh-client-secret',
-      callbackUrl: 'http://127.0.0.1:3333/api/v1/auth/oauth/github/callback',
+      callbackUrl: `http://localhost:3000${getOAuthFrontendCallbackPath('github')}`,
     },
     logto: {
       endpoint: 'https://auth.example.logto.app/',
       appId: 'logto-app-id',
       appSecret: 'logto-app-secret',
-      callbackUrl: 'http://127.0.0.1:3333/api/v1/auth/oauth/logto/callback',
+      callbackUrl: `http://localhost:3000${getOAuthFrontendCallbackPath('logto')}`,
       scopes: 'openid profile phone email',
     },
   },
@@ -79,19 +80,19 @@ test.group('OAuthManager', () => {
     assert,
   }) => {
     const partialConfig: OAuthConfig = {
-      webAppUrl: 'http://127.0.0.1:3000',
+      webAppUrl: 'http://localhost:3000',
       transactionTtlSeconds: 600,
       providers: {
         github: {
           clientId: 'gh-id',
           clientSecret: 'gh-secret',
-          callbackUrl: 'http://127.0.0.1:3333/api/v1/auth/oauth/github/callback',
+          callbackUrl: `http://localhost:3000${getOAuthFrontendCallbackPath('github')}`,
         },
         logto: {
           endpoint: undefined,
           appId: undefined,
           appSecret: undefined,
-          callbackUrl: 'http://127.0.0.1:3333/api/v1/auth/oauth/logto/callback',
+          callbackUrl: `http://localhost:3000${getOAuthFrontendCallbackPath('logto')}`,
           scopes: 'openid profile phone email',
         },
       },
@@ -122,6 +123,17 @@ test.group('OAuthManager', () => {
     const manager = new OAuthManager(fullOAuthConfig)
     assert.throws(() => manager.use('gitlab'), OAuthProviderNotFoundException)
   })
+
+  test('derives fixed frontend callback URLs from webAppUrl in oauthConfig', async ({ assert }) => {
+    assert.equal(
+      oauthConfig.providers.github.callbackUrl,
+      `${oauthConfig.webAppUrl}/auth/callback/github`
+    )
+    assert.equal(
+      oauthConfig.providers.logto.callbackUrl,
+      `${oauthConfig.webAppUrl}/auth/callback/logto`
+    )
+  })
 })
 
 test.group('GitHubOAuthProvider', () => {
@@ -134,6 +146,8 @@ test.group('GitHubOAuthProvider', () => {
       requests.push({ url, init })
 
       if (url === 'https://github.com/login/oauth/access_token') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        assert.equal(body.redirect_uri, 'http://localhost:3000/auth/callback/github')
         return jsonResponse({ access_token: 'gho_test_token', token_type: 'bearer' })
       }
 
@@ -166,7 +180,7 @@ test.group('GitHubOAuthProvider', () => {
     assert.equal(authUrl.searchParams.get('client_id'), 'gh-client-id')
     assert.equal(
       authUrl.searchParams.get('redirect_uri'),
-      'http://127.0.0.1:3333/api/v1/auth/oauth/github/callback'
+      'http://localhost:3000/auth/callback/github'
     )
     assert.equal(authUrl.searchParams.get('scope'), 'read:user user:email')
     assert.equal(authUrl.searchParams.get('state'), 'state-gh-123')
@@ -202,10 +216,7 @@ test.group('LogtoOAuthProvider', () => {
         assert.equal(bodyParams.get('grant_type'), 'authorization_code')
         assert.equal(bodyParams.get('code'), 'logto-code-123')
         assert.equal(bodyParams.get('code_verifier'), 'verifier-xyz')
-        assert.equal(
-          bodyParams.get('redirect_uri'),
-          'http://127.0.0.1:3333/api/v1/auth/oauth/logto/callback'
-        )
+        assert.equal(bodyParams.get('redirect_uri'), 'http://localhost:3000/auth/callback/logto')
 
         return jsonResponse({ access_token: 'logto_access_token_abc', token_type: 'Bearer' })
       }
@@ -240,6 +251,10 @@ test.group('LogtoOAuthProvider', () => {
     assert.equal(authUrl.origin, 'https://auth.example.logto.app')
     assert.equal(authUrl.pathname, '/oidc/auth')
     assert.equal(authUrl.searchParams.get('client_id'), 'logto-app-id')
+    assert.equal(
+      authUrl.searchParams.get('redirect_uri'),
+      'http://localhost:3000/auth/callback/logto'
+    )
     assert.equal(authUrl.searchParams.get('response_type'), 'code')
     assert.equal(authUrl.searchParams.get('scope'), 'openid profile phone email')
     assert.equal(authUrl.searchParams.get('state'), 'state-logto-123')

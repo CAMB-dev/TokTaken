@@ -31,7 +31,10 @@ router
         router
           .group(() => {
             router.get(':provider/redirect', [controllers.Oauth, 'redirect']).as('redirect')
-            router.get(':provider/callback', [controllers.Oauth, 'callback']).as('callback')
+            router
+              .post(':provider/callback', [controllers.Oauth, 'callback'])
+              .use(middleware.scope())
+              .as('callback')
           })
           .prefix('oauth')
           .as('oauth')

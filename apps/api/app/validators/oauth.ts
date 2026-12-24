@@ -12,5 +12,6 @@ export const oauthCallbackValidator = vine.create({
   code: vine.string().trim().maxLength(2048).optional(),
   state: vine.string().trim().maxLength(512).optional(),
   error: vine.string().trim().maxLength(256).optional(),
+  errorDescription: vine.string().trim().maxLength(1024).optional(),
   error_description: vine.string().trim().maxLength(1024).optional(),
 })

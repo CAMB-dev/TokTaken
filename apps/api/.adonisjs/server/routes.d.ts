@@ -25,7 +25,6 @@ export type ScannedRoutes = {
     'auth.providers': { paramsTuple?: []; params?: {} }
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
-    'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
@@ -35,13 +34,13 @@ export type ScannedRoutes = {
     'auth.providers': { paramsTuple?: []; params?: {} }
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
-    'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
   POST: {
     'auth.logout': { paramsTuple?: []; params?: {} }
+    'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'devices.store': { paramsTuple?: []; params?: {} }
     'devices.rotateKey': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'devices.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }

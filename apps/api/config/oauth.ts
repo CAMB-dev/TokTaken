@@ -1,3 +1,4 @@
+import { getOAuthFrontendCallbackPath } from '@toktaken/shared'
 import env from '#start/env'
 
 function trimTrailingSlash(value: string): string {
@@ -27,7 +28,6 @@ export interface OAuthConfig {
   }
 }
 
-const appUrl = trimTrailingSlash(env.get('APP_URL'))
 const webAppUrl = trimTrailingSlash(env.get('WEB_APP_URL') || 'http://localhost:3000')
 
 const oauthConfig: OAuthConfig = {
@@ -37,15 +37,13 @@ const oauthConfig: OAuthConfig = {
     github: {
       clientId: env.get('GITHUB_CLIENT_ID')?.trim() || undefined,
       clientSecret: env.get('GITHUB_CLIENT_SECRET')?.release().trim() || undefined,
-      callbackUrl:
-        env.get('GITHUB_CALLBACK_URL')?.trim() || `${appUrl}/api/v1/auth/oauth/github/callback`,
+      callbackUrl: `${webAppUrl}${getOAuthFrontendCallbackPath('github')}`,
     },
     logto: {
       endpoint: env.get('LOGTO_ENDPOINT')?.trim() || undefined,
       appId: env.get('LOGTO_APP_ID')?.trim() || undefined,
       appSecret: env.get('LOGTO_APP_SECRET')?.release().trim() || undefined,
-      callbackUrl:
-        env.get('LOGTO_CALLBACK_URL')?.trim() || `${appUrl}/api/v1/auth/oauth/logto/callback`,
+      callbackUrl: `${webAppUrl}${getOAuthFrontendCallbackPath('logto')}`,
       scopes: env.get('LOGTO_SCOPES')?.trim() || 'openid profile phone email',
     },
   },

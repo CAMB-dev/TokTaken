@@ -74,13 +74,13 @@ export interface Registry {
     }
   }
   'auth.oauth.callback': {
-    methods: ["GET","HEAD"]
+    methods: ["POST"]
     pattern: '/api/v1/auth/oauth/:provider/callback'
     types: {
-      body: {}
+      body: ExtractBody<InferInput<(typeof import('#validators/oauth').oauthCallbackValidator)>>
       paramsTuple: [ParamValue]
       params: { provider: ParamValue }
-      query: ExtractQueryForGet<InferInput<(typeof import('#validators/oauth').oauthCallbackValidator)>>
+      query: ExtractQuery<InferInput<(typeof import('#validators/oauth').oauthCallbackValidator)>>
       response: ExtractResponse<Awaited<ReturnType<import('#controllers/oauth_controller').default['callback']>>>
       errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/oauth_controller').default['callback']>>> | { status: 422; response: { errors: SimpleError[] } }
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/oauth_controller').default['callback']>>> | { status: 422; response: { errors: SimpleError[] } }

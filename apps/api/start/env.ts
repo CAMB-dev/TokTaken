@@ -26,12 +26,10 @@ export default await Env.create(new URL('../', import.meta.url), {
   // Third-Party OAuth / OIDC Providers
   GITHUB_CLIENT_ID: Env.schema.string.optional(),
   GITHUB_CLIENT_SECRET: Env.schema.secret.optional(),
-  GITHUB_CALLBACK_URL: Env.schema.string.optional(),
 
   LOGTO_ENDPOINT: Env.schema.string.optional(),
   LOGTO_APP_ID: Env.schema.string.optional(),
   LOGTO_APP_SECRET: Env.schema.secret.optional(),
-  LOGTO_CALLBACK_URL: Env.schema.string.optional(),
   LOGTO_SCOPES: Env.schema.string.optional(),
 
   // Session
