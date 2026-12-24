@@ -98,14 +98,14 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 
 | 功能域 / 交互场景 | Material Symbols 名称（`name`） | 默认态 | 激活态 | 建议尺寸 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| **首页 / 概览** | `home` | `FILL 0` | `FILL 1` | `24px` | 控制台主入口 |
-| **个人与组织** | `groups` | `FILL 0` | `FILL 1` | `24px` | 个人空间、组织与成员 |
-| **Token 统计** | `auto_awesome` / `bar_chart` | `FILL 1` | `FILL 1` | `24px` | 侧边栏主入口优先 `auto_awesome`，图表视图可用 `bar_chart` |
-| **Harness 接入** | `hub` | `FILL 0` | `FILL 1` | `24px` | Agent Harness 上报与连接拓扑 |
-| **设备与密钥** | `badge` / `devices` | `FILL 0` | `FILL 1` | `24px` | 设备列表与设备采集密钥（Device Key） |
-| **安全性与登录** | `lock` | `FILL 0` | `FILL 1` | `24px` | OAuth 绑定身份、登录态与安全审计 |
-| **模型与成本** | `account_balance_wallet` | `FILL 1` | `FILL 1` | `24px` | 模型单价、预算配额与费用归因 |
-| **数据与存储** | `toggle_off` / `database` | `FILL 0` | `FILL 1` | `24px` | 隐私数据控制与存储配置 |
+| **首页 / 概览** | `home` | `FILL 0` | `FILL 1` | `20px` | 控制台主入口 |
+| **个人与组织** | `groups` | `FILL 0` | `FILL 1` | `20px` | 个人空间、组织与成员 |
+| **Token 统计** | `auto_awesome` / `bar_chart` | `FILL 1` | `FILL 1` | `20px` | 侧边栏主入口优先 `auto_awesome`，图表视图可用 `bar_chart` |
+| **Harness 接入** | `hub` | `FILL 0` | `FILL 1` | `20px` | Agent Harness 上报与连接拓扑 |
+| **设备与密钥** | `badge` / `devices` | `FILL 0` | `FILL 1` | `20px` | 设备列表与设备采集密钥（Device Key） |
+| **安全性与登录** | `lock` | `FILL 0` | `FILL 1` | `20px` | OAuth 绑定身份、登录态与安全审计 |
+| **模型与成本** | `account_balance_wallet` | `FILL 1` | `FILL 1` | `20px` | 模型单价、预算配额与费用归因 |
+| **数据与存储** | `toggle_off` / `database` | `FILL 0` | `FILL 1` | `20px` | 隐私数据控制与存储配置 |
 | **顶部帮助** | `help` | `FILL 0` | — | `22px` | 顶栏右侧帮助入口 |
 | **顶部快捷入口** | `apps` | `FILL 0` | — | `22px` | 顶栏右侧九宫格快捷菜单 |
 | **移动端菜单** | `menu` | `FILL 0` | — | `22px` | 顶栏左侧抽屉开关 |
@@ -143,8 +143,8 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 | `--sidebar-foreground` | `text-sidebar-foreground` | 高可读深中性 `#1f1f1f` | 浅冷白（`oklch(0.92 0.008 248)`） | 非激活态导航文字 |
 | `--sidebar-accent` | `bg-sidebar-accent` | 标志性天蓝 `#c2e7ff` | 深蓝胶囊底（`oklch(0.29 0.055 245)`） | 激活项 `w-fit` 完整圆角胶囊背景 |
 | `--sidebar-accent-foreground` | `text-sidebar-accent-foreground` | 高对比炭黑 `#1f1f1f` | 浅冰蓝（`oklch(0.92 0.04 235)`） | 激活项导航文字 |
-| `--sidebar-primary` | `bg-sidebar-primary` | 深海蓝 `#004a77` | 亮天蓝实心圆（`oklch(0.74 0.13 245)`） | 激活项 `40px` 实心正圆图标底色 |
-| `--sidebar-primary-foreground` | `text-sidebar-primary-foreground` | 与外层胶囊同色天蓝 `#c2e7ff`（**非纯白**） | 深海蓝（`oklch(0.18 0.04 255)`） | 激活项内部 `24px` `FILL 1` 实心图标前景色 |
+| `--sidebar-primary` | `bg-sidebar-primary` | 深海蓝 `#004a77` | 亮天蓝实心圆（`oklch(0.74 0.13 245)`） | 激活项 `36px` 实心正圆图标底色 |
+| `--sidebar-primary-foreground` | `text-sidebar-primary-foreground` | 与外层胶囊同色天蓝 `#c2e7ff`（**非纯白**） | 深海蓝（`oklch(0.18 0.04 255)`） | 激活项内部 `20px` `FILL 1` 实心图标前景色 |
 
 ### 4.3 侧边栏 8 组柔和彩色圆形徽标 Token
 
@@ -194,18 +194,18 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 
 - **容器尺寸与定位**：
   - 桌面端宽度 **`276px`**（`md:w-[276px]`），水平内边距 **`20px`**（`px-5`，与顶栏左缘对齐），顶部间距 `12px`（`pt-3`），高度 `calc(100vh - 4rem)` 吸顶定位（`md:sticky md:top-16`）。
-  - 导航列表项之间为 `gap-0`，每个导航项固定高度 **`56px`**（`h-14`），从而实现严格的 `56px` 垂直节奏（相邻 `40px` 圆标之间恰好间隔 `16px`）。
+  - 导航列表项之间统一保留 **`4px` 间距（`gap-1`）**，每个导航项固定高度 **`48px`**（`h-12`），相邻 `36px` 圆形徽标之间恰好间隔 `16px`，同时确保悬停胶囊与激活胶囊之间留有清晰空隙。
   - 背景为 `bg-sidebar`（与 `--background` 一致），**无右侧分割线**。
 - **垂直轴线对齐规则（关键细节）**：
-  - 每一项导航图标均为 **`40px`（`size-10`）正圆徽标**，内部图标尺寸 **`24px`（`opsz 24`）**。
-  - **激活态与非激活态的 `40px` 圆形徽标必须严格对齐在同一垂直轴线上**：所有导航项（无论激活与否）统一采用 **`8px` 上下左内边距（`p-2`）**与 **`10px` 图标文字间距（`gap-2.5`）**，确保从上到下所有圆形徽标左缘笔直对齐，绝不因激活胶囊包裹而左右错位。
+  - 每一项导航图标均为 **`36px`（`size-9`）正圆徽标**，内部图标尺寸 **`20px`（`opsz 20`）**。
+  - **激活态与非激活态的 `36px` 圆形徽标必须严格对齐在同一垂直轴线上**：所有导航项（无论激活与否）统一采用 **`6px` 上下左内边距（`p-1.5`）**与 **`10px` 图标文字间距（`gap-2.5`）**，确保从上到下所有圆形徽标左缘笔直对齐，绝不因激活胶囊包裹而左右错位。
 - **激活态（Active Pill）**：
-  - 采用 **`h-14 w-fit max-w-full`** 完整圆角天蓝胶囊包裹（`rounded-full bg-sidebar-accent p-2 pr-[18px]`），胶囊高度 `56px`、宽度贴合当前条目文字内容。
-  - 内部 `40px` 正圆为深海蓝实心底（`bg-sidebar-primary` `#004a77`），内嵌**与外层胶囊同色系的天蓝实心填充图标**（`text-sidebar-primary-foreground` `#c2e7ff`，`<GoogleIcon :name="item.icon" :filled="true" :size="24" />`）。
+  - 采用 **`h-12 w-fit max-w-full`** 完整圆角天蓝胶囊包裹（`rounded-full bg-sidebar-accent p-1.5 pr-4`），胶囊高度 `48px`、宽度贴合当前条目文字内容。
+  - 内部 `36px` 正圆为深海蓝实心底（`bg-sidebar-primary` `#004a77`），内嵌**与外层胶囊同色系的天蓝实心填充图标**（`text-sidebar-primary-foreground` `#c2e7ff`，`<GoogleIcon :name="item.icon" :filled="true" :size="20" />`）。
   - 文字为 `14px` / `font-medium` / `leading-5` / `text-sidebar-accent-foreground`（`#1f1f1f`）。
 - **非激活态（Default & Hover）**：
-  - 采用 `h-14` 圆角胶囊容器（可点击项为 `w-fit max-w-full rounded-full p-2 pr-4`，悬停时呈现 `hover:bg-foreground/[0.06]` 柔和胶囊底色）。
-  - 内部 `40px` 正圆采用对应模块语义色（`bg-nav-*`）+ 深色同色系 `24px` 图标（`text-nav-*-foreground`，`<GoogleIcon :name="item.icon" :filled="Boolean(item.filled)" :size="24" />`）。
+  - 采用 `h-12` 圆角胶囊容器（可点击项为 `w-fit max-w-full rounded-full p-1.5 pr-3.5`，悬停时呈现 `hover:bg-foreground/[0.06]` 柔和胶囊底色）。
+  - 内部 `36px` 正圆采用对应模块语义色（`bg-nav-*`）+ 深色同色系 `20px` 图标（`text-nav-*-foreground`，`<GoogleIcon :name="item.icon" :filled="Boolean(item.filled)" :size="20" />`）。
   - 文字保持高对比可读性（`text-[14px] font-medium leading-5 text-sidebar-foreground`），**不得大面积降透明发灰**。尚未开放的路线图条目可提供轻度态说明（如悬停可见 `即将上线`），但图标尺寸与对齐轴线必须与常规条目保持一致。
 - **侧边栏底部（Sidebar Footer）**：
   - 固定沉底的横向辅助链接行：`12px`（`text-xs`）`text-muted-foreground`，包含 `隐私权`、`条款`、`帮助`、`关于`，悬停转为 `text-foreground`。
@@ -266,5 +266,5 @@ TokTaken 根路径 `/`（`apps/web/app/pages/index.vue`）遵循 **GitHub 模式
 - [ ] **字体合规**：未引入未登记的第三方字体；主界面延续 `Google Sans` + `Noto Sans SC`，ID / 密钥 / 数值指标正确使用等宽字体或 `tabular-nums`。
 - [ ] **图标合规**：所有应用与布局代码仅使用 `<GoogleIcon />`（Material Symbols Outlined），未新增 `@lucide/vue` 导入或手写通用 SVG；激活态与非激活态 `FILL` 轴使用准确。
 - [ ] **色彩合规**：Vue 模板与 TS 代码中零硬编码魔法十六进制颜色，全部使用语义 Tailwind Token，且浅色/暗色双模式对比度均清晰可读。
-- [ ] **几何对齐**：控制台顶栏无底边框、左侧导航 `40px` 正圆徽标严格沿同一垂直轴线对齐、激活态为 `w-fit` 天蓝胶囊包裹。
+- [ ] **几何对齐**：控制台顶栏无底边框、左侧导航 `36px` 正圆徽标严格沿同一垂直轴线对齐、导航项间距 `4px`、激活态为 `w-fit` 天蓝胶囊包裹。
 - [ ] **文档同步**：本次变更涉及的任何新 Token、图标映射、排版或布局模式均已同步写入 `docs/design-system.md`。
