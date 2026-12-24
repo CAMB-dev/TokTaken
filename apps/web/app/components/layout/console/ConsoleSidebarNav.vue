@@ -15,7 +15,7 @@ function isRouteActive(path?: string): boolean {
 </script>
 
 <template>
-  <nav class="flex flex-col gap-1.5" aria-label="控制台导航">
+  <nav class="flex flex-col gap-0" aria-label="控制台导航">
     <ConsoleSidebarNavItem
       v-for="item in CONSOLE_NAV_ITEMS"
       :key="item.id"

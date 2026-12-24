@@ -42,9 +42,9 @@ const iconCircleClass = computed(() => {
     :to="item.to"
     :class="
       cn(
-        'group flex w-fit max-w-full items-center gap-3.5 rounded-full p-1.5 text-[14px] leading-5 font-medium transition-colors',
+        'group flex h-14 w-fit max-w-full items-center gap-2.5 rounded-full p-2 text-[14px] leading-5 font-medium transition-colors',
         active
-          ? 'bg-sidebar-accent pr-5 text-sidebar-accent-foreground'
+          ? 'bg-sidebar-accent pr-[18px] text-sidebar-accent-foreground'
           : 'pr-4 text-sidebar-foreground hover:bg-foreground/[0.06]'
       )
     "
@@ -55,7 +55,7 @@ const iconCircleClass = computed(() => {
     >
       <GoogleIcon
         :name="item.icon"
-        :size="20"
+        :size="24"
         :filled="active || Boolean(item.filled)"
       />
     </span>
@@ -65,13 +65,13 @@ const iconCircleClass = computed(() => {
   <div
     v-else
     aria-disabled="true"
-    class="group flex w-full cursor-not-allowed items-center justify-between gap-2 rounded-full p-1.5 pr-3 text-[14px] leading-5 font-medium text-sidebar-foreground"
+    class="group flex h-14 w-full cursor-not-allowed items-center justify-between gap-2 rounded-full p-2 pr-3 text-[14px] leading-5 font-medium text-sidebar-foreground"
   >
-    <span class="flex min-w-0 items-center gap-3.5">
+    <span class="flex min-w-0 items-center gap-2.5">
       <span
         :class="cn('flex size-10 shrink-0 items-center justify-center rounded-full', iconCircleClass)"
       >
-        <GoogleIcon :name="item.icon" :size="20" :filled="Boolean(item.filled)" />
+        <GoogleIcon :name="item.icon" :size="24" :filled="Boolean(item.filled)" />
       </span>
       <span class="truncate">{{ item.label }}</span>
     </span>

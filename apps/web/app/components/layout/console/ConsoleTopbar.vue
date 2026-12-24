@@ -14,7 +14,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <header class="sticky top-0 z-30 flex h-16 w-full items-center justify-between bg-background/95 px-4 backdrop-blur-md sm:px-6">
+  <header class="sticky top-0 z-30 flex h-16 w-full items-center justify-between bg-background/95 px-4 backdrop-blur-md sm:px-5">
     <div class="flex items-center gap-2">
       <Button
         variant="ghost"
