@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & cache outputs
+dist/
+build/
+.output/
+.nuxt/
+.nitro/
+.data/
+.cache/
+.turbo/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Logs & temporary files
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+tmp/*
+!tmp/.gitkeep
+
+# Test & coverage
+coverage/
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.fleet
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
