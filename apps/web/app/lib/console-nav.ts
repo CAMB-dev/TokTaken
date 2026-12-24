@@ -4,7 +4,7 @@ import {
   Cpu,
   Database,
   Home,
-  KeyRound,
+  MonitorSmartphone,
   ShieldCheck,
   Sparkles,
   Users,
@@ -59,10 +59,10 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
     disabled: true,
   },
   {
-    id: 'tokens',
-    label: '个人访问令牌 (PAT)',
-    to: '/tokens',
-    icon: KeyRound,
+    id: 'devices',
+    label: '设备与密钥',
+    to: '/devices',
+    icon: MonitorSmartphone,
     tone: 'emerald',
   },
   {

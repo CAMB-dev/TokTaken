@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { KeyRound, LogOut, ShieldCheck } from '@lucide/vue'
+import { LogOut, MonitorSmartphone, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import { Avatar, AvatarFallback, AvatarImage } from '~/components/ui/avatar'
 import { Badge } from '~/components/ui/badge'
@@ -86,9 +86,9 @@ const providerLabels = computed(() => {
           </NuxtLink>
         </DropdownMenuItem>
         <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">
-          <NuxtLink to="/tokens" class="flex items-center gap-2.5">
-            <KeyRound class="size-4 text-muted-foreground" />
-            <span>个人访问令牌 (PAT)</span>
+          <NuxtLink to="/devices" class="flex items-center gap-2.5">
+            <MonitorSmartphone class="size-4 text-muted-foreground" />
+            <span>设备与密钥</span>
           </NuxtLink>
         </DropdownMenuItem>
       </DropdownMenuGroup>

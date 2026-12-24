@@ -4,8 +4,8 @@ import { Button } from '~/components/ui/button'
 
 const highlights = [
   '支持 Request / Turn 双粒度实时上报',
-  '个人空间 & 组织级多维分析',
-  'PostgreSQL / TimescaleDB → Apache Doris 可插拔底座',
+  '按设备（电脑 / Mac / 服务器）独立密钥归因',
+  '个人与组织空间 · PG / Apache Doris 可插拔底座',
 ] as const
 </script>
 

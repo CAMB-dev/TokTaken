@@ -11,7 +11,7 @@ const searchQuery = ref('')
 
 const quickActions = [
   { label: '个人与组织', to: '/organizations', keywords: '个人 组织 org workspace scope' },
-  { label: '管理 PAT', to: '/tokens', keywords: 'pat token 令牌 密钥 api' },
+  { label: '管理设备', to: '/devices', keywords: '设备 device key 密钥 电脑 mac 服务器 虚拟机' },
   { label: '登录与安全', to: '/security', keywords: '登录 安全 github logto 手机号 oauth' },
   { label: '查看存储状态', to: '#storage-status', keywords: '存储 postgres timescale doris health' },
 ] as const
@@ -81,7 +81,7 @@ async function handleSearchSubmit() {
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="搜索项目、Harness、模型或 PAT..."
+          placeholder="搜索项目、设备、Harness 或模型..."
           class="h-12 w-full rounded-full border border-border/75 bg-card pr-5 pl-11 text-sm text-foreground shadow-xs transition-shadow placeholder:text-muted-foreground focus:border-primary/50 focus:shadow-sm focus:outline-none"
         >
       </label>

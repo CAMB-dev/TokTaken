@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleHelp, KeyRound, LayoutGrid, Menu, ShieldCheck, Users } from '@lucide/vue'
+import { CircleHelp, LayoutGrid, Menu, MonitorSmartphone, ShieldCheck, Users } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
 import {
   DropdownMenu,
@@ -66,9 +66,9 @@ const emit = defineEmits<{
             </NuxtLink>
           </DropdownMenuItem>
           <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">
-            <NuxtLink to="/tokens" class="flex items-center gap-2.5">
-              <KeyRound class="size-4 text-nav-emerald-foreground" />
-              <span>管理 PAT 令牌</span>
+            <NuxtLink to="/devices" class="flex items-center gap-2.5">
+              <MonitorSmartphone class="size-4 text-nav-emerald-foreground" />
+              <span>管理设备与密钥</span>
             </NuxtLink>
           </DropdownMenuItem>
           <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">

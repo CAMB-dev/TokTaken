@@ -18,10 +18,10 @@ const features: Array<{
     tone: 'blue',
   },
   {
-    title: '个人与组织空间 + PAT 授权',
+    title: '个人与组织空间 + 独立设备密钥',
     description:
-      '清晰隔离个人统计视图与多成员组织分析空间，搭配细粒度 Personal Access Token（PAT）安全签发给各类 CLI 与自动化 Harness。',
-    tag: 'Scope + PAT',
+      '清晰隔离个人统计视图与多成员组织分析空间；为每台电脑、Mac、服务器或虚拟机注册独立设备并生成专属设备密钥，自动按 deviceId 精准归因。',
+    tag: 'Scope + Device Key',
     icon: Building2,
     tone: 'emerald',
   },

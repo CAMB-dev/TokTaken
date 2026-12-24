@@ -28,7 +28,7 @@ function isCurrent(scope: AnalyticsScopeRef): boolean {
 
     <SectionPanel
       title="组织空间"
-      description="支持将多个项目、成员与组织级 PAT 聚合至统一组织空间，实现团队级成本分摊与配额治理。"
+      description="支持将多个项目、成员与组织级设备密钥聚合至统一组织空间，实现团队级成本分摊与配额治理。"
     >
       <div v-if="organizationScopes.length > 0" class="space-y-3">
         <WorkspaceScopeCard

@@ -2,7 +2,7 @@ import { AUTH_SESSION_STALE_TIME_MS } from '~/composables/queries/useAuthSession
 import { queryKeys } from '~/lib/query-keys'
 import { authService } from '~/services/auth.service'
 
-const PROTECTED_PREFIXES = ['/tokens', '/organizations', '/security'] as const
+const PROTECTED_PREFIXES = ['/devices', '/organizations', '/security'] as const
 
 function isProtectedConsoleRoute(path: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))

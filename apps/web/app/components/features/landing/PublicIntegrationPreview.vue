@@ -10,13 +10,13 @@ const steps = [
   },
   {
     step: '02',
-    title: '签发作用域 PAT',
-    detail: '按需授予 telemetry:write / analytics:read 权限，并绑定至个人或指定组织。',
+    title: '注册设备并获取设备密钥',
+    detail: '为每台电脑、Mac、服务器或虚拟机创建设备，复制一次性设备密钥配置到本机环境。',
   },
   {
     step: '03',
-    title: '批量上报并实时分析',
-    detail: 'Harness 按轮次或单次请求上报事件，控制台按模型、项目与空间实时透视。',
+    title: '按设备归因实时上报分析',
+    detail: '机内各 Agent Harness 携带设备密钥按轮次或请求上报，控制台按设备、模型与空间实时透视。',
   },
 ] as const
 </script>

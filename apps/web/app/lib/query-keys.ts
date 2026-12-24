@@ -10,9 +10,9 @@ export const queryKeys = {
     all: ['auth'] as const,
     session: () => [...queryKeys.auth.all, 'session'] as const,
   },
-  pat: {
-    all: ['pat'] as const,
-    list: (scope?: string) => [...queryKeys.pat.all, 'list', scope ?? 'personal'] as const,
+  devices: {
+    all: ['devices'] as const,
+    list: (scopeKey?: string) => [...queryKeys.devices.all, 'list', scopeKey ?? 'default'] as const,
   },
   organizations: {
     all: ['organizations'] as const,
