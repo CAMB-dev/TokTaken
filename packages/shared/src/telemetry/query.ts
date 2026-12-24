@@ -1,3 +1,5 @@
+import type { AnalyticsScopeType } from '../scope/scope.js'
+
 export type TelemetryStoreDriverName = 'postgres' | 'doris'
 
 export type TimeBucketInterval = '1m' | '5m' | '15m' | '1h' | '6h' | '1d'
@@ -12,6 +14,8 @@ export interface TelemetryTimeRange {
 }
 
 export interface TelemetryFilter {
+  scopeType?: AnalyticsScopeType
+  scopeIds?: string[]
   projectKeys?: string[]
   harnessIds?: string[]
   providers?: string[]

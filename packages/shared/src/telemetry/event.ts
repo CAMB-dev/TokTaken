@@ -1,3 +1,5 @@
+import type { AnalyticsScopeType } from '../scope/scope.js'
+
 /**
  * Granularity of a token telemetry event reported by a harness.
  * - `request`: Individual LLM API call / model invocation.
@@ -34,6 +36,8 @@ export interface TelemetryEventInput {
   eventId: string
   /** ISO-8601 UTC timestamp when the request or turn completed */
   occurredAt: string
+  scopeType?: AnalyticsScopeType
+  scopeId?: string
   projectKey: string
   harnessId: string
   harnessVersion?: string

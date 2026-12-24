@@ -1,3 +1,6 @@
 export * from './api/envelope.js'
+export * from './auth/auth.js'
+export * from './pat/pat.js'
+export * from './scope/scope.js'
 export * from './telemetry/event.js'
 export * from './telemetry/query.js'
