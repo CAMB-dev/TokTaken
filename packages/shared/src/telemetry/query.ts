@@ -13,6 +13,7 @@ export type TelemetryDimension =
   | 'requestType'
   | 'provider'
   | 'model'
+  | 'reasoningEffort'
   | 'status'
   | 'granularity'
 
@@ -34,6 +35,7 @@ export interface TelemetryFilter {
   requestTypes?: TelemetryRequestType[]
   providers?: string[]
   models?: string[]
+  reasoningEfforts?: string[]
   granularities?: Array<'request' | 'turn'>
   statuses?: Array<'ok' | 'error' | 'cancelled' | 'timeout'>
 }

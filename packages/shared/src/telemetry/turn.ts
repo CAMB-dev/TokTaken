@@ -62,6 +62,8 @@ export interface TelemetryRequestInput {
   provider?: string
   type: TelemetryRequestType
   subagentRole?: string
+  /** Provider-agnostic thinking/reasoning effort level (e.g. "low", "medium", "high", "xhigh", "max", "none") */
+  reasoningEffort?: string
   status?: TelemetryRequestStatus
   errorCode?: string
   httpStatus?: number
@@ -112,6 +114,8 @@ export interface TelemetryRequestRecord {
   model: string
   type: TelemetryRequestType
   subagentRole: string | null
+  /** Provider-agnostic thinking/reasoning effort level (e.g. "low", "medium", "high", "xhigh", "max", "none") */
+  reasoningEffort: string | null
   status: TelemetryRequestStatus
   errorCode: string | null
   httpStatus: number | null
