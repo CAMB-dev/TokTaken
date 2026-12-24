@@ -1,4 +1,8 @@
-import type { TelemetrySummaryQuery, TelemetryTimeSeriesQuery } from '@toktaken/shared'
+import type {
+  PersonalAnalyticsQueryParams,
+  TelemetrySummaryQuery,
+  TelemetryTimeSeriesQuery,
+} from '@toktaken/shared'
 
 /**
  * Centralized TanStack Query key factory.
@@ -6,6 +10,11 @@ import type { TelemetrySummaryQuery, TelemetryTimeSeriesQuery } from '@toktaken/
  * to keep cache invalidation predictable across a large dashboard.
  */
 export const queryKeys = {
+  analytics: {
+    all: ['analytics'] as const,
+    personal: (params: PersonalAnalyticsQueryParams) =>
+      [...queryKeys.analytics.all, 'personal', params] as const,
+  },
   auth: {
     all: ['auth'] as const,
     session: () => [...queryKeys.auth.all, 'session'] as const,

@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { cn } from '~/lib/utils'
 
+const route = useRoute()
 const mobileDrawerOpen = ref(false)
+const isWideContent = computed(() => Boolean(route.meta.wideContent))
 </script>
 
 <template>
@@ -12,7 +15,7 @@ const mobileDrawerOpen = ref(false)
     <div class="flex flex-1">
       <ConsoleSidebar />
       <main class="flex-1 min-w-0 px-4 pt-3 pb-10 sm:px-8 lg:px-12">
-        <div class="mx-auto w-full max-w-4xl">
+        <div :class="cn('mx-auto w-full', isWideContent ? 'max-w-6xl' : 'max-w-4xl')">
           <slot />
         </div>
       </main>

@@ -36,10 +36,10 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
   {
     id: 'telemetry',
     label: 'Token 统计',
+    to: '/analytics',
     icon: 'auto_awesome',
     filled: true,
     tone: 'purple',
-    disabled: true,
   },
   {
     id: 'harnesses',

@@ -119,6 +119,10 @@ font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 20;
 | **角色权限与创建人转让** | `admin_panel_settings` / `shield_person` / `swap_horiz` | `FILL 0` | — | `18px` | 设为管理员、取消管理员与转让创建人身份 |
 | **退出组织 / 更多操作** | `exit_to_app` / `more_vert` | `FILL 0` | — | `18px` / `20px` | 退出组织入口与成员行 RBAC 菜单触发器 |
 | **确认成功 / 已过期 / 已失效** | `check_circle` / `schedule` / `cancel` | `FILL 0` / `FILL 1` | `FILL 1` | `16px`–`28px` | 选中态、已是成员提示、过期与撤销邀请状态 |
+| **Token 洞察 / 空状态** | `insights` | `FILL 0` | — | `20px` / `32px` | Token 统计 KPI 徽标与未采集空态引导 |
+| **缓存命中 / 推理 / 性能延迟** | `bolt` / `psychology` / `speed` | `FILL 0` / `FILL 1` | `FILL 1` | `20px` | 缓存命中率、输出与推理占比、调用延迟指标卡 |
+| **模型与请求类型筛选** | `memory` / `layers` | `FILL 0` | — | `16px`–`18px` | Token 统计顶部筛选栏下拉选择器 |
+| **错误与异常提示** | `error` | `FILL 0` | — | `20px` | 统计请求异常提示与告警横幅 |
 
 ---
 
@@ -237,7 +241,7 @@ TokTaken 根路径 `/`（`apps/web/app/pages/index.vue`）遵循 **GitHub 模式
 | **未登录态（Guest）** | `layouts/public.vue` + `PublicHomeView` | 公共顶栏（品牌 + 登录入口）、产品定位 Hero、核心能力卡片、Device/Turn 采集接入预览、公共页脚 | 控制台侧边栏、账户头像菜单、空间切换器、内部空仪表盘 |
 | **已登录态（Authenticated）** | `layouts/console.vue` + `ConsoleHomeView` | `ConsoleTopbar`、`ConsoleSidebar`、Google Account 风格居中身份主视觉（`96px` 头像、`28px` 居中主标题、邮箱/工作区信息、快捷入口卡片与隐私声明） | 公开营销落地页区块、公共页顶栏/页脚 |
 
-> **子路由守卫**：所有控制台业务路由（`/organizations`、`/devices`、`/security` 及未来 `/telemetry`、`/harnesses` 等）固定使用 `layout: 'console'`，并在未登录时由认证中间件引导至 `/login`。
+> **子路由守卫**：所有控制台业务路由（`/analytics`、`/organizations`、`/devices`、`/security` 及未来 `/harnesses` 等）固定使用 `layout: 'console'`，并在未登录时由认证中间件引导至 `/login`。
 
 ### 5.5 组织管理页、确认弹窗与邀请同意页模式
 
@@ -249,7 +253,22 @@ TokTaken 根路径 `/`（`apps/web/app/pages/index.vue`）遵循 **GitHub 模式
   - 公开可访问（未登录与已登录均可进入），复用 `layout: 'auth'` 的全视口居中单卡布局（`max-w-[460px] rounded-3xl bg-card border border-border/80`）。
   - 未登录访客展示明确登录引导并携带 `?next=/invites/<token>` 跳转 `/login`，登录后自动返回邀请页完成同意加入；无效 / 过期 / 已撤销状态展示居中圆形图标徽标（`link_off` / `schedule` / `cancel`）与清晰说明。
 
-### 5.6 通用卡片、圆角与间距约定
+### 5.6 Token 统计分析页（`/analytics`）与图表色彩语义
+
+对应页面与组件：`apps/web/app/pages/analytics.vue` 及 `apps/web/app/components/features/telemetry/*`。
+
+- **宽画布壳层**：页面通过 `definePageMeta({ layout: 'console', wideContent: true })` 通知 `ConsoleShell` 将主内容区最大宽度由默认 `max-w-4xl` 放宽至 `max-w-6xl`，兼顾高密度图表阅读与四周冷灰画布呼吸感。
+- **顶部筛选栏（`AnalyticsFilterBar`）**：纯白 `rounded-3xl` 卡片承载时间范围分段胶囊（`24 小时` / `7 天` / `30 天`）、聚合粒度切换（`1h` / `6h` / `1d`）、设备/Harness/模型/请求类型轻量 `DropdownMenu` 筛选胶囊与手动刷新按钮。
+- **核心 KPI 卡片行（`AnalyticsKpiGrid`）**：4 列响应式纯白 `rounded-3xl` 卡片（总 Token 消耗、缓存命中率、输出与推理、调用与延迟），采用 `28px` `font-medium` `tabular-nums` 主数值与 `40px` 柔和彩色圆形徽标（`bg-nav-*`）。
+- **纯 SVG 语义化图表色盘（`--chart-1` ~ `--chart-5`）**：所有趋势图、构成条与分布条严格使用 CSS 变量，天然支持浅色/暗色双模式：
+  - `--chart-1`（蓝）：未命中输入（Uncached Input）与请求次数柱状图
+  - `--chart-2`（青绿）：缓存读取（Cache Read）与 Harness 分布
+  - `--chart-3`（紫）：输出 Token（Output）与请求类型分布
+  - `--chart-4`（琥珀）：缓存写入（Cache Write）、按 TTL 划分的缓存档位（如 `5 分钟 (300s)` / `1 小时 (3600s)`）与平均延迟折线
+  - `--chart-5`（玫红）：推理 Token（Reasoning）与平均 TTFT 首字延迟折线
+- **联动交叉筛选与最近 Turn 列表**：点击模型、请求类型、Harness 或设备分布条即可直接切换顶部对应筛选条件；底部 `RecentTurnsCard` 使用等宽数字展示最近 Turn 的模型标签、调用耗时与精细 Token 构成。
+
+### 5.7 通用卡片、圆角与间距约定
 
 - **圆角阶梯**：
   - 标准功能卡片 / 区块容器：`rounded-2xl`（`16px`–`18px`）

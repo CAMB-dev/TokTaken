@@ -59,6 +59,12 @@ const emit = defineEmits<{
             控制台快捷入口
           </DropdownMenuLabel>
           <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">
+            <NuxtLink to="/analytics" class="flex items-center gap-2.5">
+              <GoogleIcon name="auto_awesome" :filled="true" :size="18" class="text-nav-purple-foreground" />
+              <span>Token 统计</span>
+            </NuxtLink>
+          </DropdownMenuItem>
+          <DropdownMenuItem as-child class="cursor-pointer rounded-xl px-2.5 py-2">
             <NuxtLink to="/organizations" class="flex items-center gap-2.5">
               <GoogleIcon name="groups" :size="18" class="text-nav-blue-foreground" />
               <span>个人与组织空间</span>

@@ -3,7 +3,7 @@ import { AUTH_SESSION_STALE_TIME_MS } from '~/composables/queries/useAuthSession
 import { queryKeys } from '~/lib/query-keys'
 import { authService } from '~/services/auth.service'
 
-const PROTECTED_PREFIXES = ['/devices', '/organizations', '/security'] as const
+const PROTECTED_PREFIXES = ['/analytics', '/devices', '/organizations', '/security'] as const
 
 function isOAuthCallbackRoute(path: string): boolean {
   return (

@@ -9,6 +9,7 @@ const { activeScopeLabel } = useWorkspaceScope()
 const searchQuery = ref('')
 
 const quickActions = [
+  { label: 'Token 统计', to: '/analytics', keywords: 'token 统计 分析 缓存 趋势 模型 analytics telemetry' },
   { label: '个人与组织', to: '/organizations', keywords: '个人 组织 org workspace scope' },
   { label: '管理设备', to: '/devices', keywords: '设备 device key 密钥 电脑 mac 服务器 虚拟机' },
   { label: '登录与安全', to: '/security', keywords: '登录 安全 github logto 手机号 oauth' },
