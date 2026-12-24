@@ -8,8 +8,8 @@ defineProps<{
 </script>
 
 <template>
-  <Card class="gap-4 py-5">
-    <CardHeader class="px-5">
+  <Card class="gap-4 rounded-3xl border-border/75 py-5 shadow-2xs">
+    <CardHeader class="px-6">
       <CardTitle class="text-base font-semibold">
         {{ title }}
       </CardTitle>
@@ -17,7 +17,7 @@ defineProps<{
         {{ description }}
       </CardDescription>
     </CardHeader>
-    <CardContent class="px-5">
+    <CardContent class="px-6">
       <slot />
     </CardContent>
   </Card>

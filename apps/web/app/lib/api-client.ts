@@ -1,17 +1,24 @@
 import type { FetchOptions } from 'ofetch'
 
-export function createApiClient(baseURL: string) {
+export function createApiClient(baseURL: string, scopeHeader?: string) {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  }
+
+  if (scopeHeader) {
+    headers['X-TokTaken-Scope'] = scopeHeader
+  }
+
   return $fetch.create({
     baseURL,
-    headers: {
-      Accept: 'application/json',
-    },
+    credentials: 'include',
+    headers,
   })
 }
 
-export function useApiClient() {
+export function useApiClient(scopeHeader?: string) {
   const runtimeConfig = useRuntimeConfig()
-  return createApiClient(runtimeConfig.public.apiBaseUrl)
+  return createApiClient(runtimeConfig.public.apiBaseUrl, scopeHeader)
 }
 
 export type ApiRequestOptions = FetchOptions<'json'>
