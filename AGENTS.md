@@ -13,7 +13,7 @@ All human contributors and AI coding agents MUST follow these rules strictly.
   - `request` granularity (individual LLM API invocation)
   - `turn` granularity (logical user/agent turn aggregating one or more requests)
 - **Scale & Storage Strategy**:
-  - **Control Plane (OLTP)**: PostgreSQL via AdonisJS Lucid ORM (users, projects, harnesses, ingestion keys, model pricing, quotas, alert configurations).
+  - **Control Plane (OLTP)**: PostgreSQL via AdonisJS Lucid ORM (users, organizations, workspaces, devices, device ingestion keys, harnesses, model pricing, quotas, alert configurations).
   - **Telemetry / Analytical Plane (Time-Series / OLAP)**: Decoupled behind a pluggable storage contract (`TelemetryStoreContract`). Starts on **PostgreSQL / TimescaleDB** and is explicitly designed for seamless migration to **Apache Doris** (or dual-write cutover) without modifying domain services, HTTP APIs, or frontend code.
 
 ---
@@ -27,6 +27,8 @@ TokTaken/
 │   └── api/               # @toktaken/api — AdonisJS 7 REST API + PostgreSQL + Pluggable Telemetry Store
 ├── packages/
 │   └── shared/            # @toktaken/shared — Cross-app domain types, telemetry event/query specs, API envelopes
+├── docs/
+│   └── design-system.md   # Living frontend design system specification (single source of truth)
 ├── docker-compose.yml     # Local PostgreSQL (TimescaleDB-ready PG 17)
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -50,8 +52,23 @@ TokTaken/
 - **UI Primitives**: `shadcn-vue` (Reka UI + Tailwind CSS v4).
 - **Server State**: `@tanstack/vue-query`.
 - **Styling**: Tailwind CSS v4 with semantic CSS variable design tokens (`app/assets/css/tailwind.css`).
+- **Typography**: `'Google Sans', 'Noto Sans SC', system-ui, -apple-system, sans-serif` loaded via Google Fonts in `apps/web/nuxt.config.ts`.
+- **Icons**: Google Material Symbols (`Material Symbols Outlined`) rendered exclusively via `<GoogleIcon />` (`apps/web/app/components/common/GoogleIcon.vue`).
 
-### 3.2 shadcn-vue Usage Rule (Strict)
+### 3.2 Living Design System, Typography & Iconography (Strict)
+
+- **Single Source of Truth**: [`docs/design-system.md`](docs/design-system.md) is the mandatory authoritative specification for TokTaken's visual language (Google Account / Material 3 aesthetic), color tokens, typography scale, Material Symbols icon mappings, topbar/sidebar/auth layout geometry, and public-vs-console isolation. Read and follow it before implementing or modifying any UI.
+- **Typography**:
+  - Use `'Google Sans', 'Noto Sans SC', system-ui, -apple-system, sans-serif` as the primary UI font stack (loaded in `apps/web/nuxt.config.ts`), and monospace (`--font-mono`) with `tabular-nums` for device IDs, device key prefixes, request/turn IDs, and numerical telemetry figures.
+  - Follow the exact size/weight/contrast hierarchy defined in `docs/design-system.md` (including pure-typographic `TokTaken 控制台` topbar branding and high-contrast `14px` `font-medium` sidebar labels).
+- **Iconography (Google Material Symbols ONLY)**:
+  - Render all application and layout icons through `<GoogleIcon name="..." :filled="false" :size="20" />` backed by Google `Material Symbols Outlined` variable font (`FILL`, `wght`, `GRAD`, `opsz`).
+  - **NEVER** import `@lucide/vue` / `lucide-vue-next` or write ad-hoc utility SVGs inside application code (`components/common/**`, `components/layout/**`, `components/features/**`, `lib/**`, `pages/**`).
+  - Only two exceptions are permitted: third-party brand marks (e.g., GitHub OAuth logo) and CLI-managed `shadcn-vue` primitives in `app/components/ui/**` (which remain CLI-managed untouched).
+- **Continuous Maintenance (Mandatory)**:
+  - `docs/design-system.md` is a **living document**. Whenever a task adds a new page, introduces or edits semantic tokens in `tailwind.css`, updates typography/layout specs, or assigns new Material Symbols icon mappings, you **MUST** update `docs/design-system.md` in the same commit/PR.
+
+### 3.3 shadcn-vue Usage Rule (Strict)
 
 - **NEVER hand-write or manually copy shadcn-vue primitives** into `app/components/ui/`.
 - Always install or update primitives using the official CLI:
@@ -60,7 +77,7 @@ TokTaken/
   ```
 - Do NOT inject domain/business logic into `app/components/ui/*`. Build domain-aware wrappers inside `app/components/common/` or `app/components/features/`.
 
-### 3.3 Aggressive Component Decomposition ("前端组件应拆尽拆")
+### 3.4 Aggressive Component Decomposition ("前端组件应拆尽拆")
 
 This codebase is designed to scale to a large analytics console. Every UI unit MUST follow a strict 4-tier component hierarchy:
 
@@ -68,20 +85,25 @@ This codebase is designed to scale to a large analytics console. Every UI unit M
 apps/web/app/
 ├── components/
 │   ├── ui/                    # Tier 1: Atomic shadcn-vue primitives (CLI-managed ONLY)
-│   ├── common/                # Tier 2: Cross-domain reusable UI building blocks (pure presentational)
-│   ├── layout/                # Tier 3: Decomposed app shell (AppShell, AppSidebar, AppSidebarNav, AppTopbar, ...)
+│   ├── common/                # Tier 2: Cross-domain reusable UI building blocks (GoogleIcon, PageHeader, SectionPanel, ...)
+│   ├── layout/                # Tier 3: Decomposed app shells (`console/*`, `public/*`)
 │   └── features/              # Tier 4: Domain feature components grouped by feature slice
-│       ├── system/            # System health & bootstrap diagnostics
+│       ├── auth/              # OAuth passwordless login & callback flows
+│       ├── landing/           # Public unauthenticated home view
+│       ├── console/           # Authenticated console home & workspace preview
+│       ├── organizations/     # Personal & organization workspace management
+│       ├── devices/           # Device registry & device ingestion keys
+│       ├── security/          # Linked OAuth identities & login security
+│       ├── system/            # System health & storage architecture diagnostics
 │       ├── telemetry/         # Future: token time-series charts, filter bars, granularity switches, breakdown tables
-│       ├── harnesses/         # Future: harness registry, ingestion keys, live stream status
-│       └── projects/          # Future: project/workspace management, budgets
+│       └── harnesses/         # Future: harness registry & live stream status
 ├── composables/
 │   ├── queries/               # TanStack Query `useQuery` hooks
 │   ├── mutations/             # TanStack Query `useMutation` hooks
 │   └── shared/                # Pure UI/client composables (filters, pagination, formatting)
 ├── services/                  # Pure HTTP transport adapters (`*.service.ts`)
-├── lib/                       # `utils.ts`, `api-client.ts`, `query-keys.ts`
-├── layouts/                   # Thin Nuxt layouts
+├── lib/                       # `utils.ts`, `api-client.ts`, `query-keys.ts`, `console-nav.ts`
+├── layouts/                   # Thin Nuxt layouts (`console.vue`, `public.vue`, `auth.vue`)
 └── pages/                     # Thin route entrypoints ONLY
 ```
 
@@ -93,9 +115,9 @@ apps/web/app/
 4. **Smart vs. Presentational Split**:
    - **Presentational components** (`components/common/**` and leaf feature components) MUST rely purely on `defineProps` and `defineEmits` with zero direct API/query calls.
    - **Container components** (feature root components) wire TanStack Query composables and pass typed data/handlers down to leaf components.
-5. **No Magic Colors**: Always use Tailwind semantic tokens (`bg-card`, `text-muted-foreground`, `border-border`, `bg-primary`, `--chart-1..5`). Merge dynamic classes via `cn()`.
+5. **No Magic Colors**: Always use Tailwind semantic tokens (`bg-card`, `text-muted-foreground`, `border-border`, `bg-primary`, `--chart-1..5`, `--nav-*`, `--sidebar-*`). Merge dynamic classes via `cn()`.
 
-### 3.4 Data Fetching (`TanStack Query`)
+### 3.5 Data Fetching (`TanStack Query`)
 
 1. All server reads/writes MUST go through `app/composables/queries/` and `app/composables/mutations/`.
 2. All query keys MUST come from `app/lib/query-keys.ts` (centralized hierarchical key factory).
@@ -111,7 +133,7 @@ Dependencies MUST flow strictly downward:
 
 ```text
 start/routes.ts
-  └── app/middleware/          # Auth, ingestion API key auth, rate limiting, request tracing
+  └── app/middleware/          # Auth, device ingestion key auth, rate limiting, request tracing
         └── app/controllers/   # Thin HTTP transport ONLY (parse -> validate -> call service -> serialize)
               ├── app/validators/       # VineJS input validation schemas
               ├── app/transformers/     # Output response serializers
