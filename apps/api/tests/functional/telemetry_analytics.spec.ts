@@ -2,10 +2,17 @@ import { randomUUID } from 'node:crypto'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import { test } from '@japa/runner'
-import type { PersonalAnalyticsDashboardResponse, TelemetryTurnIngestInput } from '@toktaken/shared'
+import type {
+  OrganizationAnalyticsDashboardResponse,
+  PersonalAnalyticsDashboardResponse,
+  TelemetryTurnIngestInput,
+} from '@toktaken/shared'
 import Device from '#models/device'
+import Organization from '#models/organization'
+import OrganizationMember from '#models/organization_member'
 import User from '#models/user'
 import DeviceService from '#services/device_service'
+import OrganizationService from '#services/organization_service'
 import PersonalTelemetrySeeder from '../../database/seeders/personal_telemetry_seeder.js'
 
 function unwrapData<T>(body: unknown): T {
@@ -509,3 +516,291 @@ test.group('GET /api/v1/analytics/personal (PostgreSQL functional)', (group) => 
     }
   })
 })
+
+test.group(
+  'GET /api/v1/analytics/organizations/:id (WakaTime-style member aggregation)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    let owner: User
+    let member: User
+    let inactiveMember: User
+    let outsider: User
+    let orgId: number
+    let ownerDeviceId: string
+    let ownerDeviceKey: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+    let outsiderDeviceId: string
+    let outsiderDeviceKey: string
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Org Owner ${suffix}`,
+        email: `org-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `org-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Org Member ${suffix}`,
+        email: `org-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `org-member-${suffix}`,
+      })
+      inactiveMember = await User.create({
+        displayName: `Org Quiet ${suffix}`,
+        email: `org-quiet-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `org-quiet-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Org Outsider ${suffix}`,
+        email: `org-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `org-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Team Analytics ${suffix}`,
+        slug: `team-analytics-${suffix}`,
+      })
+      orgId = created.organization.id
+
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: inactiveMember.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const dOwner = await deviceService.createDevice(owner.id, {
+        name: 'Owner Private Mac',
+        kind: 'mac',
+      })
+      ownerDeviceId = dOwner.device.id
+      ownerDeviceKey = dOwner.deviceKey
+
+      const dMember = await deviceService.createDevice(member.id, {
+        name: 'Member Private Linux',
+        kind: 'desktop',
+      })
+      memberDeviceId = dMember.device.id
+      memberDeviceKey = dMember.deviceKey
+
+      const dOutsider = await deviceService.createDevice(outsider.id, {
+        name: 'Outsider Machine',
+        kind: 'server',
+      })
+      outsiderDeviceId = dOutsider.device.id
+      outsiderDeviceKey = dOutsider.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDeviceId, memberDeviceId, outsiderDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, inactiveMember, outsider]) {
+        if (user) {
+          await user.delete()
+        }
+      }
+    })
+
+    test('aggregates telemetry across organization members, hides private turns/devices, and blocks non-members', async ({
+      client,
+      assert,
+    }) => {
+      const nowMs = Date.now()
+      const tStart = new Date(nowMs - 90 * 60 * 1000).toISOString()
+      const tEnd = new Date(nowMs - 90 * 60 * 1000 + 3000).toISOString()
+
+      // Owner personal device reports 10,000 tokens
+      const ownerIngest = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `org-sess-owner-${suffix}`,
+          turnId: `org-turn-owner-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'private-owner-repo',
+          status: 'completed',
+          startedAt: tStart,
+          endedAt: tEnd,
+          durationMs: 3000,
+          requests: [
+            {
+              requestId: 'req-owner-1',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              reasoningEffort: 'high',
+              status: 'ok',
+              startedAt: tStart,
+              ttftMs: 300,
+              durationMs: 3000,
+              usage: {
+                inputTokens: 1000,
+                outputTokens: 1000,
+                cacheReadTokens: 7000,
+                cacheWriteTokens: 1000,
+                reasoningTokens: 400,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      ownerIngest.assertStatus(201)
+
+      // Member personal device reports 25,000 tokens
+      const memberIngest = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${memberDeviceKey}`)
+        .json({
+          sessionId: `org-sess-member-${suffix}`,
+          turnId: `org-turn-member-${suffix}`,
+          harness: 'codex',
+          projectKey: 'private-member-repo',
+          status: 'completed',
+          startedAt: tStart,
+          endedAt: tEnd,
+          durationMs: 5000,
+          requests: [
+            {
+              requestId: 'req-member-1',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              reasoningEffort: 'medium',
+              status: 'ok',
+              startedAt: tStart,
+              ttftMs: 500,
+              durationMs: 5000,
+              usage: {
+                inputTokens: 5000,
+                outputTokens: 5000,
+                cacheReadTokens: 15000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 2000,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      memberIngest.assertStatus(201)
+
+      // Outsider reports 900,000 tokens (must NEVER leak into organization totals)
+      const outsiderIngest = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${outsiderDeviceKey}`)
+        .json({
+          sessionId: `org-sess-outsider-${suffix}`,
+          turnId: `org-turn-outsider-${suffix}`,
+          harness: 'codex',
+          status: 'completed',
+          startedAt: tStart,
+          endedAt: tEnd,
+          durationMs: 2000,
+          requests: [
+            {
+              requestId: 'req-outsider-1',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              status: 'ok',
+              startedAt: tStart,
+              durationMs: 2000,
+              usage: {
+                inputTokens: 300000,
+                outputTokens: 100000,
+                cacheReadTokens: 500000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      outsiderIngest.assertStatus(201)
+
+      // Unauthenticated & non-member access rejected
+      const unauthRes = await client.get(`/api/v1/analytics/organizations/${orgId}`)
+      unauthRes.assertStatus(401)
+
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/organizations/${orgId}`)
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
+
+      // Organization member queries aggregated team dashboard
+      const orgRes = await client
+        .get(`/api/v1/analytics/organizations/${orgId}`)
+        .qs({ range: '24h' })
+        .loginAs(member)
+      orgRes.assertStatus(200)
+
+      const body = unwrapData<OrganizationAnalyticsDashboardResponse>(orgRes.body())
+      assert.equal(body.organization.id, orgId)
+      assert.equal(body.organization.memberCount, 3)
+      assert.equal(body.organization.role, 'member')
+      assert.equal(body.summary.memberCount, 3)
+      assert.equal(body.summary.activeMemberCount, 2)
+      assert.equal(body.summary.totalTokens, 35000) // 10,000 + 25,000 (outsider excluded)
+      assert.equal(body.summary.requestCount, 2)
+      assert.equal(body.summary.turnCount, 2)
+      assert.equal(body.summary.inputTokens, 6000)
+      assert.equal(body.summary.outputTokens, 6000)
+      assert.equal(body.summary.cacheReadTokens, 22000)
+      assert.equal(body.summary.cacheWriteTokens, 1000)
+      assert.equal(body.summary.reasoningTokens, 2400)
+
+      // Privacy boundary: NO private recentTurns or devices exposed in organization response
+      const rawBody = body as unknown as Record<string, unknown>
+      assert.isUndefined(rawBody.recentTurns)
+      assert.isUndefined((body.breakdowns as unknown as Record<string, unknown>).devices)
+      assert.isUndefined((body.filterOptions as unknown as Record<string, unknown>).devices)
+
+      // Members ordered by totalTokens DESC, including inactive member with 0 tokens
+      assert.lengthOf(body.members, 3)
+      assert.equal(body.members[0]?.userId, member.id)
+      assert.equal(body.members[0]?.totalTokens, 25000)
+      assert.equal(body.members[1]?.userId, owner.id)
+      assert.equal(body.members[1]?.totalTokens, 10000)
+      assert.equal(body.members[2]?.userId, inactiveMember.id)
+      assert.equal(body.members[2]?.totalTokens, 0)
+
+      // Filtering org dashboard by model narrows totals while retaining base filter options
+      const filteredRes = await client
+        .get(`/api/v1/analytics/organizations/${orgId}`)
+        .qs({ range: '24h', model: 'claude-sonnet-4-6' })
+        .loginAs(owner)
+      filteredRes.assertStatus(200)
+      const filtered = unwrapData<OrganizationAnalyticsDashboardResponse>(filteredRes.body())
+      assert.equal(filtered.summary.totalTokens, 10000)
+      assert.equal(filtered.summary.activeMemberCount, 1)
+      assert.deepEqual(filtered.filterOptions.models, ['claude-sonnet-4-6', 'gpt-5.2-codex'])
+
+      // Personal view remains strictly personal (owner only sees their own 10,000 tokens)
+      const personalRes = await client
+        .get('/api/v1/analytics/personal')
+        .qs({ range: '24h' })
+        .loginAs(owner)
+      personalRes.assertStatus(200)
+      const personal = unwrapData<PersonalAnalyticsDashboardResponse>(personalRes.body())
+      assert.equal(personal.summary.totalTokens, 10000)
+    })
+  }
+)

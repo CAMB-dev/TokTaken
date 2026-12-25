@@ -74,7 +74,7 @@ function handleOpenRemove(member: OrganizationMemberSummary) {
       title="无法打开这个组织"
       :description="formatOrganizationError(error, '组织不存在，或你没有访问权限。')"
     >
-      <NuxtLink to="/organizations" class="ds-btn ds-btn--tonal">返回个人与组织</NuxtLink>
+      <NuxtLink to="/organizations" class="ds-btn ds-btn--tonal">返回组织列表</NuxtLink>
     </EmptyState>
   </div>
 

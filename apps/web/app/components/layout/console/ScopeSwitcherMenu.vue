@@ -15,32 +15,28 @@ const emit = defineEmits<{ select: [scope: AnalyticsScopeRef] }>()
 function isCurrent(active: AnalyticsScopeRef | null, scope: AnalyticsScopeRef): boolean {
   return active?.type === scope.type && active?.slug === scope.slug
 }
-
-const itemClass =
-  'ds-scope-menu__item focus:bg-(--md-sys-color-surface-container-high) focus:text-(--md-sys-color-on-surface)'
 </script>
 
 <template>
   <MenuPanel
     align="start"
-    class="ds-scope-menu w-[304px] rounded-(--md-sys-shape-corner-extra-large) bg-(--md-sys-color-surface-container-lowest) p-3 shadow-(--ds-elevation-popover)"
+    class="ds-scope-menu w-[312px] max-w-[calc(100vw-24px)] rounded-[22px] bg-(--md-sys-color-surface-container-lowest) p-2 shadow-(--ds-elevation-popover)"
   >
     <div class="ds-scope-menu__head">
-      <p class="ds-title-m">切换空间</p>
-      <p class="ds-micro">每个空间的 Token 数据互相隔离</p>
+      <p class="ds-title-m">切换视图</p>
     </div>
 
     <div class="ds-scope-menu__list">
       <DropdownMenuItem
         v-if="personalScope"
-        :class="[itemClass, isCurrent(activeScope, personalScope) && 'is-current focus:bg-(--md-sys-color-secondary-container)']"
+        :class="['ds-scope-menu__item', isCurrent(activeScope, personalScope) && 'is-current']"
         @select="emit('select', personalScope)"
       >
         <span class="ds-scope-menu__icon">
           <GoogleIcon name="person" :size="20" />
         </span>
-        <span class="min-w-0 flex-1">
-          <span class="ds-label-l block truncate">个人空间</span>
+        <span class="ds-scope-menu__body">
+          <span class="ds-label-l block truncate">个人视图</span>
           <span class="ds-micro block truncate">{{ personalScope.slug }}</span>
         </span>
         <GoogleIcon
@@ -55,13 +51,13 @@ const itemClass =
       <DropdownMenuItem
         v-for="org in organizationScopes"
         :key="org.slug"
-        :class="[itemClass, isCurrent(activeScope, org) && 'is-current focus:bg-(--md-sys-color-secondary-container)']"
+        :class="['ds-scope-menu__item', isCurrent(activeScope, org) && 'is-current']"
         @select="emit('select', org)"
       >
         <span class="ds-scope-menu__icon">
           <GoogleIcon name="corporate_fare" :size="20" />
         </span>
-        <span class="min-w-0 flex-1">
+        <span class="ds-scope-menu__body">
           <span class="ds-label-l block truncate">{{ org.name }}</span>
           <span class="ds-micro block truncate">{{ getOrganizationRoleLabel(org.role) }}</span>
         </span>
@@ -75,16 +71,16 @@ const itemClass =
       </DropdownMenuItem>
     </div>
 
-    <div class="ds-scope-menu__sep" />
-
-    <DropdownMenuItem as-child class="focus:bg-transparent">
-      <NuxtLink to="/organizations" class="ds-scope-menu__item ds-scope-menu__link">
-        <span class="ds-scope-menu__icon">
-          <GoogleIcon name="tune" :size="20" />
-        </span>
-        <span class="ds-label-l min-w-0 flex-1 truncate">管理空间</span>
-        <GoogleIcon name="chevron_right" :size="20" class="ds-scope-menu__chevron" />
-      </NuxtLink>
-    </DropdownMenuItem>
+    <div class="ds-scope-menu__foot">
+      <DropdownMenuItem as-child>
+        <NuxtLink
+          to="/organizations"
+          class="ds-btn ds-btn--text ds-btn--sm ds-scope-menu__manage"
+        >
+          <GoogleIcon name="settings" :size="18" />
+          <span>管理组织</span>
+        </NuxtLink>
+      </DropdownMenuItem>
+    </div>
   </MenuPanel>
 </template>

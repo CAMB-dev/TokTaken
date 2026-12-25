@@ -86,3 +86,290 @@
   backdrop-filter: none;
 }
 
+/* shadcn DropdownMenuItem 内置的 @layer utilities（focus:bg-accent、focus:**:text-accent-foreground、
+   gap-1.5、px-1.5、py-1、rounded-md）会压过 @layer components 中的 .ds-scope-menu__item；
+   在此以未分层规则接管视图切换菜单的外框与菜单项状态，不修改 CLI 管理的 components/ui/** */
+.ds-scope-menu[data-slot='dropdown-menu-content'] {
+  width: var(--ds-scope-menu-w);
+  max-width: calc(100vw - 24px);
+  padding: var(--ds-scope-menu-pad);
+  border-radius: var(--ds-scope-menu-radius);
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  outline: none;
+}
+
+.ds-scope-menu .ds-scope-menu__item[data-slot='dropdown-menu-item'] {
+  gap: var(--ds-scope-menu-item-gap);
+  padding: var(--ds-scope-menu-item-pad);
+  border-radius: var(--ds-scope-menu-item-radius);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-scope-menu .ds-scope-menu__item.is-current[data-slot='dropdown-menu-item'] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item.is-current[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-secondary-container) 92%,
+    var(--md-sys-color-primary)
+  );
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']
+  :is(.ds-scope-menu__body, .ds-label-l) {
+  color: inherit;
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']
+  .ds-micro {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item.is-current[data-slot='dropdown-menu-item']
+  .ds-micro {
+  color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-secondary-container) 76%,
+    transparent
+  );
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']
+  .ds-scope-menu__icon {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']:not(.is-current):is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  )
+  .ds-scope-menu__icon {
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item.is-current[data-slot='dropdown-menu-item']
+  .ds-scope-menu__icon {
+  background: var(--ds-nav-active);
+  color: var(--md-sys-color-secondary-container);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']
+  .ds-scope-menu__icon
+  .google-icon {
+  color: inherit;
+}
+
+.ds-scope-menu
+  .ds-scope-menu__item[data-slot='dropdown-menu-item']
+  .ds-scope-menu__check {
+  color: var(--md-sys-color-primary);
+}
+
+.ds-scope-menu .ds-scope-menu__manage[data-slot='dropdown-menu-item'] {
+  display: inline-flex;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-scope-menu
+  .ds-scope-menu__manage[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  --ds-state-opacity: var(--md-sys-state-hover);
+  background-color: transparent;
+  color: var(--md-sys-color-primary);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__manage[data-slot='dropdown-menu-item']:active {
+  --ds-state-opacity: var(--md-sys-state-pressed);
+}
+
+.ds-scope-menu
+  .ds-scope-menu__manage[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-scope-menu
+  .ds-scope-menu__manage[data-slot='dropdown-menu-item']
+  :is(.google-icon, span) {
+  color: inherit;
+}
+
+/* 账号菜单浮层：同样以未分层规则接管 DropdownMenuContent / DropdownMenuItem，
+   避免 shadcn 内置 utilities 覆盖同心圆角、内边距、悬停态与错误色文字按钮状态层 */
+.ds-account-menu[data-slot='dropdown-menu-content'] {
+  width: var(--ds-account-menu-w);
+  max-width: calc(100vw - 24px);
+  padding: var(--ds-account-menu-pad);
+  border-radius: var(--ds-account-menu-radius);
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  outline: none;
+}
+
+.ds-account-menu .ds-account-menu__item[data-slot='dropdown-menu-item'] {
+  gap: var(--ds-account-menu-item-gap);
+  padding: var(--ds-account-menu-item-pad);
+  border-radius: var(--ds-account-menu-inner-radius);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']
+  .ds-account-menu__label {
+  color: inherit;
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']
+  .ds-account-menu__icon {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  )
+  .ds-account-menu__icon {
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']
+  .ds-account-menu__icon
+  .google-icon {
+  color: inherit;
+}
+
+.ds-account-menu
+  .ds-account-menu__item[data-slot='dropdown-menu-item']
+  .ds-account-menu__chevron {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ds-account-menu .ds-account-menu__logout[data-slot='dropdown-menu-item'] {
+  display: inline-flex;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--md-sys-color-error);
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-account-menu
+  .ds-account-menu__logout[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  --ds-state-opacity: var(--md-sys-state-hover);
+  background-color: transparent;
+  color: var(--md-sys-color-error);
+}
+
+.ds-account-menu
+  .ds-account-menu__logout[data-slot='dropdown-menu-item']:active {
+  --ds-state-opacity: var(--md-sys-state-pressed);
+}
+
+.ds-account-menu
+  .ds-account-menu__logout[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-account-menu
+  .ds-account-menu__logout[data-slot='dropdown-menu-item']:is(
+    :disabled,
+    [data-disabled],
+    [aria-disabled='true']
+  ) {
+  --ds-state-opacity: 0%;
+  background-color: transparent;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.ds-account-menu
+  .ds-account-menu__logout[data-slot='dropdown-menu-item']
+  :is(.google-icon, span) {
+  color: inherit;
+}
+

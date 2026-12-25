@@ -1,4 +1,4 @@
-import type { AnalyticsScopeType } from '../scope/scope.js'
+import type { AnalyticsScopeType, OrganizationRole } from '../scope/scope.js'
 import type { TelemetryRequestType } from './turn.js'
 
 export type TelemetryStoreDriverName = 'postgres' | 'doris'
@@ -8,6 +8,7 @@ export type TimeBucketInterval = '1m' | '5m' | '15m' | '1h' | '6h' | '1d'
 export type TelemetryRangePreset = '24h' | '7d' | '30d'
 
 export type TelemetryDimension =
+  | 'ownerUserId'
   | 'deviceId'
   | 'projectKey'
   | 'harness'
@@ -29,6 +30,7 @@ export interface TelemetryTimeRange {
 export interface TelemetryFilter {
   scopeType?: AnalyticsScopeType
   scopeIds?: string[]
+  ownerUserIds?: number[]
   deviceIds?: string[]
   sessionIds?: string[]
   projectKeys?: string[]
@@ -207,4 +209,67 @@ export interface PersonalAnalyticsDashboardResponse {
   }
   recentTurns: TelemetryRecentTurnItem[]
   filterOptions: TelemetryAnalyticsFilterOptions
+}
+
+export interface OrganizationAnalyticsQueryParams {
+  range?: TelemetryRangePreset
+  bucket?: TimeBucketInterval
+  harness?: string
+  model?: string
+  requestType?: TelemetryRequestType
+}
+
+export interface OrganizationAnalyticsSummary extends PersonalAnalyticsSummary {
+  memberCount: number
+  activeMemberCount: number
+}
+
+export interface OrganizationAnalyticsMemberItem {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  initials: string
+  role: OrganizationRole
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  reasoningTokens: number
+  totalTokens: number
+  cacheHitRate: number
+  avgLatencyMs: number | null
+}
+
+export interface OrganizationAnalyticsFilterOptions {
+  harnesses: string[]
+  models: string[]
+  requestTypes: TelemetryRequestType[]
+  reasoningEfforts: string[]
+}
+
+export interface OrganizationAnalyticsDashboardResponse {
+  organization: {
+    id: number
+    slug: string
+    name: string
+    avatarUrl: string | null
+    role: OrganizationRole
+    memberCount: number
+  }
+  range: TelemetryRangePreset
+  bucket: TimeBucketInterval
+  timeRange: TelemetryTimeRange
+  summary: OrganizationAnalyticsSummary
+  timeSeries: TelemetryTimeSeriesPoint[]
+  breakdowns: {
+    models: TelemetryBreakdownItem[]
+    requestTypes: TelemetryBreakdownItem[]
+    harnesses: TelemetryBreakdownItem[]
+    reasoningEfforts: TelemetryBreakdownItem[]
+  }
+  members: OrganizationAnalyticsMemberItem[]
+  filterOptions: OrganizationAnalyticsFilterOptions
 }

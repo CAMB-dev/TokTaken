@@ -23,11 +23,11 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
   },
   {
     id: 'organizations',
-    label: '个人与组织',
+    label: '组织',
     to: '/organizations',
     icon: 'groups',
     tone: 'pink',
-    keywords: '空间 成员 邀请 org workspace scope',
+    keywords: '视图 组织 成员 邀请 org workspace scope view',
   },
   {
     id: 'devices',

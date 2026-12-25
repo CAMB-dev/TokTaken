@@ -302,7 +302,7 @@
     box-shadow: var(--md-sys-elevation-level2);
   }
 
-  /* 侧栏：顶部空间切换 + 导航列表 */
+  /* 侧栏：顶部视图切换 + 导航列表 */
   .ds-side {
     display: flex;
     min-width: 0;
@@ -370,26 +370,40 @@
     color: var(--md-sys-color-on-surface-variant);
   }
 
-  /* 空间切换菜单：白底、大圆角、柔和投影、无边框 */
+  /* 视图切换菜单：白底、22px 外圆角、同心 14px 项圆角、柔和投影、无边框 */
+  .ds-scope-menu {
+    --ds-scope-menu-w: 312px;
+    --ds-scope-menu-pad: 8px;
+    --ds-scope-menu-radius: 22px;
+    --ds-scope-menu-item-radius: calc(
+      var(--ds-scope-menu-radius) - var(--ds-scope-menu-pad)
+    );
+    --ds-scope-menu-item-gap: 12px;
+    --ds-scope-menu-item-pad: 10px 14px 10px 12px;
+    width: var(--ds-scope-menu-w);
+    max-width: calc(100vw - 24px);
+    padding: var(--ds-scope-menu-pad);
+    border-radius: var(--ds-scope-menu-radius);
+    background: var(--md-sys-color-surface-container-lowest);
+    box-shadow: var(--ds-elevation-popover);
+  }
   .ds-scope-menu__head {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px 8px 10px;
+    padding: 8px 12px 10px;
   }
   .ds-scope-menu__list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
   }
   .ds-scope-menu__item {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--ds-scope-menu-item-gap);
     width: 100%;
     min-height: 56px;
-    padding: 8px 12px 8px 8px;
-    border-radius: 18px;
+    padding: var(--ds-scope-menu-item-pad);
+    border-radius: var(--ds-scope-menu-item-radius);
+    background: transparent;
     font-size: 14px;
     color: var(--md-sys-color-on-surface);
     text-align: left;
@@ -399,20 +413,32 @@
       var(--md-sys-motion-easing-standard);
   }
   .ds-scope-menu__item:hover,
+  .ds-scope-menu__item:focus,
   .ds-scope-menu__item[data-highlighted] {
     background: var(--md-sys-color-surface-container-high);
+  }
+  .ds-scope-menu__item:focus-visible {
+    outline: none;
   }
   .ds-scope-menu__item.is-current {
     background: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
   }
   .ds-scope-menu__item.is-current:hover,
+  .ds-scope-menu__item.is-current:focus,
   .ds-scope-menu__item.is-current[data-highlighted] {
     background: color-mix(
       in srgb,
-      var(--md-sys-color-primary) 8%,
-      var(--md-sys-color-secondary-container)
+      var(--md-sys-color-secondary-container) 92%,
+      var(--md-sys-color-primary)
     );
+  }
+  .ds-scope-menu__body {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
   }
   .ds-scope-menu__icon {
     display: grid;
@@ -423,26 +449,137 @@
     border-radius: 50%;
     background: var(--md-sys-color-surface-container-high);
     color: var(--md-sys-color-on-surface-variant);
+    transition: background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+  }
+  .ds-scope-menu__item:not(.is-current):is(:hover, :focus, [data-highlighted])
+    .ds-scope-menu__icon {
+    background: var(--md-sys-color-surface-container-lowest);
   }
   .ds-scope-menu__item.is-current .ds-scope-menu__icon {
     background: var(--ds-nav-active);
     color: var(--md-sys-color-secondary-container);
   }
+  .ds-scope-menu__item.is-current .ds-micro {
+    color: color-mix(
+      in srgb,
+      var(--md-sys-color-on-secondary-container) 76%,
+      transparent
+    );
+  }
   .ds-scope-menu__check {
     flex: none;
     color: var(--md-sys-color-primary);
   }
-  .ds-scope-menu__chevron {
+  .ds-scope-menu__foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 8px 0 2px 12px;
+  }
+  .ds-scope-menu__manage {
+    gap: 6px;
+    padding: 0 12px 0 10px;
+  }
+
+  /* 账号菜单：与视图切换一致的白底 22px 浮层，顶部浅底身份卡 + 同心 14px 菜单项 + 右对齐退出按钮 */
+  .ds-account-menu {
+    --ds-account-menu-w: 304px;
+    --ds-account-menu-pad: 8px;
+    --ds-account-menu-radius: 22px;
+    --ds-account-menu-inner-radius: calc(
+      var(--ds-account-menu-radius) - var(--ds-account-menu-pad)
+    );
+    --ds-account-menu-item-gap: 12px;
+    --ds-account-menu-item-pad: 8px 12px;
+    width: var(--ds-account-menu-w);
+    max-width: calc(100vw - 24px);
+    padding: var(--ds-account-menu-pad);
+    border-radius: var(--ds-account-menu-radius);
+    background: var(--md-sys-color-surface-container-lowest);
+    box-shadow: var(--ds-elevation-popover);
+  }
+  .ds-account-menu__head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px 12px 12px;
+    border-radius: var(--ds-account-menu-inner-radius);
+    background: var(--md-sys-color-surface-container-low);
+  }
+  .ds-account-menu__identity {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--md-sys-color-on-surface);
+  }
+  .ds-account-menu__list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .ds-account-menu__item {
+    display: flex;
+    align-items: center;
+    gap: var(--ds-account-menu-item-gap);
+    width: 100%;
+    min-height: 48px;
+    padding: var(--ds-account-menu-item-pad);
+    border-radius: var(--ds-account-menu-inner-radius);
+    background: transparent;
+    font-size: 14px;
+    color: var(--md-sys-color-on-surface);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    outline: none;
+    transition: background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+  }
+  .ds-account-menu__item:hover,
+  .ds-account-menu__item:focus,
+  .ds-account-menu__item[data-highlighted] {
+    background: var(--md-sys-color-surface-container-high);
+  }
+  .ds-account-menu__item:focus-visible {
+    outline: none;
+  }
+  .ds-account-menu__icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+    transition: background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+  }
+  .ds-account-menu__item:is(:hover, :focus, [data-highlighted])
+    .ds-account-menu__icon {
+    background: var(--md-sys-color-surface-container-lowest);
+  }
+  .ds-account-menu__label {
+    min-width: 0;
+    flex: 1;
+  }
+  .ds-account-menu__chevron {
     flex: none;
     color: var(--md-sys-color-on-surface-variant);
   }
-  .ds-scope-menu__sep {
-    height: 1px;
-    margin: 8px;
-    background: var(--md-sys-color-outline-variant);
+  .ds-account-menu__foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 8px 0 2px 12px;
   }
-  .ds-scope-menu__link {
-    min-height: 48px;
+  .ds-account-menu__logout {
+    gap: 6px;
+    padding: 0 12px 0 10px;
   }
 
   /* 导航：每项是色调圆形图标加文字，选中项是包住内容的胶囊 */

@@ -27,7 +27,7 @@ const emit = defineEmits<{
   <div>
     <NuxtLink to="/organizations" class="ds-btn ds-btn--text mb-2 -ml-3">
       <GoogleIcon name="arrow_back" :size="18" />
-      个人与组织
+      返回组织列表
     </NuxtLink>
 
     <header class="ds-pagehead items-center">
@@ -48,9 +48,9 @@ const emit = defineEmits<{
       </div>
 
       <div class="ds-pagehead__actions">
-        <StatusBadge v-if="active" tone="info" icon="check_circle" label="当前空间" />
+        <StatusBadge v-if="active" tone="info" icon="check_circle" label="当前视图" />
         <button v-else type="button" class="ds-btn ds-btn--filled" @click="emit('selectScope')">
-          切换到此空间
+          切换到此视图
         </button>
 
         <DropdownMenu>

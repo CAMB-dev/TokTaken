@@ -1,4 +1,5 @@
 import type {
+  OrganizationAnalyticsQueryParams,
   PersonalAnalyticsQueryParams,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesQuery,
@@ -14,6 +15,8 @@ export const queryKeys = {
     all: ['analytics'] as const,
     personal: (params: PersonalAnalyticsQueryParams) =>
       [...queryKeys.analytics.all, 'personal', params] as const,
+    organization: (organizationId: number, params: OrganizationAnalyticsQueryParams) =>
+      [...queryKeys.analytics.all, 'organization', organizationId, params] as const,
   },
   auth: {
     all: ['auth'] as const,

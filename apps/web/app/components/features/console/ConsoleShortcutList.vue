@@ -12,8 +12,8 @@ const shortcuts = computed<
     to: '/organizations',
     icon: 'groups',
     tone: 'pink',
-    title: '个人与组织',
-    detail: `当前空间：${activeScopeLabel.value}，已加入 ${organizationScopes.value.length} 个组织`,
+    title: '组织',
+    detail: `当前视图：${activeScopeLabel.value}，已加入 ${organizationScopes.value.length} 个组织`,
   },
   {
     to: '/devices',

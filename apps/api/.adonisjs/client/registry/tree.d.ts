@@ -45,6 +45,7 @@ export interface ApiDefinition {
   }
   analytics: {
     personal: typeof routes['analytics.personal']
+    organization: typeof routes['analytics.organization']
   }
   ingest: {
     turns: {

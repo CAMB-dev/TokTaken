@@ -30,6 +30,7 @@ export type ScannedRoutes = {
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'invitations.accept': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
+    'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
   }
   GET: {
@@ -45,6 +46,7 @@ export type ScannedRoutes = {
     'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
+    'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
   HEAD: {
     'health.show': { paramsTuple?: []; params?: {} }
@@ -59,6 +61,7 @@ export type ScannedRoutes = {
     'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
+    'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
   POST: {
     'auth.logout': { paramsTuple?: []; params?: {} }

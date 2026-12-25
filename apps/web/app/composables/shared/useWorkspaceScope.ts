@@ -4,6 +4,26 @@ import { computed, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
 
+const SCOPE_STORAGE_KEY = 'toktaken-active-scope'
+
+function readStoredScopeHeader(): string | null {
+  if (!import.meta.client) return null
+  try {
+    return window.localStorage.getItem(SCOPE_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeStoredScopeHeader(value: string) {
+  if (!import.meta.client) return
+  try {
+    window.localStorage.setItem(SCOPE_STORAGE_KEY, value)
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 export function toScopeHeader(scope: AnalyticsScopeRef): string {
   if (scope.type === 'organization') {
     return `org:${scope.slug}`
@@ -14,7 +34,9 @@ export function toScopeHeader(scope: AnalyticsScopeRef): string {
 export function useWorkspaceScope() {
   const queryClient = useQueryClient()
   const { user } = useAuthSessionQuery()
-  const selectedScopeHeader = useState<string | null>('toktaken-workspace-scope', () => null)
+  const selectedScopeHeader = useState<string | null>('toktaken-workspace-scope', () =>
+    readStoredScopeHeader()
+  )
 
   watch(
     () => user.value?.activeScope,
@@ -55,13 +77,21 @@ export function useWorkspaceScope() {
 
   const isOrganizationScope = computed(() => activeScope.value?.type === 'organization')
 
+  const activeOrganizationId = computed<number | null>(() => {
+    if (activeScope.value?.type !== 'organization') return null
+    const parsed = Number(activeScope.value.id)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  })
+
   const activeScopeLabel = computed(() => {
-    if (!activeScope.value) return '个人空间'
-    return activeScope.value.type === 'personal' ? '个人空间' : activeScope.value.name
+    if (!activeScope.value) return '个人视图'
+    return activeScope.value.type === 'personal' ? '个人视图' : activeScope.value.name
   })
 
   async function selectScope(scope: AnalyticsScopeRef) {
-    selectedScopeHeader.value = toScopeHeader(scope)
+    const header = toScopeHeader(scope)
+    selectedScopeHeader.value = header
+    writeStoredScopeHeader(header)
 
     const current = queryClient.getQueryData<AuthSessionResponse>(queryKeys.auth.session())
     if (current?.user) {
@@ -83,11 +113,13 @@ export function useWorkspaceScope() {
       return
     }
     selectedScopeHeader.value = 'personal'
+    writeStoredScopeHeader('personal')
     await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session() })
   }
 
   return {
     activeScope,
+    activeOrganizationId,
     availableScopes,
     personalScope,
     organizationScopes,

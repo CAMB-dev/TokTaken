@@ -164,6 +164,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"personal"]],
     types: placeholder as Registry['analytics.personal']['types'],
   },
+  'analytics.organization': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/analytics/organizations/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"organizations"],[1,"id"]],
+    types: placeholder as Registry['analytics.organization']['types'],
+  },
   'ingest.turns.store': {
     methods: ["POST"],
     pattern: '/api/v1/ingest/turns',

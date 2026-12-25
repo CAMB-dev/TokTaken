@@ -16,6 +16,7 @@ export const BUCKET_INTERVAL_SECONDS: Readonly<Record<TimeBucketInterval, number
 }
 
 export const REQUEST_DIMENSION_SQL: Readonly<Record<TelemetryDimension, string>> = {
+  ownerUserId: 'owner_user_id::text',
   model: 'model',
   requestType: 'request_type',
   harness: 'harness',
@@ -186,6 +187,16 @@ function appendCommonScopeAndEntityFilters(
   if (filters.scopeType) {
     clauses.push(`${prefix}scope_type = ?`)
     bindings.push(filters.scopeType)
+  }
+
+  if (filters.ownerUserIds !== undefined) {
+    if (filters.ownerUserIds.length === 0) {
+      clauses.push('1 = 0')
+    } else {
+      const placeholders = filters.ownerUserIds.map(() => '?').join(', ')
+      clauses.push(`${prefix}owner_user_id IN (${placeholders})`)
+      bindings.push(...filters.ownerUserIds)
+    }
   }
 
   appendInClause(clauses, bindings, `${prefix}scope_id`, filters.scopeIds)

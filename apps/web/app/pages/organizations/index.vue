@@ -4,7 +4,7 @@ definePageMeta({
 })
 
 useHead({
-  title: '个人与组织 — TokTaken 控制台',
+  title: '组织 — TokTaken 控制台',
 })
 </script>
 

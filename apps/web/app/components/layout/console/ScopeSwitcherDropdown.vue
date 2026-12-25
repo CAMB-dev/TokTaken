@@ -18,7 +18,7 @@ const {
       <button
         type="button"
         class="ds-scope"
-        :aria-label="`当前空间：${activeScopeLabel}`"
+        :aria-label="`当前视图：${activeScopeLabel}`"
         :title="activeScopeLabel"
       >
         <span class="ds-scope__icon">
@@ -29,7 +29,7 @@ const {
           />
         </span>
         <span class="ds-scope__text">
-          <span class="ds-scope__eyebrow">当前空间</span>
+          <span class="ds-scope__eyebrow">当前视图</span>
           <span class="ds-scope__name">{{ activeScopeLabel }}</span>
         </span>
         <GoogleIcon name="unfold_more" :size="20" class="ds-scope__chevron" />

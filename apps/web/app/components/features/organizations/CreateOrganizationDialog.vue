@@ -23,7 +23,7 @@ watch(open, (isOpen) => {
 
 const slugHint = computed(() => {
   const value = slug.value.trim().toLowerCase()
-  return value ? `完整标识：org:${value}` : '留空时根据名称生成'
+  return value ? `组织标识：${value}` : '留空时根据名称自动生成'
 })
 
 function clearErrors() {
@@ -39,6 +39,12 @@ async function handleSubmit() {
 
   if (trimmedName.length < 2) {
     nameError.value = '至少输入 2 个字符'
+    document.getElementById('org-name')?.focus()
+    return
+  }
+
+  if (trimmedName.length > 64) {
+    nameError.value = '组织名称不能超过 64 个字符'
     document.getElementById('org-name')?.focus()
     return
   }
@@ -64,7 +70,7 @@ async function handleSubmit() {
 
 <template>
   <AppDialog v-model:open="open" title="创建组织">
-    <template #description>你会成为组织的创建人，之后可以用链接邀请成员。</template>
+    <template #description>你会成为组织的创建人，可以通过邀请链接加入成员，并在组织视图查看全员的聚合用量。</template>
 
     <form class="mt-6 space-y-5" novalidate @submit.prevent="handleSubmit">
       <InlineAlert v-if="errorMessage">{{ errorMessage }}</InlineAlert>
@@ -75,7 +81,7 @@ async function handleSubmit() {
           v-model="name"
           class="ds-input"
           placeholder="Acme AI Lab"
-          maxlength="80"
+          maxlength="64"
           :aria-invalid="invalid"
           :aria-describedby="describedBy"
           :disabled="isPending"

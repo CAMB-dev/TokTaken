@@ -346,6 +346,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personal']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').organizationAnalyticsQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organization']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organization']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organization']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'ingest.turns.store': {
     methods: ["POST"]
     pattern: '/api/v1/ingest/turns'

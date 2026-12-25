@@ -102,6 +102,9 @@ router
     router
       .group(() => {
         router.get('personal', [controllers.TelemetryAnalytics, 'personal']).as('personal')
+        router
+          .get('organizations/:id', [controllers.TelemetryAnalytics, 'organization'])
+          .as('organization')
       })
       .prefix('analytics')
       .as('analytics')
