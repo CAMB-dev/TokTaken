@@ -33,7 +33,9 @@ watch(() => route.path, revealActiveItem)
 
 <template>
   <div class="ds-side">
-    <ScopeSwitcherDropdown class="ds-side__scope" />
+    <div class="ds-side__scope">
+      <ScopeSwitcherDropdown />
+    </div>
     <nav ref="nav" class="ds-nav" aria-label="控制台导航">
       <ConsoleSidebarNavItem
         v-for="item in CONSOLE_NAV_ITEMS"
