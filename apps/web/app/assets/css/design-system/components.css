@@ -370,6 +370,81 @@
     color: var(--md-sys-color-on-surface-variant);
   }
 
+  /* 空间切换菜单：白底、大圆角、柔和投影、无边框 */
+  .ds-scope-menu__head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 8px 10px;
+  }
+  .ds-scope-menu__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ds-scope-menu__item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 56px;
+    padding: 8px 12px 8px 8px;
+    border-radius: 18px;
+    font-size: 14px;
+    color: var(--md-sys-color-on-surface);
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+    transition: background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+  }
+  .ds-scope-menu__item:hover,
+  .ds-scope-menu__item[data-highlighted] {
+    background: var(--md-sys-color-surface-container-high);
+  }
+  .ds-scope-menu__item.is-current {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .ds-scope-menu__item.is-current:hover,
+  .ds-scope-menu__item.is-current[data-highlighted] {
+    background: color-mix(
+      in srgb,
+      var(--md-sys-color-primary) 8%,
+      var(--md-sys-color-secondary-container)
+    );
+  }
+  .ds-scope-menu__icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .ds-scope-menu__item.is-current .ds-scope-menu__icon {
+    background: var(--ds-nav-active);
+    color: var(--md-sys-color-secondary-container);
+  }
+  .ds-scope-menu__check {
+    flex: none;
+    color: var(--md-sys-color-primary);
+  }
+  .ds-scope-menu__chevron {
+    flex: none;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .ds-scope-menu__sep {
+    height: 1px;
+    margin: 8px;
+    background: var(--md-sys-color-outline-variant);
+  }
+  .ds-scope-menu__link {
+    min-height: 48px;
+  }
+
   /* 导航：每项是色调圆形图标加文字，选中项是包住内容的胶囊 */
   .ds-nav {
     display: flex;
