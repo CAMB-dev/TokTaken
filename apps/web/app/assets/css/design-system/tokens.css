@@ -1,0 +1,195 @@
+/*
+ * Material Design 3 Enterprise Design System — Design Tokens
+ *
+ * Three token layers:
+ *   1. `--md-sys-*`  Material Design 3 system tokens (compatible with Material Theme Builder exports)
+ *   2. `--ds-*`      Extensions not covered by M3: semantic success/warning/danger, 8-color
+ *                    colorblind-verified data series, 7 navigation/avatar tones, shell & card sizing
+ *   3. shadcn/ui     Semantic variables remapped onto layers 1 & 2 for seamless component theming
+ *
+ * Usage:
+ *   - Default global usage: tokens apply automatically via `:root`.
+ *   - Scoped adoption: also matches `html.ds` and `.ds` so portaled overlays (Dialog/Sheet/Popover)
+ *     inherit the exact same tokens when migrating an existing app incrementally.
+ */
+
+@font-face {
+  font-family: "Google Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../../fonts/google-sans/google-sans-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root,
+html.ds,
+.ds {
+  /* 色彩角色 */
+  --md-sys-color-primary: #0b57d0;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #d3e3fd;
+  --md-sys-color-on-primary-container: #041e49;
+  --md-sys-color-secondary: #00639b;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #c2e7ff;
+  --md-sys-color-on-secondary-container: #001d35;
+  --md-sys-color-tertiary: #146c2e;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #c4eed0;
+  --md-sys-color-on-tertiary-container: #072711;
+  --md-sys-color-error: #b3261e;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #f9dedc;
+  --md-sys-color-on-error-container: #410e0b;
+
+  --md-sys-color-surface: #ffffff;
+  --md-sys-color-surface-dim: #d3dbe5;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f8fafd;
+  --md-sys-color-surface-container: #f0f4f9;
+  --md-sys-color-surface-container-high: #e9eef6;
+  --md-sys-color-surface-container-highest: #dde3ea;
+  --md-sys-color-on-surface: #1f1f1f;
+  --md-sys-color-on-surface-variant: #444746;
+  --md-sys-color-outline: #747775;
+  --md-sys-color-outline-variant: #c4c7c5;
+  --md-sys-color-inverse-surface: #303030;
+  --md-sys-color-inverse-on-surface: #f2f2f2;
+  --md-sys-color-inverse-primary: #a8c7fa;
+  --md-sys-color-scrim: #000000;
+
+  /* 形状 */
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-full: 999px;
+
+  /* 层级 */
+  --md-sys-elevation-level1:
+    0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+  --md-sys-elevation-level2:
+    0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+  --md-sys-elevation-level3:
+    0 1px 3px rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15);
+  /* 浮层卡片柔和宽扩散阴影（中性低不透明度，无边框、不泛蓝、不发脏） */
+  --ds-elevation-popover:
+    0 14px 36px -4px rgb(0 0 0 / 0.096),
+    0 4px 16px -2px rgb(0 0 0 / 0.06),
+    0 2px 24px 0 rgb(0 0 0 / 0.036);
+  /* 局部纵向滚动边缘透明渐隐高度 */
+  --ds-scroll-fade-size: 24px;
+
+  /* 动效 */
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-sys-motion-duration-short: 100ms;
+  --md-sys-motion-duration-medium: 250ms;
+
+  /* 状态层不透明度 */
+  --md-sys-state-hover: 8%;
+  --md-sys-state-focus: 10%;
+  --md-sys-state-pressed: 10%;
+
+  /* 字体 */
+  --md-sys-typescale-font:
+    "Google Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui,
+    sans-serif;
+
+  /* ── 扩展：语义色（M3 只有 error，成功与警告按同样的三件套补齐） ── */
+  --ds-success: #1e8e3e;
+  --ds-on-success: var(--md-sys-color-tertiary);
+  --ds-success-container: var(--md-sys-color-tertiary-container);
+  --ds-on-success-container: var(--md-sys-color-on-tertiary-container);
+  --ds-warning: #f29900;
+  --ds-on-warning: #8f4a00;
+  --ds-warning-container: #ffdf99;
+  --ds-on-warning-container: #421f00;
+  --ds-danger: #d93025;
+
+  /* ── 扩展：数据序列，顺序固定，已通过色盲区分度校验 ── */
+  --ds-series-1: #0b57d0;
+  --ds-series-1-mid: #7cacf8;
+  --ds-series-2: #e8710a;
+  --ds-series-3: #129eaf;
+  --ds-series-4: #e0a100;
+  --ds-series-5: #e52592;
+  --ds-series-6: #188038;
+  --ds-series-7: #9334e6;
+  --ds-series-8: #d93025;
+
+  /* ── 扩展：导航图标的色调，每个一级模块一种 ── */
+  --ds-tone-blue: #a8c7fa;
+  --ds-on-tone-blue: #0842a0;
+  --ds-tone-purple: #d7c3fb;
+  --ds-on-tone-purple: #4f2a93;
+  --ds-tone-green: #a8e3b9;
+  --ds-on-tone-green: #0f5223;
+  --ds-tone-cyan: #a4def2;
+  --ds-on-tone-cyan: #004a77;
+  --ds-tone-orange: #ffcba4;
+  --ds-on-tone-orange: #7a2e00;
+  --ds-tone-pink: #ffbcdc;
+  --ds-on-tone-pink: #8c1d5b;
+  --ds-tone-yellow: #ffe08a;
+  --ds-on-tone-yellow: #5c4300;
+
+  /* 导航选中项的图标圆底 */
+  --ds-nav-active: #004a77;
+
+  /* 外壳尺寸 */
+  --ds-nav-w: 256px;
+  --ds-nav-w-collapsed: 72px;
+  --ds-topbar-h: 64px;
+
+  /* 卡片间距 */
+  --ds-card-padding: 24px;
+  --ds-card-footer-bottom: 12px;
+
+  /* shadcn 变量重映射 */
+  --radius: 1rem;
+  --background: var(--md-sys-color-surface-container);
+  --foreground: var(--md-sys-color-on-surface);
+  --card: var(--md-sys-color-surface-container-lowest);
+  --card-foreground: var(--md-sys-color-on-surface);
+  --popover: var(--md-sys-color-surface-container-low);
+  --popover-foreground: var(--md-sys-color-on-surface);
+  --primary: var(--md-sys-color-primary);
+  --primary-foreground: var(--md-sys-color-on-primary);
+  --secondary: var(--md-sys-color-secondary-container);
+  --secondary-foreground: var(--md-sys-color-on-secondary-container);
+  --muted: var(--md-sys-color-surface-container-high);
+  --muted-foreground: var(--md-sys-color-on-surface-variant);
+  --accent: var(--md-sys-color-surface-container-high);
+  --accent-foreground: var(--md-sys-color-on-surface);
+  --destructive: var(--md-sys-color-error);
+  --border: var(--md-sys-color-outline-variant);
+  --input: var(--md-sys-color-outline);
+  --ring: var(--md-sys-color-primary);
+  --chart-1: var(--ds-series-1);
+  --chart-2: var(--ds-series-2);
+  --chart-3: var(--ds-series-3);
+  --chart-4: var(--ds-series-4);
+  --chart-5: var(--ds-series-5);
+  --chart-crosshair-color: var(--md-sys-color-on-surface);
+  --chart-crosshair-width: 1px;
+  --chart-crosshair-transition: 100ms;
+  --chart-grid-color: var(--md-sys-color-surface-container-highest);
+  --chart-axis-color: var(--md-sys-color-outline-variant);
+  --chart-tick-color: var(--md-sys-color-on-surface-variant);
+  --chart-dot-stroke: var(--md-sys-color-surface-container-lowest);
+  --chart-tooltip-bg: var(--md-sys-color-surface-container-low);
+  --chart-tooltip-fg: var(--md-sys-color-on-surface);
+  --chart-tooltip-muted: var(--md-sys-color-on-surface-variant);
+  --chart-tooltip-border: transparent;
+  --chart-tooltip-shadow: var(--md-sys-elevation-level2);
+  --chart-tooltip-radius: var(--md-sys-shape-corner-medium);
+
+  font-family: var(--md-sys-typescale-font);
+}

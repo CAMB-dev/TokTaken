@@ -1,9 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Alert, AlertDescription } from '~/components/ui/alert'
-import { Button } from '~/components/ui/button'
-import { Input } from '~/components/ui/input'
-import { Skeleton } from '~/components/ui/skeleton'
 import { useResetInviteLinkMutation } from '~/composables/mutations/useResetInviteLinkMutation'
 import { useOrganizationInviteLinkQuery } from '~/composables/queries/useOrganizationInviteLinkQuery'
 import { formatOrganizationError, formatZhDateTime } from '~/lib/organization-utils'
@@ -41,7 +37,7 @@ async function handleCopy() {
       copied.value = false
     }, 2000)
   } catch {
-    actionError.value = '无法自动复制到剪贴板，请手动选中上方链接复制'
+    actionError.value = '无法自动复制到剪贴板，请手动选中链接复制'
   }
 }
 
@@ -57,75 +53,51 @@ async function handleReset() {
 </script>
 
 <template>
-  <SectionPanel
-    title="成员邀请链接"
-    description="将下方链接分享给协作者，对方登录并确认同意后即可加入本组织（默认角色：成员）。"
-  >
-    <div v-if="isPending" class="space-y-3">
-      <Skeleton class="h-10 w-full rounded-full" />
-      <Skeleton class="h-4 w-56 rounded-full" />
+  <SectionPanel title="邀请链接" description="通过链接加入的人默认是成员">
+    <div v-if="isPending" class="space-y-3" aria-busy="true">
+      <div class="ds-skeleton h-10" />
+      <div class="ds-skeleton h-4 w-40" />
     </div>
 
-    <Alert v-else-if="isError" variant="destructive" class="rounded-2xl">
-      <GoogleIcon name="error" :size="18" />
-      <AlertDescription class="flex items-center justify-between gap-3">
-        <span>{{ formatOrganizationError(error, '无法获取邀请链接') }}</span>
-        <Button variant="outline" size="sm" class="rounded-full" @click="refetch()">重试</Button>
-      </AlertDescription>
-    </Alert>
+    <InlineAlert v-else-if="isError">
+      {{ formatOrganizationError(error, '无法获取邀请链接') }}
+      <template #action>
+        <button type="button" class="ds-btn ds-btn--text ds-btn--sm" @click="refetch()">重试</button>
+      </template>
+    </InlineAlert>
 
-    <div v-else-if="data" class="space-y-3.5">
-      <Alert v-if="actionError" variant="destructive" class="rounded-2xl">
-        <GoogleIcon name="error" :size="18" />
-        <AlertDescription>{{ actionError }}</AlertDescription>
-      </Alert>
-
-      <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-        <div class="relative flex-1">
-          <GoogleIcon
-            name="link"
-            :size="18"
-            class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            :model-value="shareableUrl"
-            readonly
-            class="h-10 rounded-full bg-background/70 pr-4 pl-10 font-mono text-xs text-foreground"
-            aria-label="组织邀请链接"
-            @focus="($event.target as HTMLInputElement)?.select()"
-          />
-        </div>
-
-        <div class="flex shrink-0 items-center gap-2">
-          <Button size="sm" class="h-10 rounded-full px-4" @click="handleCopy">
-            <GoogleIcon :name="copied ? 'check' : 'content_copy'" :size="17" />
-            <span>{{ copied ? '已复制' : '复制邀请链接' }}</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            class="h-10 rounded-full px-4"
-            :disabled="isResetting"
-            @click="handleReset"
-          >
-            <GoogleIcon
-              :name="isResetting ? 'progress_activity' : 'refresh'"
-              :size="17"
-              :class="isResetting ? 'animate-spin' : ''"
-            />
-            <span>{{ isResetting ? '重置中…' : '重置链接' }}</span>
-          </Button>
-        </div>
+    <div v-else-if="data" class="space-y-4">
+      <InlineAlert v-if="actionError">{{ actionError }}</InlineAlert>
+      <input
+        :value="shareableUrl"
+        readonly
+        class="ds-input"
+        aria-label="组织邀请链接"
+        @focus="($event.target as HTMLInputElement)?.select()"
+      >
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="ds-btn ds-btn--tonal" @click="handleCopy">
+          <GoogleIcon :name="copied ? 'check' : 'content_copy'" :size="18" />
+          {{ copied ? '已复制' : '复制链接' }}
+        </button>
+        <button
+          type="button"
+          class="ds-btn ds-btn--text"
+          title="重置后旧链接立即失效"
+          :disabled="isResetting"
+          @click="handleReset"
+        >
+          <SpinnerIcon v-if="isResetting" />
+          <GoogleIcon v-else name="refresh" :size="18" />
+          {{ isResetting ? '重置中…' : '重置链接' }}
+        </button>
       </div>
-
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span class="tabular-nums">有效期至：{{ expiresAtLabel }}</span>
-        <span aria-hidden="true">·</span>
-        <span class="tabular-nums">已使用 {{ data.useCount }} 次</span>
-        <span aria-hidden="true">·</span>
-        <span>重置后旧链接将立即失效</span>
-      </div>
+      <dl class="ds-kv ds-num">
+        <dt>有效期至</dt>
+        <dd>{{ expiresAtLabel }}</dd>
+        <dt>已使用</dt>
+        <dd>{{ data.useCount }} 次</dd>
+      </dl>
     </div>
   </SectionPanel>
 </template>

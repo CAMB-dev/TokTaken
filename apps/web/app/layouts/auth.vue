@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-screen w-full items-center justify-center bg-background p-4">
+  <main class="flex min-h-full w-full items-center justify-center bg-background p-4">
     <slot />
-  </div>
+  </main>
 </template>

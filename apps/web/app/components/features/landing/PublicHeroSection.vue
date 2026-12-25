@@ -1,56 +1,17 @@
-<script setup lang="ts">
-import { Button } from '~/components/ui/button'
-
-const highlights = [
-  '支持 Request / Turn 双粒度实时上报',
-  '按设备（电脑 / Mac / 服务器）独立密钥归因',
-  '个人与组织空间 · PG / Apache Doris 可插拔底座',
-] as const
-</script>
-
 <template>
-  <section class="mx-auto max-w-5xl px-4 pt-16 pb-14 text-center sm:px-6 sm:pt-24 sm:pb-20 lg:px-8">
-    <div
-      class="mx-auto inline-flex items-center gap-2 rounded-full border border-border/80 bg-card px-4 py-1.5 text-xs font-medium text-muted-foreground shadow-2xs"
-    >
-      <GoogleIcon name="auto_awesome" :size="15" filled class="text-primary" />
-      <span>面向多 Agent Harness 的中心化 LLM Token 统计平台</span>
+  <section class="grid items-center gap-10 py-12 lg:grid-cols-12 lg:gap-12 lg:py-20">
+    <div class="lg:col-span-5">
+      <h1 class="text-[36px] leading-[44px] font-normal md:text-[45px] md:leading-[52px]">
+        每一次 Token 消耗，<br>都查得清楚
+      </h1>
+      <p class="ds-lede mt-5">
+        TokTaken 汇总各个模型、项目和 Agent Harness 的 Token 用量，按设备、模型和空间拆开看。个人和团队都能用。
+      </p>
+      <div class="mt-8 flex flex-wrap gap-2">
+        <NuxtLink to="/login" class="ds-btn ds-btn--filled">登录控制台</NuxtLink>
+        <a href="#integration" class="ds-btn ds-btn--outlined">查看接入流程</a>
+      </div>
     </div>
-
-    <h1
-      class="mx-auto mt-6 max-w-3xl text-4xl font-semibold tracking-tight text-foreground sm:text-5xl sm:leading-[1.15]"
-    >
-      在一个清晰的控制台，
-      <span class="text-primary">实时掌控每一次 Token 消耗</span>
-    </h1>
-
-    <p class="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-      TokTaken 为跨模型、跨项目与多 Agent Harness 提供统一的低延迟遥测采集与成本分析。
-      支持单次请求与完整对话轮次粒度，原生面向个人与组织级协作，底层时序存储无缝平滑演进至 Apache Doris。
-    </p>
-
-    <div class="mt-9 flex flex-wrap items-center justify-center gap-3.5">
-      <Button as-child size="lg" class="h-11 rounded-full px-7 text-sm font-medium">
-        <NuxtLink to="/login">
-          <span>立即登录控制台</span>
-          <GoogleIcon name="arrow_forward" :size="18" />
-        </NuxtLink>
-      </Button>
-      <Button
-        as-child
-        variant="outline"
-        size="lg"
-        class="h-11 rounded-full bg-card px-6 text-sm font-medium"
-      >
-        <a href="#integration">查看接入指南</a>
-      </Button>
-    </div>
-
-    <ul class="mx-auto mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-xs text-muted-foreground">
-      <li v-for="item in highlights" :key="item" class="flex items-center gap-2">
-        <span class="size-1.5 rounded-full bg-primary/80" />
-        <span>{{ item }}</span>
-      </li>
-    </ul>
+    <PublicHeroPreview class="lg:col-span-7" />
   </section>
 </template>

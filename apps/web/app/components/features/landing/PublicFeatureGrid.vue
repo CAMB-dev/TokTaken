@@ -1,59 +1,36 @@
 <script setup lang="ts">
-import type { FeatureBadgeTone } from './PublicFeatureCard.vue'
+import type { Tone } from '~/lib/tones'
 
-const features: Array<{
-  title: string
-  description: string
-  tag: string
-  icon: string
-  tone: FeatureBadgeTone
-}> = [
+const features: Array<{ title: string; description: string; icon: string; tone: Tone }> = [
   {
-    title: '双粒度实时 Harness 上报',
+    title: '按请求或按轮次上报',
     description:
-      '同时原生支持单次 LLM API 调用（request）与完整 Agent 对话轮次（turn）两种上报粒度，批量写入低延迟聚合输入、输出与缓存 Token。',
-    tag: 'Turn + Request',
+      '既能记录单次 LLM 请求，也能记录一整轮 Agent 对话。输入、输出、缓存读写和推理 Token 分开统计。',
     icon: 'monitoring',
     tone: 'blue',
   },
   {
-    title: '个人与组织空间 + 独立设备密钥',
+    title: '每台设备一把密钥',
     description:
-      '清晰隔离个人统计视图与多成员组织分析空间；为每台电脑、Mac、服务器或虚拟机注册独立设备并生成专属设备密钥，自动按 deviceId 精准归因。',
-    tag: 'Scope + Device Key',
-    icon: 'corporate_fare',
-    tone: 'emerald',
+      '电脑、Mac、服务器和虚拟机各用各的密钥，用量自动归到对应设备。个人空间和组织空间的数据互相隔离。',
+    icon: 'devices',
+    tone: 'green',
   },
   {
-    title: '可插拔 PG → Apache Doris 底座',
+    title: '存储可以随规模更换',
     description:
-      '控制面稳定运行于 PostgreSQL，高频时序分析面通过统一存储契约解耦：起步轻量部署 TimescaleDB，规模增长后无感切换 Apache Doris。',
-    tag: 'OLAP Ready',
+      '起步用 PostgreSQL 或 TimescaleDB 即可，数据量上来后可以切换到 Apache Doris，上报方式和控制台不变。',
     icon: 'database',
-    tone: 'amber',
+    tone: 'orange',
   },
 ]
 </script>
 
 <template>
-  <section id="capabilities" class="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-    <div class="mb-8 text-center">
-      <h2 class="text-2xl font-semibold tracking-tight text-foreground">为大规模 Token 观测而设计</h2>
-      <p class="mt-2 text-sm text-muted-foreground">
-        从单人开发到跨团队 Agent 集群，保持统一的数据契约与极简的控制台体验。
-      </p>
-    </div>
-
+  <section id="capabilities" class="scroll-mt-20 pt-6">
+    <h2 class="ds-headline-m mb-5">核心能力</h2>
     <div class="grid gap-5 md:grid-cols-3">
-      <PublicFeatureCard
-        v-for="item in features"
-        :key="item.title"
-        :title="item.title"
-        :description="item.description"
-        :tag="item.tag"
-        :icon="item.icon"
-        :tone="item.tone"
-      />
+      <PublicFeatureCard v-for="item in features" :key="item.title" v-bind="item" />
     </div>
   </section>
 </template>

@@ -1,141 +1,99 @@
 <script setup lang="ts">
-import type {
-  PersonalAnalyticsQueryParams,
-  TelemetryRangePreset,
-  TelemetryRequestType,
-} from '@toktaken/shared'
-import type { AnalyticsBucketOption } from '~/lib/telemetry-format'
-import { computed, reactive, ref } from 'vue'
-import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
-import { Button } from '~/components/ui/button'
-import { usePersonalAnalyticsQuery } from '~/composables/queries/usePersonalAnalyticsQuery'
-import { defaultBucketForRange } from '~/lib/telemetry-format'
+import { useAnalyticsDashboard } from '~/composables/shared/useAnalyticsDashboard'
+import {
+  BUCKET_OPTIONS,
+  RANGE_OPTIONS,
+  useAnalyticsFilters,
+} from '~/composables/shared/useAnalyticsFilters'
+import { formatUtcOffset } from '~/lib/telemetry-format'
 
-const range = ref<TelemetryRangePreset>('7d')
-const bucket = ref<AnalyticsBucketOption>(defaultBucketForRange('7d'))
-
-const filters = reactive<{
-  deviceId?: string
-  harness?: string
-  model?: string
-  requestType?: TelemetryRequestType
-}>({})
-
-const queryParams = computed<PersonalAnalyticsQueryParams>(() => ({
-  range: range.value,
-  bucket: bucket.value,
-  deviceId: filters.deviceId,
-  harness: filters.harness,
-  model: filters.model,
-  requestType: filters.requestType,
-}))
-
-const { dashboard, isPending, isFetching, isError, error, refetch } =
-  usePersonalAnalyticsQuery(queryParams)
-
-const hasActiveFilters = computed(() =>
-  Boolean(filters.deviceId || filters.harness || filters.model || filters.requestType)
-)
-
-const isCompletelyEmpty = computed(() => {
-  const data = dashboard.value
-  if (!data || hasActiveFilters.value) return false
-  return (
-    data.summary.totalTokens === 0 &&
-    data.summary.requestCount === 0 &&
-    data.summary.turnCount === 0
-  )
-})
-
-function handleRangeChange(nextRange: TelemetryRangePreset) {
-  range.value = nextRange
-  bucket.value = defaultBucketForRange(nextRange)
-}
-
-function handleFilterUpdate(
-  key: 'deviceId' | 'harness' | 'model' | 'requestType',
-  value: string | undefined
-) {
-  if (key === 'requestType') {
-    filters.requestType = value as TelemetryRequestType | undefined
-    return
-  }
-  filters[key] = value
-}
-
-function handleToggleCrossFilter(
-  key: 'deviceId' | 'harness' | 'model' | 'requestType',
-  value: string
-) {
-  const current = filters[key]
-  handleFilterUpdate(key, current === value ? undefined : value)
-}
-
-function handleResetFilters() {
-  filters.deviceId = undefined
-  filters.harness = undefined
-  filters.model = undefined
-  filters.requestType = undefined
-}
-
-const errorMessage = computed(() => {
-  const err = error.value as { data?: { error?: { message?: string } }; message?: string } | null
-  return err?.data?.error?.message ?? err?.message ?? '无法获取个人 Token 统计数据，请稍后重试。'
-})
+const { range, bucket, filters, queryParams, setFilter, toggleFilter, resetFilters } =
+  useAnalyticsFilters()
+const {
+  dashboard,
+  hasFilters,
+  isEmpty,
+  isFetching,
+  isPlaceholderData,
+  isInitialLoading,
+  isLoadFailed,
+  isRefreshFailed,
+  errorMessage,
+  refetch,
+} = useAnalyticsDashboard(queryParams)
 </script>
 
 <template>
-  <div class="space-y-5">
-    <AnalyticsFilterBar
-      :range="range"
-      :bucket="bucket"
-      :filters="filters"
-      :filter-options="dashboard?.filterOptions"
-      :is-fetching="isFetching"
-      @update:range="handleRangeChange"
-      @update:bucket="bucket = $event"
-      @update:filter="handleFilterUpdate"
-      @reset-filters="handleResetFilters"
-      @refresh="refetch()"
-    />
+  <div>
+    <PageHeader title="Token 统计" :description="`个人用量 · ${formatUtcOffset()}`">
+      <template #actions>
+        <MenuSelect v-model="range" label="时间范围" :options="RANGE_OPTIONS" />
+        <MenuSelect v-model="bucket" label="时间粒度" :options="BUCKET_OPTIONS" />
+        <button
+          type="button"
+          class="ds-btn ds-btn--icon"
+          aria-label="刷新"
+          title="刷新"
+          :disabled="isFetching"
+          @click="refetch()"
+        >
+          <SpinnerIcon v-if="isFetching" :size="24" />
+          <GoogleIcon v-else name="refresh" :size="24" />
+        </button>
+      </template>
+    </PageHeader>
 
-    <AnalyticsSkeleton v-if="isPending && !dashboard" />
-
-    <Alert v-else-if="isError && !dashboard" variant="destructive" class="rounded-3xl bg-card p-5">
-      <GoogleIcon name="error" :size="20" />
-      <AlertTitle>加载 Token 统计失败</AlertTitle>
-      <AlertDescription class="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <span>{{ errorMessage }}</span>
-        <Button variant="outline" size="sm" class="rounded-full" @click="refetch()">
-          重新加载
-        </Button>
-      </AlertDescription>
-    </Alert>
-
-    <AnalyticsEmptyState v-else-if="isCompletelyEmpty" />
+    <AnalyticsSkeleton v-if="isInitialLoading" />
+    <AnalyticsLoadError v-else-if="isLoadFailed" :message="errorMessage" @retry="refetch()" />
+    <AnalyticsEmptyState v-else-if="isEmpty" />
 
     <div v-else-if="dashboard" class="space-y-5">
-      <AnalyticsKpiGrid :summary="dashboard.summary" />
+      <AnalyticsFilterBar
+        :filters="filters"
+        :filter-options="dashboard.filterOptions"
+        :has-filters="hasFilters"
+        @update:filter="setFilter"
+        @reset-filters="resetFilters"
+      />
+      <InlineAlert v-if="isRefreshFailed" title="刷新失败，当前显示的是上次的数据">
+        {{ errorMessage }}
+      </InlineAlert>
 
-      <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div class="xl:col-span-8">
+      <div :class="['space-y-5 transition-opacity', isPlaceholderData && 'opacity-60']">
+        <AnalyticsKpiGrid :summary="dashboard.summary" />
+        <div class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-12">
           <TokenTrendChartCard
+            class="@min-[700px]/page:col-span-2 @min-[1100px]/page:col-span-8 @min-[1600px]/page:col-span-6"
             :points="dashboard.timeSeries"
             :bucket="dashboard.bucket"
           />
-        </div>
-        <div class="xl:col-span-4">
-          <CacheTtlBreakdownCard :summary="dashboard.summary" />
+          <TokenCompositionCard
+            class="@min-[1100px]/page:col-span-4 @min-[1600px]/page:col-span-3"
+            :summary="dashboard.summary"
+          />
+          <SectionPanel
+            title="模型"
+            description="点击可筛选整页"
+            class="@min-[1100px]/page:col-span-5 @min-[1600px]/page:col-span-3"
+          >
+            <DimensionBreakdownList
+              :items="dashboard.breakdowns.models"
+              :selected-key="filters.model"
+              @select="(key) => toggleFilter('model', key)"
+            />
+          </SectionPanel>
+          <DimensionBreakdownCard
+            class="@min-[700px]/page:col-span-2 @min-[1100px]/page:col-span-7 @min-[1600px]/page:col-span-3"
+            :breakdowns="dashboard.breakdowns"
+            :filters="filters"
+            @toggle-filter="toggleFilter"
+          />
+          <RecentTurnsCard
+            class="@min-[700px]/page:col-span-2 @min-[1100px]/page:col-span-12 @min-[1600px]/page:col-span-9"
+            :turns="dashboard.recentTurns"
+          />
         </div>
       </div>
-
-      <AnalyticsBreakdownsSection
-        :breakdowns="dashboard.breakdowns"
-        :filters="filters"
-        @toggle-filter="handleToggleCrossFilter"
-      />
-
-      <RecentTurnsCard :turns="dashboard.recentTurns" />
     </div>
   </div>
 </template>

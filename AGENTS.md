@@ -51,18 +51,18 @@ TokTaken/
 - **Nuxt 4 with `ssr: false`** (pure SPA mode). Do NOT add Nuxt server routes (`server/api/**`) for business logic — all APIs belong in `apps/api`.
 - **UI Primitives**: `shadcn-vue` (Reka UI + Tailwind CSS v4).
 - **Server State**: `@tanstack/vue-query`.
-- **Styling**: Tailwind CSS v4 with semantic CSS variable design tokens (`app/assets/css/tailwind.css`).
-- **Typography**: `'Google Sans', 'Noto Sans SC', system-ui, -apple-system, sans-serif` loaded via Google Fonts in `apps/web/nuxt.config.ts`.
-- **Icons**: Google Material Symbols (`Material Symbols Outlined`) rendered exclusively via `<GoogleIcon />` (`apps/web/app/components/common/GoogleIcon.vue`).
+- **Styling**: Tailwind CSS v4 with semantic CSS variable design tokens (`app/assets/css/tailwind.css`) on top of the vendored M3 design system (`app/assets/css/design-system/`: `tokens.css` + `.ds-*` component classes).
+- **Typography**: `--md-sys-typescale-font` — Google Sans self-hosted in `app/assets/fonts/google-sans/`, Noto Sans SC via Google Fonts in `apps/web/nuxt.config.ts`.
+- **Icons**: Google Material Symbols (`Material Symbols Rounded`) rendered exclusively via `<GoogleIcon />` (`apps/web/app/components/common/GoogleIcon.vue`).
 
 ### 3.2 Living Design System, Typography & Iconography (Strict)
 
-- **Single Source of Truth**: [`docs/design-system.md`](docs/design-system.md) is the mandatory authoritative specification for TokTaken's visual language (Google Account / Material 3 aesthetic), color tokens, typography scale, Material Symbols icon mappings, topbar/sidebar/auth layout geometry, and public-vs-console isolation. Read and follow it before implementing or modifying any UI.
+- **Single Source of Truth**: [`docs/design-system.md`](docs/design-system.md) is the mandatory authoritative specification for TokTaken's visual language (Material Design 3 enterprise system), color tokens, typography scale, Material Symbols icon mappings, topbar/sidebar/auth layout geometry, and public-vs-console isolation. Read and follow it before implementing or modifying any UI.
 - **Typography**:
-  - Use `'Google Sans', 'Noto Sans SC', system-ui, -apple-system, sans-serif` as the primary UI font stack (loaded in `apps/web/nuxt.config.ts`), and monospace (`--font-mono`) with `tabular-nums` for device IDs, device key prefixes, request/turn IDs, and numerical telemetry figures.
-  - Follow the exact size/weight/contrast hierarchy defined in `docs/design-system.md` (including pure-typographic `TokTaken 控制台` topbar branding and high-contrast `14px` `font-medium` sidebar labels).
+  - Use one sans-serif family for all text and numbers, with weights `400` and `500` only. No monospace for labels, IDs or metrics; aligned numeric columns use `.ds-num` / `.is-num` (`tabular-nums`).
+  - Follow the exact size/weight/contrast hierarchy defined in `docs/design-system.md`.
 - **Iconography (Google Material Symbols ONLY)**:
-  - Render all application and layout icons through `<GoogleIcon name="..." :filled="false" :size="20" />` backed by Google `Material Symbols Outlined` variable font (`FILL`, `wght`, `GRAD`, `opsz`).
+  - Render all application and layout icons through `<GoogleIcon name="..." :filled="false" :size="20" />` backed by Google `Material Symbols Rounded` variable font (`FILL`, `wght`, `GRAD`, `opsz`).
   - **NEVER** import `@lucide/vue` / `lucide-vue-next` or write ad-hoc utility SVGs inside application code (`components/common/**`, `components/layout/**`, `components/features/**`, `lib/**`, `pages/**`).
   - Only two exceptions are permitted: third-party brand marks (e.g., GitHub OAuth logo) and CLI-managed `shadcn-vue` primitives in `app/components/ui/**` (which remain CLI-managed untouched).
 - **Continuous Maintenance (Mandatory)**:
@@ -115,7 +115,7 @@ apps/web/app/
 4. **Smart vs. Presentational Split**:
    - **Presentational components** (`components/common/**` and leaf feature components) MUST rely purely on `defineProps` and `defineEmits` with zero direct API/query calls.
    - **Container components** (feature root components) wire TanStack Query composables and pass typed data/handlers down to leaf components.
-5. **No Magic Colors**: Always use Tailwind semantic tokens (`bg-card`, `text-muted-foreground`, `border-border`, `bg-primary`, `--chart-1..5`, `--nav-*`, `--sidebar-*`). Merge dynamic classes via `cn()`.
+5. **No Magic Colors**: Always use Tailwind semantic tokens (`bg-card`, `text-muted-foreground`, `border-border`, `bg-primary`, `--chart-1..5`, `--md-sys-*`, `--ds-*`). Merge dynamic classes via `cn()`.
 
 ### 3.5 Data Fetching (`TanStack Query`)
 

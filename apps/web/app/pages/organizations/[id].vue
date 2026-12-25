@@ -19,7 +19,5 @@ useHead({
 </script>
 
 <template>
-  <div class="pt-2">
-    <OrganizationDetailView :organization-id="organizationId" />
-  </div>
+  <OrganizationDetailView :organization-id="organizationId" />
 </template>

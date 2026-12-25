@@ -1,16 +1,6 @@
 <script setup lang="ts">
 import type { OrganizationMemberSummary } from '@toktaken/shared'
 import { ref, watch } from 'vue'
-import { Alert, AlertDescription } from '~/components/ui/alert'
-import { Button } from '~/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '~/components/ui/dialog'
 import { useRemoveMemberMutation } from '~/composables/mutations/useOrganizationMemberMutations'
 import { formatOrganizationError } from '~/lib/organization-utils'
 
@@ -47,47 +37,26 @@ async function handleConfirm() {
 </script>
 
 <template>
-  <Dialog v-model:open="open">
-    <DialogContent class="rounded-3xl sm:max-w-[440px]">
-      <DialogHeader>
-        <DialogTitle>移除组织成员</DialogTitle>
-        <DialogDescription>
-          确定要将 <strong class="font-medium text-foreground">{{ props.member?.displayName }}</strong>
-          移出「{{ props.organizationName }}」吗？移除后对方将立即失去该组织的访问权限。
-        </DialogDescription>
-      </DialogHeader>
+  <AppDialog v-model:open="open" :title="`移除${member ? `「${member.displayName}」` : '成员'}？`">
+    <template #description>
+      对方会立即失去「{{ organizationName }}」的访问权限，之后可以重新邀请。
+    </template>
 
-      <Alert v-if="errorMessage" variant="destructive" class="rounded-2xl">
-        <GoogleIcon name="error" :size="18" />
-        <AlertDescription>{{ errorMessage }}</AlertDescription>
-      </Alert>
+    <InlineAlert v-if="errorMessage" class="mt-4">{{ errorMessage }}</InlineAlert>
 
-      <DialogFooter class="gap-2 pt-2">
-        <Button
-          type="button"
-          variant="outline"
-          class="rounded-full"
-          :disabled="isPending"
-          @click="open = false"
-        >
-          取消
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          class="rounded-full"
-          :disabled="!props.member || isPending"
-          @click="handleConfirm"
-        >
-          <GoogleIcon
-            v-if="isPending"
-            name="progress_activity"
-            :size="18"
-            class="animate-spin"
-          />
-          <span>{{ isPending ? '移除中…' : '确认移除' }}</span>
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+    <div class="ds-modal__foot">
+      <button type="button" class="ds-btn ds-btn--text" :disabled="isPending" @click="open = false">
+        取消
+      </button>
+      <button
+        type="button"
+        class="ds-btn ds-btn--filled ds-btn--error"
+        :disabled="!member || isPending"
+        @click="handleConfirm"
+      >
+        <SpinnerIcon v-if="isPending" />
+        {{ isPending ? '移除中…' : '移除' }}
+      </button>
+    </div>
+  </AppDialog>
 </template>

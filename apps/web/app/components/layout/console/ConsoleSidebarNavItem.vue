@@ -1,84 +1,36 @@
 <script setup lang="ts">
-import type { ConsoleNavItem, NavBadgeTone } from '~/lib/console-nav'
-import { computed } from 'vue'
-import { cn } from '~/lib/utils'
+import type { ConsoleNavItem } from '~/lib/console-nav'
 
-const props = withDefaults(
-  defineProps<{
-    item: ConsoleNavItem
-    active?: boolean
-  }>(),
-  {
-    active: false,
-  }
-)
-
-const emit = defineEmits<{
-  navigate: []
+defineProps<{
+  item: ConsoleNavItem
+  active: boolean
+  collapsed: boolean
 }>()
-
-const pastelToneClasses: Record<NavBadgeTone, string> = {
-  blue: 'bg-nav-blue text-nav-blue-foreground',
-  purple: 'bg-nav-purple text-nav-purple-foreground',
-  indigo: 'bg-nav-indigo text-nav-indigo-foreground',
-  emerald: 'bg-nav-emerald text-nav-emerald-foreground',
-  sky: 'bg-nav-sky text-nav-sky-foreground',
-  cyan: 'bg-nav-cyan text-nav-cyan-foreground',
-  amber: 'bg-nav-amber text-nav-amber-foreground',
-  rose: 'bg-nav-rose text-nav-rose-foreground',
-}
-
-const iconCircleClass = computed(() => {
-  if (props.active) {
-    return 'bg-sidebar-primary text-sidebar-primary-foreground'
-  }
-  return pastelToneClasses[props.item.tone]
-})
 </script>
 
 <template>
   <NuxtLink
-    v-if="!item.disabled && item.to"
+    v-if="item.to"
     :to="item.to"
-    :class="
-      cn(
-        'group flex h-12 w-fit max-w-full items-center gap-2.5 rounded-full p-1.5 text-[14px] leading-5 font-medium transition-colors',
-        active
-          ? 'bg-sidebar-accent pr-4 text-sidebar-accent-foreground'
-          : 'pr-3.5 text-sidebar-foreground hover:bg-foreground/[0.06]'
-      )
-    "
-    @click="emit('navigate')"
+    :class="['ds-nav__item ds-state', active && 'is-active']"
+    :aria-current="active ? 'page' : undefined"
+    :aria-label="item.label"
+    :title="collapsed ? item.label : undefined"
   >
-    <span
-      :class="cn('flex size-9 shrink-0 items-center justify-center rounded-full transition-colors', iconCircleClass)"
-    >
-      <GoogleIcon
-        :name="item.icon"
-        :size="20"
-        :filled="active || Boolean(item.filled)"
-      />
+    <span :class="['ds-nav__icon', `ds-tone-${item.tone}`]">
+      <GoogleIcon :name="item.icon" filled :size="20" />
     </span>
-    <span class="truncate">{{ item.label }}</span>
+    <span class="ds-nav__label">{{ item.label }}</span>
   </NuxtLink>
 
-  <div
+  <span
     v-else
+    class="ds-nav__item cursor-not-allowed text-muted-foreground max-[839px]:hidden"
     aria-disabled="true"
-    class="group flex h-12 w-full cursor-not-allowed items-center justify-between gap-2 rounded-full p-1.5 pr-3 text-[14px] leading-5 font-medium text-sidebar-foreground"
+    :title="`${item.label}即将上线`"
   >
-    <span class="flex min-w-0 items-center gap-2.5">
-      <span
-        :class="cn('flex size-9 shrink-0 items-center justify-center rounded-full', iconCircleClass)"
-      >
-        <GoogleIcon :name="item.icon" :size="20" :filled="Boolean(item.filled)" />
-      </span>
-      <span class="truncate">{{ item.label }}</span>
-    </span>
-    <span
-      class="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-normal text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-    >
-      即将上线
-    </span>
-  </div>
+    <span class="ds-nav__icon"><GoogleIcon :name="item.icon" filled :size="20" /></span>
+    <span class="ds-nav__label">{{ item.label }}</span>
+    <span class="ds-nav__label ds-tag -ml-1">即将上线</span>
+  </span>
 </template>

@@ -1,29 +1,25 @@
 <script setup lang="ts">
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
-
 defineProps<{
   title: string
   description?: string
+  /** 表格等贴边内容：正文不加内边距，由内容自己控制 */
+  flush?: boolean
 }>()
 </script>
 
 <template>
-  <Card class="gap-4 rounded-3xl border-border/75 py-5 shadow-2xs">
-    <CardHeader class="flex flex-col gap-3 px-6 sm:flex-row sm:items-start sm:justify-between">
-      <div class="space-y-1">
-        <CardTitle class="text-base font-medium">
-          {{ title }}
-        </CardTitle>
-        <CardDescription v-if="description">
-          {{ description }}
-        </CardDescription>
+  <section class="ds-card flex flex-col">
+    <header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-6 pt-6">
+      <div class="min-w-0">
+        <h2 class="ds-title-m">{{ title }}</h2>
+        <p v-if="description" class="ds-card__sub max-w-[76ch]">{{ description }}</p>
       </div>
-      <div v-if="$slots.actions" class="flex shrink-0 items-center gap-2">
+      <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
-    </CardHeader>
-    <CardContent class="px-6">
+    </header>
+    <div :class="flush ? 'relative mt-2 min-w-0 flex-1 overflow-x-auto' : 'flex min-w-0 flex-1 flex-col px-6 pt-5 pb-6'">
       <slot />
-    </CardContent>
-  </Card>
+    </div>
+  </section>
 </template>

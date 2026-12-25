@@ -1,12 +1,20 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn-vue/tailwind.css";
+@import "./design-system/tokens.css";
+@import "./design-system/components.css";
 
+/* 设计系统只有浅色主题；保留变体声明，避免 shadcn 原语里的 dark: 跟随系统设置生效 */
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: 'Google Sans', 'Noto Sans SC', system-ui, -apple-system, 'PingFang SC', sans-serif;
+  --font-sans: var(--md-sys-typescale-font);
   --font-heading: var(--font-sans);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -32,179 +40,48 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  /* Semantic pastel tokens for console navigation circular icon badges */
-  --color-nav-blue: var(--nav-blue);
-  --color-nav-blue-foreground: var(--nav-blue-foreground);
-  --color-nav-purple: var(--nav-purple);
-  --color-nav-purple-foreground: var(--nav-purple-foreground);
-  --color-nav-indigo: var(--nav-indigo);
-  --color-nav-indigo-foreground: var(--nav-indigo-foreground);
-  --color-nav-emerald: var(--nav-emerald);
-  --color-nav-emerald-foreground: var(--nav-emerald-foreground);
-  --color-nav-sky: var(--nav-sky);
-  --color-nav-sky-foreground: var(--nav-sky-foreground);
-  --color-nav-cyan: var(--nav-cyan);
-  --color-nav-cyan-foreground: var(--nav-cyan-foreground);
-  --color-nav-amber: var(--nav-amber);
-  --color-nav-amber-foreground: var(--nav-amber-foreground);
-  --color-nav-rose: var(--nav-rose);
-  --color-nav-rose-foreground: var(--nav-rose-foreground);
-
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-}
-
-:root {
-  /* Google Account exact light surface & neutral ink palette */
-  --background: #f0f4f8;
-  --foreground: #1f1f1f;
-  --card: #ffffff;
-  --card-foreground: #1f1f1f;
-  --popover: #ffffff;
-  --popover-foreground: #1f1f1f;
-
-  --primary: #0b57d0;
-  --primary-foreground: #ffffff;
-  --secondary: #e7eef6;
-  --secondary-foreground: #1f1f1f;
-  --muted: #e9eef6;
-  --muted-foreground: #444746;
-  --accent: #d3e3fd;
-  --accent-foreground: #041e49;
-  --destructive: #b3261e;
-  --border: #dde3ea;
-  --input: #dde3ea;
-  --ring: #0b57d0;
-
-  --chart-1: oklch(0.55 0.18 258);
-  --chart-2: oklch(0.62 0.16 175);
-  --chart-3: oklch(0.66 0.17 295);
-  --chart-4: oklch(0.73 0.15 65);
-  --chart-5: oklch(0.64 0.19 355);
-
-  --radius: 0.75rem;
-
-  /* Seamless sidebar with exact Google M3 #c2e7ff active capsule, #004a77 circle & #c2e7ff active icon */
-  --sidebar: #f0f4f8;
-  --sidebar-foreground: #1f1f1f;
-  --sidebar-primary: #004a77;
-  --sidebar-primary-foreground: #c2e7ff;
-  --sidebar-accent: #c2e7ff;
-  --sidebar-accent-foreground: #1f1f1f;
-  --sidebar-border: #dde3ea;
-  --sidebar-ring: #0b57d0;
-
-  /* Exact pastel circular sidebar icon badges sampled from Google Account */
-  --nav-blue: #aec6f6;
-  --nav-blue-foreground: #1c419a;
-  --nav-purple: #d4bbf8;
-  --nav-purple-foreground: #502b9e;
-  --nav-indigo: #d4bbf8;
-  --nav-indigo-foreground: #502b9e;
-  --nav-emerald: #87d392;
-  --nav-emerald-foreground: #255128;
-  --nav-sky: #92cdfa;
-  --nav-sky-foreground: #1d4973;
-  --nav-cyan: #92cdfa;
-  --nav-cyan-foreground: #1d4973;
-  --nav-amber: #f4b98b;
-  --nav-amber-foreground: #6d3813;
-  --nav-rose: #f3b2e1;
-  --nav-rose-foreground: #811751;
-}
-
-.dark {
-  --background: oklch(0.16 0.012 255);
-  --foreground: oklch(0.95 0.008 248);
-  --card: oklch(0.21 0.014 255);
-  --card-foreground: oklch(0.95 0.008 248);
-  --popover: oklch(0.21 0.014 255);
-  --popover-foreground: oklch(0.95 0.008 248);
-
-  --primary: oklch(0.72 0.14 252);
-  --primary-foreground: oklch(0.18 0.04 255);
-  --secondary: oklch(0.26 0.018 255);
-  --secondary-foreground: oklch(0.94 0.008 248);
-  --muted: oklch(0.25 0.015 255);
-  --muted-foreground: oklch(0.71 0.018 250);
-  --accent: oklch(0.28 0.032 250);
-  --accent-foreground: oklch(0.95 0.008 248);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.65 0.14 252);
-
-  --chart-1: oklch(0.72 0.15 252);
-  --chart-2: oklch(0.7 0.15 175);
-  --chart-3: oklch(0.74 0.16 295);
-  --chart-4: oklch(0.78 0.14 65);
-  --chart-5: oklch(0.72 0.17 355);
-
-  --sidebar: oklch(0.16 0.012 255);
-  --sidebar-foreground: oklch(0.92 0.008 248);
-  --sidebar-primary: oklch(0.74 0.13 245);
-  --sidebar-primary-foreground: oklch(0.18 0.04 255);
-  --sidebar-accent: oklch(0.29 0.055 245);
-  --sidebar-accent-foreground: oklch(0.92 0.04 235);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.65 0.14 252);
-
-  --nav-blue: oklch(0.32 0.075 260);
-  --nav-blue-foreground: oklch(0.84 0.095 260);
-  --nav-purple: oklch(0.32 0.08 300);
-  --nav-purple-foreground: oklch(0.84 0.105 300);
-  --nav-indigo: oklch(0.32 0.075 286);
-  --nav-indigo-foreground: oklch(0.84 0.1 286);
-  --nav-emerald: oklch(0.32 0.075 148);
-  --nav-emerald-foreground: oklch(0.84 0.105 148);
-  --nav-sky: oklch(0.32 0.075 240);
-  --nav-sky-foreground: oklch(0.85 0.095 240);
-  --nav-cyan: oklch(0.32 0.07 232);
-  --nav-cyan-foreground: oklch(0.85 0.095 232);
-  --nav-amber: oklch(0.34 0.08 55);
-  --nav-amber-foreground: oklch(0.86 0.1 55);
-  --nav-rose: oklch(0.33 0.08 348);
-  --nav-rose-foreground: oklch(0.85 0.105 348);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
 
-  body {
-    @apply bg-background text-foreground font-sans;
+  html,
+  body,
+  #__nuxt {
+    height: 100%;
   }
 
-  .google-icon,
-  .material-symbols-outlined {
-    font-family: 'Material Symbols Outlined', sans-serif;
+  .google-icon {
+    font-family: 'Material Symbols Rounded', sans-serif;
     font-style: normal;
     line-height: 1;
     letter-spacing: normal;
     text-transform: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     white-space: nowrap;
     word-wrap: normal;
     direction: ltr;
     user-select: none;
+    overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
+}
+
+@layer components {
+  /* 内容区不足 1600px 时收窄列间距，外侧两列保持与卡片标题对齐 */
+  @container page (max-width: 1599px) {
+    .ds-table :is(th, td):not(:first-child) {
+      padding-left: 8px;
+    }
+    .ds-table :is(th, td):not(:last-child) {
+      padding-right: 8px;
+    }
+  }
+}
+
+/* shadcn 弹窗遮罩没有暴露 class，这里统一为 M3 的 32% scrim */
+[data-slot='dialog-overlay'] {
+  background: rgb(0 0 0 / 0.32);
+  backdrop-filter: none;
 }

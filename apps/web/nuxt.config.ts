@@ -33,6 +33,10 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      // 挂在 <body> 而不是应用根节点，传送到 body 的弹窗与菜单才能继承同一套样式；
+      // 也不能挂在 <html>，否则 .ds-root 的 14px 字号会改变 rem 基准
+      htmlAttrs: { lang: 'zh-CN', class: 'ds' },
+      bodyAttrs: { class: 'ds-root' },
       title: 'TokTaken — Centralized Token Telemetry Platform',
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
@@ -47,11 +51,11 @@ export default defineNuxtConfig({
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {
           rel: 'stylesheet',
-          href: 'https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap',
+          href: 'https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&display=swap',
         },
         {
           rel: 'stylesheet',
-          href: 'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap',
+          href: 'https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block',
         },
       ],
     },

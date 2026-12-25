@@ -5,14 +5,7 @@ import type {
   OrganizationRole,
 } from '@toktaken/shared'
 import { computed } from 'vue'
-import { Button } from '~/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '~/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger } from '~/components/ui/dropdown-menu'
 
 const props = withDefaults(
   defineProps<{
@@ -71,55 +64,41 @@ const hasActions = computed(
 <template>
   <DropdownMenu v-if="hasActions">
     <DropdownMenuTrigger as-child>
-      <Button
-        variant="ghost"
-        size="icon"
-        class="size-9 rounded-full text-muted-foreground hover:text-foreground"
-        :disabled="props.busy"
-        aria-label="成员操作"
+      <button
+        type="button"
+        class="ds-btn ds-btn--icon"
+        :disabled="busy"
+        :aria-label="`管理${member.displayName}`"
+        title="管理成员"
       >
-        <GoogleIcon name="more_vert" :size="20" />
-      </Button>
+        <SpinnerIcon v-if="busy" :size="20" />
+        <GoogleIcon v-else name="more_vert" :size="24" />
+      </button>
     </DropdownMenuTrigger>
 
-    <DropdownMenuContent align="end" class="w-48 rounded-2xl p-1.5">
-      <DropdownMenuItem
+    <MenuPanel align="end">
+      <MenuItem
         v-if="canPromoteToAdmin"
-        class="cursor-pointer rounded-xl px-2.5 py-2"
-        @click="emit('updateRole', props.member, 'admin')"
-      >
-        <GoogleIcon name="admin_panel_settings" :size="18" class="text-muted-foreground" />
-        <span>设为管理员</span>
-      </DropdownMenuItem>
-
-      <DropdownMenuItem
+        icon="admin_panel_settings"
+        label="设为管理员"
+        @select="emit('updateRole', member, 'admin')"
+      />
+      <MenuItem
         v-if="canDemoteToMember"
-        class="cursor-pointer rounded-xl px-2.5 py-2"
-        @click="emit('updateRole', props.member, 'member')"
-      >
-        <GoogleIcon name="shield_person" :size="18" class="text-muted-foreground" />
-        <span>取消管理员</span>
-      </DropdownMenuItem>
-
-      <DropdownMenuItem
+        icon="shield_person"
+        label="取消管理员"
+        @select="emit('updateRole', member, 'member')"
+      />
+      <MenuItem
         v-if="canTransferOwnership"
-        class="cursor-pointer rounded-xl px-2.5 py-2"
-        @click="emit('requestTransfer', props.member)"
-      >
-        <GoogleIcon name="swap_horiz" :size="18" class="text-muted-foreground" />
-        <span>转让创建人身份</span>
-      </DropdownMenuItem>
-
-      <DropdownMenuSeparator v-if="canRemoveMember" class="my-1" />
-
-      <DropdownMenuItem
-        v-if="canRemoveMember"
-        class="cursor-pointer rounded-xl px-2.5 py-2 text-destructive focus:text-destructive"
-        @click="emit('requestRemove', props.member)"
-      >
-        <GoogleIcon name="person_remove" :size="18" />
-        <span>移除成员</span>
-      </DropdownMenuItem>
-    </DropdownMenuContent>
+        icon="swap_horiz"
+        label="转让创建人身份"
+        @select="emit('requestTransfer', member)"
+      />
+      <template v-if="canRemoveMember">
+        <MenuDivider />
+        <MenuItem icon="person_remove" danger label="移除成员" @select="emit('requestRemove', member)" />
+      </template>
+    </MenuPanel>
   </DropdownMenu>
 </template>

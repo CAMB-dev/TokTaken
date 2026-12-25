@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { cn } from '~/lib/utils'
+import { useLocalStorage } from '@vueuse/core'
+import { useTemplateRef, watch } from 'vue'
 
 const route = useRoute()
-const mobileDrawerOpen = ref(false)
-const isWideContent = computed(() => Boolean(route.meta.wideContent))
+const navCollapsed = useLocalStorage('toktaken-nav-collapsed', false)
+const pageRef = useTemplateRef<HTMLElement>('page')
+
+// 只有内容区滚动，切换页面时需要自己回到顶部
+watch(
+  () => route.path,
+  () => pageRef.value?.scrollTo({ top: 0 })
+)
 </script>
 
 <template>
-  <div class="flex min-h-screen flex-col bg-background text-foreground">
-    <ConsoleTopbar @open-mobile-menu="mobileDrawerOpen = true" />
-    <ConsoleMobileDrawer v-model:open="mobileDrawerOpen" />
-
-    <div class="flex flex-1">
-      <ConsoleSidebar />
-      <main class="flex-1 min-w-0 px-4 pt-3 pb-10 sm:px-8 lg:px-12">
-        <div :class="cn('mx-auto w-full', isWideContent ? 'max-w-6xl' : 'max-w-4xl')">
+  <div :class="['ds-shell h-dvh', navCollapsed && 'is-collapsed']">
+    <ConsoleTopbar :nav-collapsed="navCollapsed" @toggle-nav="navCollapsed = !navCollapsed" />
+    <ConsoleSidebar :collapsed="navCollapsed" />
+    <div class="ds-main">
+      <main ref="page" class="ds-page">
+        <div class="ds-page__inner">
           <slot />
         </div>
       </main>

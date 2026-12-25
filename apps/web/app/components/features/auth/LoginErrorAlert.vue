@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 
 const props = defineProps<{
   errorCode?: string | null
@@ -21,7 +20,7 @@ const errorContent = computed(() => {
     case 'access_denied':
       return {
         title: '登录已取消',
-        description: `您取消了 ${providerDisplayName.value} 授权流程，可以随时重新发起登录。`,
+        description: `你取消了 ${providerDisplayName.value} 授权流程，可以随时重新发起登录。`,
       }
     case 'oauth_state_mismatch':
     case 'invalid_state':
@@ -56,9 +55,7 @@ const errorContent = computed(() => {
 </script>
 
 <template>
-  <Alert v-if="errorContent" variant="destructive" class="rounded-2xl text-left">
-    <GoogleIcon name="error" :size="18" />
-    <AlertTitle>{{ errorContent.title }}</AlertTitle>
-    <AlertDescription>{{ errorContent.description }}</AlertDescription>
-  </Alert>
+  <InlineAlert v-if="errorContent" :title="errorContent.title">
+    {{ errorContent.description }}
+  </InlineAlert>
 </template>

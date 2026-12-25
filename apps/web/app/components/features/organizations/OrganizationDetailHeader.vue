@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import type { OrganizationListItem } from '@toktaken/shared'
-import { Avatar, AvatarFallback, AvatarImage } from '~/components/ui/avatar'
-import { Badge } from '~/components/ui/badge'
-import { Button } from '~/components/ui/button'
+import { DropdownMenu, DropdownMenuTrigger } from '~/components/ui/dropdown-menu'
 import { getOrganizationMonogram, getOrganizationRoleLabel } from '~/lib/organization-utils'
+import { toneForId } from '~/lib/tones'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     organization: OrganizationListItem
     active?: boolean
@@ -25,89 +24,50 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="space-y-4">
-    <NuxtLink
-      to="/organizations"
-      class="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-    >
+  <div>
+    <NuxtLink to="/organizations" class="ds-btn ds-btn--text mb-2 -ml-3">
       <GoogleIcon name="arrow_back" :size="18" />
-      <span>返回个人与组织</span>
+      个人与组织
     </NuxtLink>
 
-    <div
-      class="flex flex-col gap-4 rounded-3xl border border-border/75 bg-card p-6 shadow-2xs sm:flex-row sm:items-center sm:justify-between"
-    >
+    <header class="ds-pagehead items-center">
       <div class="flex min-w-0 items-center gap-4">
-        <Avatar class="size-14 shrink-0">
-          <AvatarImage
-            v-if="props.organization.avatarUrl"
-            :src="props.organization.avatarUrl"
-            :alt="props.organization.name"
-          />
-          <AvatarFallback class="bg-nav-indigo text-base font-medium text-nav-indigo-foreground">
-            {{ getOrganizationMonogram(props.organization.name) }}
-          </AvatarFallback>
-        </Avatar>
-
-        <div class="min-w-0 space-y-1.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <h1 class="truncate text-2xl font-medium tracking-tight text-foreground">
-              {{ props.organization.name }}
-            </h1>
-            <Badge
-              :variant="props.organization.role === 'owner' ? 'default' : 'secondary'"
-              class="rounded-full text-xs"
-            >
-              {{ getOrganizationRoleLabel(props.organization.role) }}
-            </Badge>
-          </div>
-          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-sm text-muted-foreground">
-            <span class="font-mono text-xs">org:{{ props.organization.slug }}</span>
-            <span aria-hidden="true">·</span>
-            <span class="tabular-nums">{{ props.organization.memberCount }} 位成员</span>
-          </div>
+        <EntityAvatar
+          size="lg"
+          :name="organization.name"
+          :initials="getOrganizationMonogram(organization.name)"
+          :src="organization.avatarUrl"
+          :tone="toneForId(organization.id)"
+        />
+        <div class="min-w-0">
+          <h1 class="ds-h1 truncate">{{ organization.name }}</h1>
+          <p class="ds-caption">
+            {{ organization.slug }} · 你的角色：{{ getOrganizationRoleLabel(organization.role) }}
+          </p>
         </div>
       </div>
 
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <Badge
-          v-if="props.active"
-          class="gap-1 rounded-full bg-sidebar-primary px-3.5 py-1.5 text-xs text-sidebar-primary-foreground"
-        >
-          <GoogleIcon name="check" :size="16" />
-          <span>当前视角</span>
-        </Badge>
-        <Button
-          v-else
-          variant="outline"
-          size="sm"
-          class="rounded-full"
-          @click="emit('selectScope')"
-        >
-          切换至此视角
-        </Button>
+      <div class="ds-pagehead__actions">
+        <StatusBadge v-if="active" tone="info" icon="check_circle" label="当前空间" />
+        <button v-else type="button" class="ds-btn ds-btn--filled" @click="emit('selectScope')">
+          切换到此空间
+        </button>
 
-        <Button
-          v-if="props.organization.isOwner && props.canTransferOwnership"
-          variant="outline"
-          size="sm"
-          class="rounded-full"
-          @click="emit('openTransfer')"
-        >
-          <GoogleIcon name="swap_horiz" :size="17" />
-          <span>转让创建人</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          class="rounded-full text-destructive hover:text-destructive"
-          @click="emit('openLeave')"
-        >
-          <GoogleIcon name="exit_to_app" :size="17" />
-          <span>退出组织</span>
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button type="button" class="ds-btn ds-btn--icon" aria-label="更多操作" title="更多操作">
+              <GoogleIcon name="more_vert" :size="24" />
+            </button>
+          </DropdownMenuTrigger>
+          <MenuPanel align="end">
+            <template v-if="organization.isOwner && canTransferOwnership">
+              <MenuItem icon="swap_horiz" label="转让创建人身份" @select="emit('openTransfer')" />
+              <MenuDivider />
+            </template>
+            <MenuItem icon="logout" danger label="退出组织" @select="emit('openLeave')" />
+          </MenuPanel>
+        </DropdownMenu>
       </div>
-    </div>
+    </header>
   </div>
 </template>

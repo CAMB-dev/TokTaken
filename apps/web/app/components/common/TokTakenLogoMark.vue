@@ -11,9 +11,9 @@ withDefaults(
 )
 
 const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
-  sm: 'size-7 rounded-lg',
-  md: 'size-8 rounded-xl',
-  lg: 'size-11 rounded-2xl',
+  sm: 'size-7 rounded-[8px]',
+  md: 'size-8 rounded-[8px]',
+  lg: 'size-11 rounded-[12px]',
 }
 </script>
 
@@ -21,7 +21,7 @@ const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
   <span
     :class="
       cn(
-        'inline-flex shrink-0 items-center justify-center bg-primary text-primary-foreground shadow-xs',
+        'inline-flex shrink-0 items-center justify-center bg-primary text-primary-foreground',
         sizeClasses[size]
       )
     "

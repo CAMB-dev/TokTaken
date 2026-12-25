@@ -24,52 +24,32 @@ function handleSelectProvider(provider: AuthProviderDescriptor) {
 </script>
 
 <template>
-  <section
-    class="w-full max-w-[420px] rounded-3xl border border-border/80 bg-card px-7 py-9 shadow-sm sm:px-9"
-  >
-    <div class="flex flex-col items-center text-center">
-      <TokTakenLogoMark size="lg" />
-      <h1 class="mt-5 text-2xl font-semibold tracking-tight text-foreground">登录 TokTaken</h1>
-      <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-        仅支持受信任的第三方无密码登录，一键进入个人与组织 Token 控制台。
-      </p>
-    </div>
+  <section class="ds-card w-full max-w-[448px] p-8 sm:p-10">
+    <TokTakenLogoMark size="lg" />
+    <h1 class="ds-h1 mt-6">登录 TokTaken</h1>
+    <p class="ds-caption mt-1">选择一种方式继续</p>
 
-    <div class="mt-6 space-y-3">
+    <div class="mt-8 space-y-4">
       <LoginErrorAlert :error-code="errorCode" :provider="errorProvider" />
+      <InlineAlert v-if="isError" tone="warning">
+        暂时连接不上认证服务，登录可能失败。
+      </InlineAlert>
 
-      <div
-        v-if="isError"
-        class="rounded-2xl border border-border/80 bg-muted/60 px-3.5 py-2.5 text-xs text-muted-foreground"
-      >
-        当前未能连接到后端认证服务，以下为默认第三方登录入口。
+      <div class="ds-list">
+        <OAuthProviderButton
+          v-for="provider in providers"
+          :key="provider.id"
+          :provider="provider"
+          :loading="redirectingProvider === provider.id"
+          :disabled="Boolean(redirectingProvider && redirectingProvider !== provider.id)"
+          @select="handleSelectProvider"
+        />
       </div>
-
-      <OAuthProviderButton
-        v-for="provider in providers"
-        :key="provider.id"
-        :provider="provider"
-        :loading="redirectingProvider === provider.id"
-        :disabled="Boolean(redirectingProvider && redirectingProvider !== provider.id)"
-        @select="handleSelectProvider"
-      />
     </div>
 
-    <div
-      class="mt-7 flex items-center justify-between border-t border-border/70 pt-5 text-xs text-muted-foreground"
-    >
-      <NuxtLink
-        to="/"
-        class="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <GoogleIcon name="arrow_back" :size="16" />
-        <span>返回首页</span>
-      </NuxtLink>
-
-      <span class="inline-flex items-center gap-1">
-        <GoogleIcon name="verified_user" :size="15" class="text-primary" />
-        <span>HttpOnly 会话保护</span>
-      </span>
-    </div>
+    <NuxtLink to="/" class="ds-btn ds-btn--text mt-6 -ml-3">
+      <GoogleIcon name="arrow_back" :size="18" />
+      返回首页
+    </NuxtLink>
   </section>
 </template>

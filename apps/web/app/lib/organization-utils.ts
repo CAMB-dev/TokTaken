@@ -37,29 +37,22 @@ export function toOrganizationScopeRef(org: OrganizationListItem): AnalyticsScop
   }
 }
 
-export function formatZhDateTime(value?: string | null): string | null {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
+const pad = (value: number) => String(value).padStart(2, '0')
 
+/** 本地时区的 `YYYY-MM-DD`。 */
 export function formatZhDate(value?: string | null): string | null {
   if (!value) return null
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return null
-  return date.toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  })
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** 本地时区的 `YYYY-MM-DD HH:mm`，24 小时制。 */
+export function formatZhDateTime(value?: string | null): string | null {
+  const day = formatZhDate(value)
+  if (!day || !value) return null
+  const date = new Date(value)
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 const ERROR_CODE_MESSAGES: Record<string, string> = {
@@ -69,7 +62,7 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   E_ORGANIZATION_INVITATION_EXPIRED: '该邀请链接已过期，请联系组织管理员重新获取',
   E_ORGANIZATION_INVITATION_REVOKED: '该邀请链接已失效，请联系组织管理员重新获取',
   E_ORGANIZATION_INVITATION_NOT_FOUND: '邀请链接无效或不存在',
-  E_ORGANIZATION_NOT_FOUND: '未找到该组织，可能已被删除或您无权访问',
+  E_ORGANIZATION_NOT_FOUND: '未找到该组织，可能已被删除或你无权访问',
   E_ORGANIZATION_MEMBER_NOT_FOUND: '未找到目标成员，请刷新后重试',
 }
 

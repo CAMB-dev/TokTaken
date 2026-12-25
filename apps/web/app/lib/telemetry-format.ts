@@ -21,13 +21,26 @@ export function defaultBucketForRange(range: TelemetryRangePreset): AnalyticsBuc
   return '6h'
 }
 
+const COMPACT_UNITS = ['', 'K', 'M', 'B', 'T'] as const
+
+/** 1000 进位：1 位整数保留 2 位小数（1.53M），2 位及以上保留 1 位（15.3M）。 */
 export function formatCompactTokens(value: number): string {
   const safe = Number.isFinite(value) ? Math.max(0, value) : 0
-  if (safe >= 1_000_000_000) return `${(safe / 1_000_000_000).toFixed(2)}B`
-  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(2)}M`
-  if (safe >= 10_000) return `${(safe / 1_000).toFixed(1)}K`
-  if (safe >= 1_000) return `${(safe / 1_000).toFixed(2)}K`
-  return Math.round(safe).toLocaleString('en-US')
+  if (Math.round(safe) < 1000) return String(Math.round(safe))
+
+  let scaled = safe
+  let unit = 0
+  // 999.95 会进位成 1000.0，直接升到下一个单位
+  while (scaled >= 999.95 && unit < COMPACT_UNITS.length - 1) {
+    scaled /= 1000
+    unit += 1
+  }
+  return `${scaled.toFixed(scaled < 9.995 ? 2 : 1)}${COMPACT_UNITS[unit]}`
+}
+
+/** 坐标轴刻度：去掉多余的尾零（15M、2.5M），整条轴读起来一致。 */
+export function formatAxisCount(value: number): string {
+  return formatCompactTokens(value).replace(/\.?0+(?=[KMBT]$)/, '')
 }
 
 export function formatExactNumber(value: number): string {
@@ -35,10 +48,13 @@ export function formatExactNumber(value: number): string {
   return safe.toLocaleString('en-US')
 }
 
-export function formatPercent(ratio: number, digits = 1): string {
+/** 默认 1 位小数，小于 1% 时 2 位，极小的非零值显示 <0.01%。 */
+export function formatPercent(ratio: number): string {
   if (!Number.isFinite(ratio) || ratio <= 0) return '0%'
-  const pct = Math.min(100, Math.max(0, ratio * 100))
-  return `${pct.toFixed(digits)}%`
+  const pct = Math.min(100, ratio * 100)
+  if (pct < 0.01) return '<0.01%'
+  if (pct < 1) return `${pct.toFixed(2)}%`
+  return pct === 100 ? '100%' : `${pct.toFixed(1)}%`
 }
 
 export function formatDurationMs(ms: number | null | undefined): string {
@@ -55,17 +71,17 @@ export function formatTtlLabel(ttlKey: string): { label: string; shortLabel: str
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return { label: `自定义 TTL (${ttlKey})`, shortLabel: ttlKey }
   }
-  if (seconds === 300) return { label: '5 分钟缓存 (300s)', shortLabel: '5m' }
-  if (seconds === 3600) return { label: '1 小时缓存 (3600s)', shortLabel: '1h' }
+  if (seconds === 300) return { label: '5 分钟', shortLabel: '5m' }
+  if (seconds === 3600) return { label: '1 小时', shortLabel: '1h' }
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return { label: `${hours} 小时缓存 (${seconds}s)`, shortLabel: `${hours}h` }
+    return { label: `${hours} 小时`, shortLabel: `${hours}h` }
   }
   if (seconds % 60 === 0) {
     const mins = seconds / 60
-    return { label: `${mins} 分钟缓存 (${seconds}s)`, shortLabel: `${mins}m` }
+    return { label: `${mins} 分钟`, shortLabel: `${mins}m` }
   }
-  return { label: `${seconds} 秒缓存`, shortLabel: `${seconds}s` }
+  return { label: `${seconds} 秒`, shortLabel: `${seconds}s` }
 }
 
 export function sortCacheWriteTtlEntries(
@@ -107,13 +123,13 @@ export function formatRequestTypeLabel(type: string): string {
 }
 
 const REASONING_EFFORT_LABELS: Record<string, string> = {
-  none: '无推理 (none)',
-  minimal: '极低 (minimal)',
-  low: '低 (low)',
-  medium: '中 (medium)',
-  high: '高 (high)',
-  xhigh: '极高 (xhigh)',
-  max: '最大 (max)',
+  none: '无推理',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最大',
   unknown: '未标记',
 }
 
@@ -124,19 +140,19 @@ export function formatReasoningEffortLabel(effort: string): string {
 
 export function formatTurnStatus(status: string): {
   label: string
-  tone: 'ok' | 'error' | 'warn'
+  tone: 'success' | 'danger' | 'warning' | 'neutral'
 } {
   switch (status) {
     case 'completed':
-      return { label: '已完成', tone: 'ok' }
+      return { label: '已完成', tone: 'success' }
     case 'error':
-      return { label: '错误', tone: 'error' }
+      return { label: '错误', tone: 'danger' }
     case 'cancelled':
-      return { label: '已取消', tone: 'warn' }
+      return { label: '已取消', tone: 'neutral' }
     case 'max_steps':
-      return { label: '达上限', tone: 'warn' }
+      return { label: '达到上限', tone: 'warning' }
     default:
-      return { label: status, tone: 'ok' }
+      return { label: status, tone: 'neutral' }
   }
 }
 
@@ -150,6 +166,14 @@ export function formatBucketTick(iso: string, bucket: TimeBucketInterval): strin
   if (bucket === '1d') return `${mm}/${dd}`
   if (bucket === '6h') return `${mm}/${dd} ${hh}:00`
   return `${hh}:${min}`
+}
+
+/** 浏览器时区，例如 `UTC+8`、`UTC-3:30`。 */
+export function formatUtcOffset(date = new Date()): string {
+  const minutes = -date.getTimezoneOffset()
+  const abs = Math.abs(minutes)
+  const rest = abs % 60
+  return `UTC${minutes < 0 ? '-' : '+'}${Math.floor(abs / 60)}${rest ? `:${String(rest).padStart(2, '0')}` : ''}`
 }
 
 export function formatShortDateTime(iso: string): string {

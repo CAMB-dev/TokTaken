@@ -1,16 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Alert, AlertDescription } from '~/components/ui/alert'
-import { Button } from '~/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '~/components/ui/dialog'
-import { Input } from '~/components/ui/input'
 import { useCreateOrganizationMutation } from '~/composables/mutations/useCreateOrganizationMutation'
 import { formatOrganizationError } from '~/lib/organization-utils'
 
@@ -18,6 +7,8 @@ const open = defineModel<boolean>('open', { required: true })
 
 const name = ref('')
 const slug = ref('')
+const nameError = ref<string | null>(null)
+const slugError = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
 
 const { mutateAsync: createOrganization, isPending } = useCreateOrganizationMutation()
@@ -26,27 +17,35 @@ watch(open, (isOpen) => {
   if (isOpen) {
     name.value = ''
     slug.value = ''
-    errorMessage.value = null
+    clearErrors()
   }
 })
 
-const normalizedSlugPreview = computed(() => {
+const slugHint = computed(() => {
   const value = slug.value.trim().toLowerCase()
-  return value || '自动根据组织名称生成'
+  return value ? `完整标识：org:${value}` : '留空时根据名称生成'
 })
 
-async function handleSubmit() {
+function clearErrors() {
+  nameError.value = null
+  slugError.value = null
   errorMessage.value = null
+}
+
+async function handleSubmit() {
+  clearErrors()
   const trimmedName = name.value.trim()
   const trimmedSlug = slug.value.trim().toLowerCase()
 
   if (trimmedName.length < 2) {
-    errorMessage.value = '组织名称至少需要 2 个字符'
+    nameError.value = '至少输入 2 个字符'
+    document.getElementById('org-name')?.focus()
     return
   }
 
   if (trimmedSlug && !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(trimmedSlug)) {
-    errorMessage.value = '组织标识仅支持小写字母、数字和连字符（-），且不能以连字符开头或结尾'
+    slugError.value = '只能用小写字母、数字和连字符，且不能以连字符开头或结尾'
+    document.getElementById('org-slug')?.focus()
     return
   }
 
@@ -64,74 +63,47 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <Dialog v-model:open="open">
-    <DialogContent class="rounded-3xl sm:max-w-[460px]">
-      <DialogHeader>
-        <DialogTitle>创建组织</DialogTitle>
-        <DialogDescription>
-          创建后您将成为组织创建人，可通过邀请链接邀请成员协作并按组织聚合 Token 统计。
-        </DialogDescription>
-      </DialogHeader>
+  <AppDialog v-model:open="open" title="创建组织">
+    <template #description>你会成为组织的创建人，之后可以用链接邀请成员。</template>
 
-      <form class="space-y-4 pt-1" @submit.prevent="handleSubmit">
-        <Alert v-if="errorMessage" variant="destructive" class="rounded-2xl">
-          <GoogleIcon name="error" :size="18" />
-          <AlertDescription>{{ errorMessage }}</AlertDescription>
-        </Alert>
+    <form class="mt-6 space-y-5" novalidate @submit.prevent="handleSubmit">
+      <InlineAlert v-if="errorMessage">{{ errorMessage }}</InlineAlert>
 
-        <div class="space-y-1.5">
-          <label for="org-name" class="text-sm font-medium text-foreground">
-            组织名称 <span class="text-destructive">*</span>
-          </label>
-          <Input
-            id="org-name"
-            v-model="name"
-            placeholder="例如：Acme AI Lab"
-            maxlength="80"
-            class="h-10 rounded-xl"
-            :disabled="isPending"
-            required
-          />
-        </div>
+      <FormField id="org-name" v-slot="{ invalid, describedBy }" label="组织名称" required :error="nameError">
+        <input
+          id="org-name"
+          v-model="name"
+          class="ds-input"
+          placeholder="Acme AI Lab"
+          maxlength="80"
+          :aria-invalid="invalid"
+          :aria-describedby="describedBy"
+          :disabled="isPending"
+        >
+      </FormField>
 
-        <div class="space-y-1.5">
-          <label for="org-slug" class="text-sm font-medium text-foreground">
-            组织标识 Slug <span class="text-xs font-normal text-muted-foreground">（可选）</span>
-          </label>
-          <Input
-            id="org-slug"
-            v-model="slug"
-            placeholder="例如：acme-ai"
-            maxlength="48"
-            class="h-10 rounded-xl font-mono text-sm"
-            :disabled="isPending"
-          />
-          <p class="text-xs text-muted-foreground">
-            视角标识预览：<span class="font-mono text-foreground">org:{{ normalizedSlugPreview }}</span>
-          </p>
-        </div>
+      <FormField id="org-slug" v-slot="{ invalid, describedBy }" label="组织标识" :hint="slugHint" :error="slugError">
+        <input
+          id="org-slug"
+          v-model="slug"
+          class="ds-input"
+          placeholder="acme-ai"
+          maxlength="48"
+          :aria-invalid="invalid"
+          :aria-describedby="describedBy"
+          :disabled="isPending"
+        >
+      </FormField>
 
-        <DialogFooter class="gap-2 pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            class="rounded-full"
-            :disabled="isPending"
-            @click="open = false"
-          >
-            取消
-          </Button>
-          <Button type="submit" class="rounded-full" :disabled="isPending">
-            <GoogleIcon
-              v-if="isPending"
-              name="progress_activity"
-              :size="18"
-              class="animate-spin"
-            />
-            <span>{{ isPending ? '创建中…' : '创建组织' }}</span>
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
-  </Dialog>
+      <div class="ds-modal__foot">
+        <button type="button" class="ds-btn ds-btn--text" :disabled="isPending" @click="open = false">
+          取消
+        </button>
+        <button type="submit" class="ds-btn ds-btn--filled" :disabled="isPending">
+          <SpinnerIcon v-if="isPending" />
+          {{ isPending ? '创建中…' : '创建' }}
+        </button>
+      </div>
+    </form>
+  </AppDialog>
 </template>

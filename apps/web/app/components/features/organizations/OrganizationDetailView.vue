@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import type { OrganizationMemberRoleUpdate, OrganizationMemberSummary } from '@toktaken/shared'
 import { computed, ref } from 'vue'
-import { Alert, AlertDescription } from '~/components/ui/alert'
-import { Button } from '~/components/ui/button'
-import { Skeleton } from '~/components/ui/skeleton'
 import { useUpdateMemberRoleMutation } from '~/composables/mutations/useOrganizationMemberMutations'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { useOrganizationDetailQuery } from '~/composables/queries/useOrganizationDetailQuery'
@@ -69,36 +66,19 @@ function handleOpenRemove(member: OrganizationMemberSummary) {
 </script>
 
 <template>
-  <div v-if="isPending" class="space-y-5">
-    <Skeleton class="h-28 w-full rounded-3xl" />
-    <Skeleton class="h-40 w-full rounded-3xl" />
-    <Skeleton class="h-56 w-full rounded-3xl" />
-  </div>
+  <OrganizationDetailSkeleton v-if="isPending" />
 
-  <div v-else-if="isError || !organization" class="space-y-4">
-    <NuxtLink
-      to="/organizations"
-      class="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+  <div v-else-if="isError || !organization" class="ds-card">
+    <EmptyState
+      icon="corporate_fare"
+      title="无法打开这个组织"
+      :description="formatOrganizationError(error, '组织不存在，或你没有访问权限。')"
     >
-      <GoogleIcon name="arrow_back" :size="18" />
-      <span>返回个人与组织</span>
-    </NuxtLink>
-
-    <div class="rounded-3xl border border-border/80 bg-card p-8 text-center shadow-2xs">
-      <span class="mx-auto flex size-12 items-center justify-center rounded-full bg-secondary text-muted-foreground">
-        <GoogleIcon name="corporate_fare" :size="24" />
-      </span>
-      <h2 class="mt-4 text-lg font-medium text-foreground">无法加载组织信息</h2>
-      <p class="mt-1.5 text-sm text-muted-foreground">
-        {{ formatOrganizationError(error, '未找到该组织或您无权访问此组织') }}
-      </p>
-      <Button as-child variant="outline" size="sm" class="mt-5 rounded-full">
-        <NuxtLink to="/organizations">返回组织列表</NuxtLink>
-      </Button>
-    </div>
+      <NuxtLink to="/organizations" class="ds-btn ds-btn--tonal">返回个人与组织</NuxtLink>
+    </EmptyState>
   </div>
 
-  <div v-else class="space-y-5">
+  <div v-else>
     <OrganizationDetailHeader
       :organization="organization"
       :active="isCurrentScope"
@@ -108,22 +88,25 @@ function handleOpenRemove(member: OrganizationMemberSummary) {
       @open-transfer="handleOpenTransfer(null)"
     />
 
-    <Alert v-if="actionError" variant="destructive" class="rounded-2xl">
-      <GoogleIcon name="error" :size="18" />
-      <AlertDescription>{{ actionError }}</AlertDescription>
-    </Alert>
+    <InlineAlert v-if="actionError" class="mb-5">{{ actionError }}</InlineAlert>
 
-    <OrganizationInviteCard v-if="canManageInvite" :organization-id="organization.id" />
-
-    <OrganizationMembersCard
-      :members="members"
-      :current-user-id="user?.id ?? null"
-      :current-user-role="organization.role"
-      :busy-user-id="busyUserId"
-      @update-role="handleUpdateRole"
-      @request-transfer="handleOpenTransfer"
-      @request-remove="handleOpenRemove"
-    />
+    <div class="grid items-start gap-5 @min-[1100px]/page:grid-cols-12">
+      <OrganizationMembersCard
+        :class="canManageInvite ? '@min-[1100px]/page:col-span-8' : '@min-[1100px]/page:col-span-12'"
+        :members="members"
+        :current-user-id="user?.id ?? null"
+        :current-user-role="organization.role"
+        :busy-user-id="busyUserId"
+        @update-role="handleUpdateRole"
+        @request-transfer="handleOpenTransfer"
+        @request-remove="handleOpenRemove"
+      />
+      <OrganizationInviteCard
+        v-if="canManageInvite"
+        class="@min-[1100px]/page:col-span-4"
+        :organization-id="organization.id"
+      />
+    </div>
 
     <TransferOwnershipDialog
       v-model:open="transferDialogOpen"

@@ -1,20 +1,9 @@
 <script setup lang="ts">
 import type { OrganizationMemberSummary } from '@toktaken/shared'
 import { computed, ref, watch } from 'vue'
-import { Alert, AlertDescription } from '~/components/ui/alert'
-import { Avatar, AvatarFallback, AvatarImage } from '~/components/ui/avatar'
-import { Button } from '~/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '~/components/ui/dialog'
 import { useTransferOwnershipMutation } from '~/composables/mutations/useOrganizationMemberMutations'
 import { formatOrganizationError, getOrganizationRoleLabel } from '~/lib/organization-utils'
-import { cn } from '~/lib/utils'
+import { toneForId } from '~/lib/tones'
 
 const open = defineModel<boolean>('open', { required: true })
 
@@ -59,81 +48,60 @@ async function handleConfirm() {
 </script>
 
 <template>
-  <Dialog v-model:open="open">
-    <DialogContent class="rounded-3xl sm:max-w-[460px]">
-      <DialogHeader>
-        <DialogTitle>转让创建人身份</DialogTitle>
-        <DialogDescription>
-          将组织「{{ props.organizationName }}」的创建人身份转让给其他成员。
-        </DialogDescription>
-      </DialogHeader>
+  <AppDialog v-model:open="open" title="转让创建人身份">
+    <template #description>
+      转让「{{ organizationName }}」后你会变为管理员，只有新创建人能再转回给你。
+    </template>
 
-      <div class="space-y-4">
-        <Alert class="rounded-2xl border-border bg-muted/60">
-          <GoogleIcon name="swap_horiz" :size="18" class="text-primary" />
-          <AlertDescription class="text-xs leading-relaxed text-foreground">
-            转让后对方将成为新的创建人，您会自动降为管理员。此操作不可撤销，除非新创建人再次转回给您。
-          </AlertDescription>
-        </Alert>
+    <InlineAlert v-if="errorMessage" class="mt-4">{{ errorMessage }}</InlineAlert>
 
-        <Alert v-if="errorMessage" variant="destructive" class="rounded-2xl">
-          <GoogleIcon name="error" :size="18" />
-          <AlertDescription>{{ errorMessage }}</AlertDescription>
-        </Alert>
+    <div
+      v-if="candidates.length > 0"
+      class="ds-list mt-5 max-h-64 overflow-y-auto rounded-lg"
+      role="radiogroup"
+      aria-label="新创建人"
+    >
+      <label
+        v-for="member in candidates"
+        :key="member.userId"
+        :class="['ds-list__item cursor-pointer', selectedUserId === member.userId && 'is-selected']"
+      >
+        <input
+          v-model="selectedUserId"
+          type="radio"
+          name="transfer-target"
+          class="ds-radio"
+          :value="member.userId"
+        >
+        <EntityAvatar
+          :name="member.displayName"
+          :initials="member.initials"
+          :src="member.avatarUrl"
+          :tone="toneForId(member.userId)"
+        />
+        <span class="ds-list__body">
+          <span class="ds-title-s block truncate">{{ member.displayName }}</span>
+          <span class="ds-micro block truncate">
+            {{ getOrganizationRoleLabel(member.role) }} · {{ member.email ?? member.phoneNumber ?? '—' }}
+          </span>
+        </span>
+      </label>
+    </div>
+    <InlineAlert v-else tone="info" class="mt-5">还没有其他成员，先用邀请链接添加一位。</InlineAlert>
 
-        <div v-if="props.candidates.length > 0" class="max-h-56 space-y-2 overflow-y-auto pr-1">
-          <button
-            v-for="member in props.candidates"
-            :key="member.userId"
-            type="button"
-            :class="
-              cn(
-                'flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border p-3 text-left transition-colors',
-                selectedUserId === member.userId
-                  ? 'border-primary bg-sidebar-accent/40'
-                  : 'border-border/80 bg-background/60 hover:bg-background'
-              )
-            "
-            @click="selectedUserId = member.userId"
-          >
-            <div class="flex min-w-0 items-center gap-3">
-              <Avatar class="size-9 shrink-0">
-                <AvatarImage v-if="member.avatarUrl" :src="member.avatarUrl" :alt="member.displayName" />
-                <AvatarFallback class="bg-nav-blue text-xs font-medium text-nav-blue-foreground">
-                  {{ member.initials }}
-                </AvatarFallback>
-              </Avatar>
-              <div class="min-w-0">
-                <p class="truncate text-sm font-medium text-foreground">{{ member.displayName }}</p>
-                <p class="truncate text-xs text-muted-foreground">
-                  {{ getOrganizationRoleLabel(member.role) }} · {{ member.email ?? member.phoneNumber ?? '已验证成员' }}
-                </p>
-              </div>
-            </div>
-            <GoogleIcon
-              v-if="selectedUserId === member.userId"
-              name="check_circle"
-              :size="20"
-              filled
-              class="text-primary"
-            />
-          </button>
-        </div>
-
-        <p v-else class="text-sm text-muted-foreground">
-          当前没有其他成员可接收创建人身份，请先通过邀请链接邀请至少一位成员加入组织。
-        </p>
-      </div>
-
-      <DialogFooter class="gap-2 pt-2">
-        <Button type="button" variant="outline" class="rounded-full" :disabled="isPending" @click="open = false">
-          取消
-        </Button>
-        <Button type="button" class="rounded-full" :disabled="!selectedMember || isPending" @click="handleConfirm">
-          <GoogleIcon v-if="isPending" name="progress_activity" :size="18" class="animate-spin" />
-          <span>{{ isPending ? '转让中…' : '确认转让' }}</span>
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+    <div class="ds-modal__foot">
+      <button type="button" class="ds-btn ds-btn--text" :disabled="isPending" @click="open = false">
+        取消
+      </button>
+      <button
+        type="button"
+        class="ds-btn ds-btn--filled"
+        :disabled="!selectedMember || isPending"
+        @click="handleConfirm"
+      >
+        <SpinnerIcon v-if="isPending" />
+        {{ isPending ? '转让中…' : '转让' }}
+      </button>
+    </div>
+  </AppDialog>
 </template>

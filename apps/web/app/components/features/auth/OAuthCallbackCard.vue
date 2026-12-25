@@ -82,35 +82,16 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section
-    class="w-full max-w-[420px] rounded-3xl border border-border/80 bg-card px-7 py-9 shadow-sm sm:px-9"
-  >
-    <div class="flex flex-col items-center text-center">
-      <TokTakenLogoMark size="lg" />
-      <div class="mt-6 flex items-center justify-center gap-2.5 text-primary">
-        <GoogleIcon name="progress_activity" :size="22" class="animate-spin" />
-        <h1 class="text-lg font-semibold tracking-tight text-foreground">{{ statusHeading }}</h1>
-      </div>
-      <p class="mt-2.5 text-sm leading-relaxed text-muted-foreground">
-        正在与 TokTaken 服务端交换安全凭证并建立加密会话，请稍候片刻。
-      </p>
-    </div>
-
-    <div
-      class="mt-8 flex items-center justify-between border-t border-border/70 pt-5 text-xs text-muted-foreground"
-    >
-      <NuxtLink
-        to="/login"
-        class="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <GoogleIcon name="arrow_back" :size="16" />
-        <span>返回登录页</span>
+  <section class="ds-card w-full max-w-[448px] p-8 sm:p-10" aria-busy="true">
+    <TokTakenLogoMark size="lg" />
+    <h1 class="ds-headline-s mt-6">{{ statusHeading }}</h1>
+    <p class="ds-caption mt-1">完成后会自动跳转</p>
+    <SpinnerIcon :size="24" class="mt-8 text-primary" />
+    <div class="mt-6">
+      <NuxtLink to="/login" class="ds-btn ds-btn--text -ml-3">
+        <GoogleIcon name="arrow_back" :size="18" />
+        返回登录页
       </NuxtLink>
-
-      <span class="inline-flex items-center gap-1">
-        <GoogleIcon name="verified_user" :size="15" class="text-primary" />
-        <span>OAuth 安全校验中</span>
-      </span>
     </div>
   </section>
 </template>

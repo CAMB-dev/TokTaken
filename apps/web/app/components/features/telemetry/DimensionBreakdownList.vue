@@ -7,23 +7,21 @@ import {
   formatExactNumber,
   formatPercent,
 } from '~/lib/telemetry-format'
-import { cn } from '~/lib/utils'
 
 const props = withDefaults(
   defineProps<{
     items: TelemetryBreakdownItem[]
     selectedKey?: string
     interactive?: boolean
-    barToneClass?: string
+    /** 占比的分母；列表被截断时传入总量，缺省为各项之和 */
+    totalTokens?: number
     labelFormatter?: (item: TelemetryBreakdownItem) => string
-    emptyText?: string
   }>(),
   {
     selectedKey: undefined,
     interactive: true,
-    barToneClass: 'bg-chart-1',
+    totalTokens: undefined,
     labelFormatter: undefined,
-    emptyText: '当前窗口暂无分布数据',
   }
 )
 
@@ -31,15 +29,8 @@ const emit = defineEmits<{
   select: [key: string]
 }>()
 
-const totalTokensSum = computed(() =>
-  Math.max(
-    props.items.reduce((sum, item) => sum + item.totalTokens, 0),
-    1
-  )
-)
-
-const maxItemTokens = computed(() =>
-  Math.max(...props.items.map((item) => item.totalTokens), 1)
+const denominator = computed(() =>
+  Math.max(props.totalTokens ?? props.items.reduce((sum, item) => sum + item.totalTokens, 0), 1)
 )
 
 function resolveLabel(item: TelemetryBreakdownItem): string {
@@ -54,68 +45,39 @@ function cacheHitFor(item: TelemetryBreakdownItem): number {
 </script>
 
 <template>
-  <div v-if="items.length > 0" class="space-y-2.5">
-    <component
-      :is="interactive ? 'button' : 'div'"
-      v-for="item in items"
-      :key="item.key"
-      :type="interactive ? 'button' : undefined"
-      :class="
-        cn(
-          'block w-full rounded-2xl border px-3.5 py-2.5 text-left transition-colors',
-          selectedKey === item.key
-            ? 'border-primary/45 bg-sidebar-accent/45'
-            : 'border-border/70 bg-background/60',
-          interactive && 'cursor-pointer hover:border-primary/35 hover:bg-secondary/60'
-        )
-      "
-      @click="interactive && emit('select', item.key)"
-    >
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="truncate text-sm font-medium text-foreground">
-            {{ resolveLabel(item) }}
-          </span>
-          <GoogleIcon
-            v-if="selectedKey === item.key"
-            name="check_circle"
-            :filled="true"
-            :size="16"
-            class="shrink-0 text-primary"
-          />
-        </div>
-        <div class="flex shrink-0 items-baseline gap-2 tabular-nums">
-          <span
-            class="font-mono text-sm font-medium text-foreground"
-            :title="`${formatExactNumber(item.totalTokens)} tokens`"
-          >
+  <ul v-if="items.length > 0" class="-mx-3 -my-2">
+    <li v-for="item in items" :key="item.key">
+      <component
+        :is="interactive ? 'button' : 'div'"
+        :type="interactive ? 'button' : undefined"
+        :aria-pressed="interactive ? selectedKey === item.key : undefined"
+        :class="[
+          'block w-full rounded-[8px] px-3 py-2 text-left',
+          interactive && 'ds-state cursor-pointer',
+          selectedKey === item.key && 'bg-secondary text-secondary-foreground',
+        ]"
+        @click="interactive && emit('select', item.key)"
+      >
+        <span class="flex items-baseline justify-between gap-3">
+          <span class="ds-title-s truncate" :title="resolveLabel(item)">{{ resolveLabel(item) }}</span>
+          <span class="ds-num shrink-0" :title="formatExactNumber(item.totalTokens)">
             {{ formatCompactTokens(item.totalTokens) }}
+            <span class="ml-1 text-muted-foreground">
+              {{ formatPercent(item.totalTokens / denominator) }}
+            </span>
           </span>
-          <span class="text-xs text-muted-foreground">
-            {{ formatPercent(item.totalTokens / totalTokensSum) }}
-          </span>
-        </div>
-      </div>
-
-      <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-        <div
-          :class="cn('h-full rounded-full transition-all', barToneClass)"
-          :style="{ width: `${Math.max(2.5, (item.totalTokens / maxItemTokens) * 100)}%` }"
+        </span>
+        <ProgressMeter
+          class="my-1.5"
+          :value="item.totalTokens / denominator"
+          :label="`${resolveLabel(item)}占比`"
         />
-      </div>
-
-      <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
-        <span>{{ formatExactNumber(item.requestCount) }} 次请求</span>
-        <span>命中 {{ formatPercent(cacheHitFor(item)) }}</span>
-        <span v-if="item.avgLatencyMs !== null">延迟 {{ formatDurationMs(item.avgLatencyMs) }}</span>
-      </div>
-    </component>
-  </div>
-
-  <div
-    v-else
-    class="flex h-40 items-center justify-center rounded-2xl border border-dashed border-border/80 bg-background/50 text-xs text-muted-foreground"
-  >
-    {{ emptyText }}
-  </div>
+        <span class="ds-micro ds-num block truncate">
+          {{ formatExactNumber(item.requestCount) }} 次请求 · 命中率 {{ formatPercent(cacheHitFor(item)) }} · 延迟
+          {{ formatDurationMs(item.avgLatencyMs) }}
+        </span>
+      </component>
+    </li>
+  </ul>
+  <EmptyState v-else icon="bar_chart" title="没有数据" />
 </template>

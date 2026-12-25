@@ -4,9 +4,8 @@ import type {
   OrganizationMemberSummary,
   OrganizationRole,
 } from '@toktaken/shared'
-import { Badge } from '~/components/ui/badge'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     members: OrganizationMemberSummary[]
     currentUserId?: number | null
@@ -27,28 +26,29 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <SectionPanel
-    title="组织成员"
-    description="创建人可管理所有成员角色与转让创建人身份；管理员可邀请或移除普通成员并将其设为管理员。"
-  >
-    <template #actions>
-      <Badge variant="secondary" class="rounded-full tabular-nums">
-        共 {{ props.members.length }} 位成员
-      </Badge>
-    </template>
-
-    <div class="space-y-2.5">
-      <OrganizationMemberRow
-        v-for="member in props.members"
-        :key="member.userId"
-        :member="member"
-        :current-user-id="props.currentUserId"
-        :current-user-role="props.currentUserRole"
-        :busy="props.busyUserId === member.userId"
-        @update-role="(target, role) => emit('updateRole', target, role)"
-        @request-transfer="(target) => emit('requestTransfer', target)"
-        @request-remove="(target) => emit('requestRemove', target)"
-      />
-    </div>
+  <SectionPanel title="成员" :description="`${members.length} 位`" flush>
+    <table class="ds-table">
+      <thead>
+        <tr>
+          <th>成员</th>
+          <th>角色</th>
+          <th>加入日期</th>
+          <th><span class="sr-only">操作</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <OrganizationMemberRow
+          v-for="member in members"
+          :key="member.userId"
+          :member="member"
+          :current-user-id="currentUserId"
+          :current-user-role="currentUserRole"
+          :busy="busyUserId === member.userId"
+          @update-role="(target, role) => emit('updateRole', target, role)"
+          @request-transfer="(target) => emit('requestTransfer', target)"
+          @request-remove="(target) => emit('requestRemove', target)"
+        />
+      </tbody>
+    </table>
   </SectionPanel>
 </template>

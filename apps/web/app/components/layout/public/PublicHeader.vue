@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { Button } from '~/components/ui/button'
-
 const navAnchors = [
   { label: '核心能力', href: '#capabilities' },
   { label: '接入流程', href: '#integration' },
@@ -8,29 +6,23 @@ const navAnchors = [
 </script>
 
 <template>
-  <header class="sticky top-0 z-30 border-b border-border/60 bg-background/90 backdrop-blur-md">
-    <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
-      <NuxtLink to="/" class="flex items-center gap-2.5">
+  <header class="sticky top-0 z-30 bg-background">
+    <div class="mx-auto flex h-16 max-w-[1440px] items-center gap-2 px-4 md:px-6">
+      <NuxtLink to="/" class="mr-auto flex items-center gap-2.5 rounded-full">
         <TokTakenLogoMark size="sm" />
-        <span class="text-lg font-semibold tracking-tight text-foreground">TokTaken</span>
+        <span class="ds-title-l font-medium">TokTaken</span>
       </NuxtLink>
-
-      <nav class="hidden items-center gap-7 md:flex" aria-label="首页导航">
+      <nav class="hidden items-center md:flex" aria-label="首页导航">
         <a
           v-for="item in navAnchors"
           :key="item.href"
           :href="item.href"
-          class="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+          class="ds-btn ds-btn--text text-muted-foreground"
         >
           {{ item.label }}
         </a>
       </nav>
-
-      <div class="flex items-center gap-3">
-        <Button as-child size="sm" class="rounded-full px-5">
-          <NuxtLink to="/login">登录</NuxtLink>
-        </Button>
-      </div>
+      <NuxtLink to="/login" class="ds-btn ds-btn--tonal">登录</NuxtLink>
     </div>
   </header>
 </template>
