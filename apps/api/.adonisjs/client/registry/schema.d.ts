@@ -333,6 +333,110 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/invitations_controller').default['accept']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.overview.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/overview/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').overviewQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalOverview']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalOverview']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalOverview']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.overview.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/overview/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').overviewQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationOverview']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationOverview']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationOverview']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.realtime.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/realtime/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRealtime']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRealtime']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRealtime']>>>
+    }
+  }
+  'analytics.realtime.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/realtime/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRealtime']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRealtime']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRealtime']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.trend.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/trend/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').overviewTrendQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalTrend']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalTrend']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalTrend']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.trend.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/trend/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').overviewTrendQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrend']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrend']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrend']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.rankings.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/rankings/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').overviewTrendQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRankings']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.rankings.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/rankings/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').overviewTrendQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRankings']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'analytics.personal': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/analytics/personal'

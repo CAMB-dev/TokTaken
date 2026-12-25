@@ -373,3 +373,134 @@
   color: inherit;
 }
 
+/* 选择型下拉菜单（MenuSelect）：与视图切换菜单、账号菜单统一的 22px 白底无边框浮层 + 14px 同心圆角项 */
+.ds-select-menu[data-slot='dropdown-menu-content'] {
+  min-width: 184px;
+  max-width: calc(100vw - 24px);
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 8px;
+  border: none;
+  border-radius: 22px;
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  --tw-ring-shadow: 0 0 #0000;
+  outline: none;
+}
+
+.ds-select-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.ds-select-menu
+  .ds-select-menu__item[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.ds-select-menu
+  .ds-select-menu__item[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-select-menu .ds-select-menu__item.is-current[data-slot='dropdown-menu-item'] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.ds-select-menu
+  .ds-select-menu__item.is-current[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-secondary-container) 92%,
+    var(--md-sys-color-primary)
+  );
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'] span {
+  color: inherit;
+}
+
+.ds-select-menu .ds-select-menu__check {
+  flex: none;
+  color: var(--md-sys-color-primary);
+}
+
+.ds-select-menu .ds-select-menu__sep[data-slot='dropdown-menu-separator'] {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--md-sys-color-outline-variant);
+  opacity: 0.6;
+}
+
+/* 悬浮说明浮层（HoverCard）：沿用 M3 白底 + 柔和投影，覆盖 shadcn 默认 ring-1 与 shadow-md */
+.ds-info-popover[data-slot='hover-card-content'] {
+  width: max-content;
+  min-width: 204px;
+  max-width: 268px;
+  padding: 12px 14px;
+  border: none;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--ds-elevation-popover);
+  --tw-ring-shadow: 0 0 #0000;
+  outline: none;
+}
+
+.ds-info-popover--wide[data-slot='hover-card-content'] {
+  min-width: 256px;
+  max-width: min(312px, calc(100vw - 24px));
+}
+
+.ds-delta__trigger {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--md-sys-color-outline);
+  text-underline-offset: 3px;
+  cursor: help;
+  transition: color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+}
+
+.ds-delta__trigger:is(:hover, :focus-visible) {
+  color: var(--md-sys-color-on-surface);
+  outline: none;
+}
+

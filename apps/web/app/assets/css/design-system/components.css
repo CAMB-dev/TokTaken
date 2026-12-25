@@ -312,7 +312,7 @@
   }
   .ds-side__scope {
     flex: none;
-    padding: 8px 10px;
+    padding: 16px 10px 8px;
   }
   .ds-scope {
     display: flex;
@@ -324,8 +324,8 @@
     border-radius: var(--md-sys-shape-corner-large);
     background: color-mix(
       in srgb,
-      var(--md-sys-color-surface-container-high) 60%,
-      transparent
+      var(--md-sys-color-surface-container-highest) 35%,
+      var(--md-sys-color-surface-container-high)
     );
     text-align: left;
     color: var(--md-sys-color-on-surface);
@@ -334,7 +334,7 @@
   }
   .ds-scope:hover,
   .ds-scope[data-state="open"] {
-    background: var(--md-sys-color-surface-container-high);
+    background: var(--md-sys-color-surface-container-highest);
   }
   .ds-scope__icon {
     display: grid;
@@ -658,7 +658,7 @@
   .ds-shell.is-collapsed .ds-side__scope {
     display: flex;
     justify-content: center;
-    padding: 12px 0 4px;
+    padding: 16px 0 8px;
   }
   .ds-shell.is-collapsed .ds-scope {
     width: 48px;
@@ -719,7 +719,7 @@
   }
   /* 内容区不设最大宽度：宽屏靠增加列数利用空间，见「布局」一章 */
   .ds-page__inner {
-    padding: 24px 24px 64px;
+    padding: 16px 24px 64px;
   }
 
   .ds-pagehead {
@@ -1597,6 +1597,176 @@
   }
   .ds-card--tonal {
     background: var(--md-sys-color-surface-container-high);
+  }
+
+  /* 指标标签图表卡：顶部一排指标既是读数也是切换器，选中态仅变色与滑移顶部 3px 指示条 */
+  .ds-mtc {
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .ds-mtc--align-footer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .ds-mtc__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-right: 16px;
+  }
+  .ds-mtc__tabs {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    padding-left: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ds-mtc__tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ds-mtc__tab {
+    --ds-state-opacity: 0%;
+    position: relative;
+    display: flex;
+    min-width: 160px;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 24px 32px 16px 16px;
+    border: 0;
+    background-color: transparent;
+    background-image: linear-gradient(
+      color-mix(in srgb, currentColor var(--ds-state-opacity), transparent),
+      color-mix(in srgb, currentColor var(--ds-state-opacity), transparent)
+    );
+    text-align: left;
+    color: var(--md-sys-color-on-surface-variant);
+    cursor: pointer;
+    transition: color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+  }
+  .ds-mtc__tab:hover {
+    --ds-state-opacity: var(--md-sys-state-hover);
+  }
+  .ds-mtc__tab:active {
+    --ds-state-opacity: var(--md-sys-state-pressed);
+  }
+  .ds-mtc__tab:focus-visible {
+    outline-offset: -3px;
+  }
+  .ds-mtc--compact .ds-mtc__head {
+    padding-right: 8px;
+  }
+  .ds-mtc--compact .ds-mtc__tabs {
+    flex: 1;
+  }
+  .ds-mtc--compact .ds-mtc__tab {
+    flex: 1 1 0;
+    min-width: 120px;
+    padding: 24px 16px 16px 16px;
+  }
+  .ds-mtc__tabs:not([data-tab-indicator-ready="true"])
+    .ds-mtc__tab.is-active::before {
+    position: absolute;
+    top: 0;
+    right: 16px;
+    left: 16px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--md-sys-color-primary);
+    content: "";
+  }
+  .ds-mtc__tabs > .ds-tabs__indicator {
+    top: 0;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+  }
+  .ds-mtc__label {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .ds-mtc__tab.is-active .ds-mtc__label {
+    color: var(--md-sys-color-primary);
+  }
+  .ds-mtc__figure {
+    display: flex;
+    flex: 0 0 40px;
+    align-items: baseline;
+    height: 40px;
+    margin-top: 8px;
+    font-size: 32px;
+    font-weight: 400;
+    line-height: 40px;
+    white-space: nowrap;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .ds-mtc__tab.is-active .ds-mtc__figure {
+    color: var(--md-sys-color-on-surface);
+  }
+  .ds-mtc__unit {
+    margin-left: 4px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .ds-mtc__delta {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    height: 20px;
+    line-height: 20px;
+    margin-top: 4px;
+    white-space: nowrap;
+  }
+  .ds-mtc__delta .ds-delta {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .ds-mtc__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    padding-top: 20px;
+  }
+  @container (max-width: 599px) {
+    .ds-mtc__head {
+      flex-wrap: wrap;
+      padding-right: 0;
+    }
+    .ds-mtc__tabs {
+      width: 100%;
+    }
+    .ds-mtc--compact .ds-mtc__tabs {
+      padding-right: 8px;
+    }
+    .ds-mtc__actions {
+      margin-left: 0;
+      padding: 0 24px;
+    }
+  }
+  .ds-mtc__plot {
+    min-width: 0;
+    padding: 8px 16px 0 12px;
+  }
+  .ds-mtc__footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    min-height: 52px;
+    margin-top: 16px;
+    padding: 8px 16px var(--ds-card-footer-bottom) var(--ds-card-padding);
+  }
+  .ds-mtc--align-footer > .ds-mtc__footer {
+    margin-top: auto;
+    padding-top: 16px;
   }
   .ds-card__head {
     display: flex;

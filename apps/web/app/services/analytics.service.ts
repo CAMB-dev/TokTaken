@@ -2,8 +2,16 @@ import type {
   ApiSuccessResponse,
   OrganizationAnalyticsDashboardResponse,
   OrganizationAnalyticsQueryParams,
+  OrganizationOverviewDashboardResponse,
+  OverviewQueryParams,
+  OverviewRankingsQueryParams,
+  OverviewRankingsResponse,
+  OverviewRealtimeResponse,
+  OverviewTrendQueryParams,
+  OverviewTrendResponse,
   PersonalAnalyticsDashboardResponse,
   PersonalAnalyticsQueryParams,
+  PersonalOverviewDashboardResponse,
 } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
 
@@ -12,6 +20,123 @@ import { useApiClient } from '~/lib/api-client'
  * UI components MUST NOT call services directly; consume via query composables.
  */
 export const analyticsService = {
+  async fetchPersonalOverview(
+    params: OverviewQueryParams
+  ): Promise<PersonalOverviewDashboardResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<PersonalOverviewDashboardResponse>>(
+      '/api/v1/analytics/overview/personal',
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationOverview(
+    organizationId: number,
+    params: OverviewQueryParams
+  ): Promise<OrganizationOverviewDashboardResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OrganizationOverviewDashboardResponse>>(
+      `/api/v1/analytics/overview/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchPersonalTrend(params: OverviewTrendQueryParams): Promise<OverviewTrendResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewTrendResponse>>(
+      '/api/v1/analytics/trend/personal',
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationTrend(
+    organizationId: number,
+    params: OverviewTrendQueryParams
+  ): Promise<OverviewTrendResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewTrendResponse>>(
+      `/api/v1/analytics/trend/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchPersonalRealtime(): Promise<OverviewRealtimeResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<OverviewRealtimeResponse>>(
+      '/api/v1/analytics/realtime/personal'
+    )
+    return response.data
+  },
+
+  async fetchOrganizationRealtime(organizationId: number): Promise<OverviewRealtimeResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<OverviewRealtimeResponse>>(
+      `/api/v1/analytics/realtime/organizations/${organizationId}`
+    )
+    return response.data
+  },
+
+  async fetchPersonalRankings(
+    params: OverviewRankingsQueryParams
+  ): Promise<OverviewRankingsResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewRankingsResponse>>(
+      '/api/v1/analytics/rankings/personal',
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationRankings(
+    organizationId: number,
+    params: OverviewRankingsQueryParams
+  ): Promise<OverviewRankingsResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewRankingsResponse>>(
+      `/api/v1/analytics/rankings/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
   async fetchPersonalAnalytics(
     params: PersonalAnalyticsQueryParams
   ): Promise<PersonalAnalyticsDashboardResponse> {

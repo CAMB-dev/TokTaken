@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import type {
+  OverviewRealtimeRankingDimension,
+  OverviewRealtimeRankings,
+  OverviewRealtimeRankingStat,
+} from '@toktaken/shared'
+import type { RealtimeMetric } from '~/lib/overview-charts'
+import { computed, ref, watch } from 'vue'
+import {
+  buildRealtimeRankingRows,
+  REALTIME_DIMENSION_OPTIONS_ORG,
+  REALTIME_DIMENSION_OPTIONS_PERSONAL,
+  REALTIME_STAT_OPTIONS,
+} from '~/lib/overview-charts'
+
+const props = defineProps<{
+  rankings: OverviewRealtimeRankings
+  metric: RealtimeMetric
+  scope: 'personal' | 'organization'
+}>()
+
+const dimension = ref<OverviewRealtimeRankingDimension>(
+  props.scope === 'organization' ? 'member' : 'device'
+)
+const stat = ref<OverviewRealtimeRankingStat>('latest')
+
+watch(
+  () => props.scope,
+  (scope) => {
+    if (scope === 'organization' && dimension.value === 'device') {
+      dimension.value = 'member'
+    } else if (scope === 'personal' && dimension.value === 'member') {
+      dimension.value = 'device'
+    }
+  }
+)
+
+const dimensionOptions = computed(() =>
+  props.scope === 'organization'
+    ? REALTIME_DIMENSION_OPTIONS_ORG
+    : REALTIME_DIMENSION_OPTIONS_PERSONAL
+)
+
+const rows = computed(() =>
+  buildRealtimeRankingRows(props.rankings, dimension.value, stat.value, props.metric)
+)
+
+const emptyText = computed(() => {
+  if (dimension.value === 'project') return '近 30 分钟暂无活跃项目'
+  if (dimension.value === 'member') return '近 30 分钟暂无活跃成员'
+  return '近 30 分钟暂无活跃设备'
+})
+</script>
+
+<template>
+  <div class="pl-3 pr-2" aria-label="近 30 分钟实时排行">
+    <div
+      class="flex items-center justify-between gap-2 border-b border-(--md-sys-color-outline-variant) pb-1.5"
+    >
+      <MenuSelect
+        v-model="dimension"
+        label="排行维度"
+        :options="dimensionOptions"
+        align="start"
+        trigger-variant="header"
+      />
+      <MenuSelect
+        v-model="stat"
+        label="排序口径"
+        :options="REALTIME_STAT_OPTIONS"
+        align="end"
+        trigger-variant="header"
+      />
+    </div>
+
+    <div class="h-[170px] overflow-y-auto">
+      <div v-if="rows.length === 0" class="flex h-full items-center justify-center">
+        <span class="ds-micro text-muted-foreground">{{ emptyText }}</span>
+      </div>
+
+      <ul v-else role="list">
+        <li
+          v-for="(row, index) in rows"
+          :key="row.key"
+          class="relative flex h-[34px] items-center justify-between gap-3"
+        >
+          <span
+            class="min-w-0 truncate text-sm font-medium text-foreground"
+            :title="row.label"
+          >
+            {{ row.label }}
+          </span>
+          <span
+            class="ds-num shrink-0 text-sm text-foreground"
+            :title="row.detailTitle"
+          >
+            {{ row.formattedValue }}
+          </span>
+
+          <span
+            v-if="index < rows.length - 1"
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-(--md-sys-color-outline-variant)/60"
+            aria-hidden="true"
+          />
+          <span
+            class="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-(--ds-series-1) transition-[width] duration-300 ease-out"
+            :style="{ width: `${row.barPercent}%` }"
+            aria-hidden="true"
+          />
+        </li>
+      </ul>
+    </div>
+  </div>
+</template>

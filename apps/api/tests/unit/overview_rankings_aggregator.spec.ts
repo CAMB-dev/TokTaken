@@ -1,0 +1,120 @@
+import { test } from '@japa/runner'
+import type { TelemetryBreakdownItem } from '@toktaken/shared'
+import ModelPricingService from '#services/model_pricing_service'
+import {
+  buildDimensionRankingItems,
+  buildModelRankingItems,
+} from '#services/overview_rankings_aggregator'
+
+function makeBreakdownRow(
+  overrides: Partial<TelemetryBreakdownItem> & Pick<TelemetryBreakdownItem, 'key'>
+): TelemetryBreakdownItem {
+  return {
+    requestCount: 1,
+    turnCount: 1,
+    errorCount: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cacheWriteByTtl: {},
+    reasoningTokens: 0,
+    totalTokens: 0,
+    avgLatencyMs: null,
+    avgTtftMs: null,
+    ...overrides,
+  }
+}
+
+test.group('overview_rankings_aggregator', () => {
+  const pricing = new ModelPricingService()
+
+  test('computes model ranking items with exact USD cost and sorts by totalTokens desc', ({
+    assert,
+  }) => {
+    const models = buildModelRankingItems(
+      [
+        makeBreakdownRow({
+          key: 'claude-opus-4-6',
+          inputTokens: 100_000,
+          outputTokens: 20_000,
+          totalTokens: 120_000,
+          requestCount: 3,
+          turnCount: 2,
+        }),
+        makeBreakdownRow({
+          key: 'gpt-4o-mini',
+          inputTokens: 500_000,
+          outputTokens: 100_000,
+          totalTokens: 600_000,
+          requestCount: 10,
+          turnCount: 4,
+        }),
+      ],
+      pricing
+    )
+
+    assert.lengthOf(models, 2)
+    // Default sort is totalTokens DESC
+    assert.equal(models[0]?.key, 'gpt-4o-mini')
+    assert.equal(models[1]?.key, 'claude-opus-4-6')
+    // Opus is much more expensive per token than gpt-4o-mini even with fewer tokens
+    assert.isAbove(models[1]!.estimatedCostUsd, models[0]!.estimatedCostUsd)
+  })
+
+  test('attributes multi-model USD cost accurately to harnesses and devices without double-counting turns', ({
+    assert,
+  }) => {
+    const primary = [
+      makeBreakdownRow({
+        key: 'claude-code',
+        totalTokens: 300_000,
+        requestCount: 4,
+        turnCount: 2,
+      }),
+      makeBreakdownRow({
+        key: 'codex',
+        totalTokens: 500_000,
+        requestCount: 5,
+        turnCount: 3,
+      }),
+    ]
+
+    const pairs = [
+      makeBreakdownRow({
+        key: 'claude-code',
+        secondaryKey: 'claude-opus-4-6',
+        inputTokens: 200_000,
+        outputTokens: 50_000,
+        cacheWriteTokens: 50_000,
+        cacheWriteByTtl: { '3600': 50_000 },
+        totalTokens: 300_000,
+      }),
+      makeBreakdownRow({
+        key: 'codex',
+        secondaryKey: 'gpt-4o-mini',
+        inputTokens: 400_000,
+        outputTokens: 100_000,
+        totalTokens: 500_000,
+      }),
+    ]
+
+    const items = buildDimensionRankingItems({
+      primaryBreakdowns: primary,
+      dimensionModelBreakdowns: pairs,
+      modelPricingService: pricing,
+      resolveLabel: (key) => key,
+    })
+
+    assert.lengthOf(items, 2)
+    assert.equal(items[0]?.key, 'codex')
+    assert.equal(items[0]?.totalTokens, 500_000)
+    assert.equal(items[0]?.turnCount, 3)
+
+    assert.equal(items[1]?.key, 'claude-code')
+    assert.equal(items[1]?.totalTokens, 300_000)
+    assert.equal(items[1]?.turnCount, 2)
+    // claude-code (Opus + 1h cache write) costs strictly more than codex (gpt-4o-mini)
+    assert.isAbove(items[1]!.estimatedCostUsd, items[0]!.estimatedCostUsd)
+  })
+})

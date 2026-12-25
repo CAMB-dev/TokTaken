@@ -12,7 +12,7 @@ export interface ConsoleNavItem {
 }
 
 export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
-  { id: 'overview', label: '概览', to: '/', icon: 'home', tone: 'blue', keywords: 'home 首页' },
+  { id: 'overview', label: '总览', to: '/', icon: 'home', tone: 'blue', keywords: 'home 首页 总览 概览' },
   {
     id: 'telemetry',
     label: 'Token 统计',

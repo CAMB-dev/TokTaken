@@ -18,6 +18,7 @@ import type {
   HealthDependencyStatus,
   TelemetryBreakdownItem,
   TelemetryBreakdownQuery,
+  TelemetryDimension,
   TelemetryFilterValues,
   TelemetryFilterValuesQuery,
   TelemetryRecentTurnItem,
@@ -122,7 +123,10 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
           COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
           COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
           AVG(duration_ms)::double precision AS avg_latency_ms,
-          AVG(ttft_ms)::double precision AS avg_ttft_ms
+          AVG(ttft_ms)::double precision AS avg_ttft_ms,
+          COUNT(DISTINCT device_id)::bigint AS active_device_count,
+          COUNT(DISTINCT NULLIF(BTRIM(project_key), ''))::bigint AS active_project_count,
+          COUNT(DISTINCT owner_user_id)::bigint AS active_user_count
         FROM ${this.safeRequestsTable}
         WHERE ${requestWhere.sql}
         `,
@@ -182,18 +186,39 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
       avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
       avgTurnDurationMs: toNullableRoundedNumber(turnDurationRow.avg_turn_duration_ms),
+      activeDeviceCount: toSafeNumber(row.active_device_count),
+      activeProjectCount: toSafeNumber(row.active_project_count),
+      activeUserCount: toSafeNumber(row.active_user_count),
     }
   }
 
   async queryTimeSeries(query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
     const connection = db.connection(this.config.connection)
     const bucketSeconds = BUCKET_INTERVAL_SECONDS[query.bucket]
+    const tzOffsetSeconds = normalizeTzOffsetSeconds(query.tzOffsetMinutes)
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
+
+    const bucketExpr =
+      tzOffsetSeconds === 0
+        ? 'to_timestamp(floor(extract(epoch from occurred_at) / ?) * ?)'
+        : 'to_timestamp(floor((extract(epoch from occurred_at) + ?) / ?) * ? - ?)'
+    const bucketBindings =
+      tzOffsetSeconds === 0
+        ? [bucketSeconds, bucketSeconds]
+        : [tzOffsetSeconds, bucketSeconds, bucketSeconds, tzOffsetSeconds]
+
+    const groupBy = query.groupBy ?? []
+    const dimSelectItems = groupBy.map((dim, idx) => `${getDimensionExpression(dim)} AS dim_${idx}`)
+    const dimSelectClause =
+      dimSelectItems.length > 0 ? `,\n        ${dimSelectItems.join(',\n        ')}` : ''
+    const groupByIndices = Array.from({ length: 1 + groupBy.length }, (_, idx) => String(idx + 1))
+    const groupByClause = groupByIndices.join(', ')
+    const orderByClause = groupByIndices.map((idx) => `${idx} ASC`).join(', ')
 
     const result = await connection.rawQuery(
       `
       SELECT
-        to_timestamp(floor(extract(epoch from occurred_at) / ?) * ?) AS bucket_start,
+        ${bucketExpr} AS bucket_start${dimSelectClause},
         COUNT(*)::bigint AS request_count,
         COUNT(DISTINCT concat_ws(':', device_id::text, session_id, turn_id))::bigint AS turn_count,
         COUNT(*) FILTER (WHERE status <> 'ok')::bigint AS error_count,
@@ -207,17 +232,55 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         AVG(ttft_ms)::double precision AS avg_ttft_ms
       FROM ${this.safeRequestsTable}
       WHERE ${requestWhere.sql}
-      GROUP BY 1
-      ORDER BY 1 ASC
+      GROUP BY ${groupByClause}
+      ORDER BY ${orderByClause}
       `,
-      [bucketSeconds, bucketSeconds, ...requestWhere.bindings]
+      [...bucketBindings, ...requestWhere.bindings]
     )
 
-    return ((result.rows ?? []) as Array<Record<string, unknown>>).map((row) => {
+    const rows = (result.rows ?? []) as Array<Record<string, unknown>>
+    const ttlByPointKey = new Map<string, Record<string, number>>()
+
+    if (rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)) {
+      const ttlResult = await connection.rawQuery(
+        `
+        SELECT
+          ${bucketExpr} AS bucket_start${dimSelectClause},
+          kv.key AS ttl_key,
+          COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
+        FROM ${this.safeRequestsTable}
+        CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
+        WHERE ${requestWhere.sql}
+        GROUP BY ${groupByClause}, kv.key
+        ORDER BY ${orderByClause}, kv.key ASC
+        `,
+        [...bucketBindings, ...requestWhere.bindings]
+      )
+
+      for (const ttlRow of (ttlResult.rows ?? []) as Array<Record<string, unknown>>) {
+        const ttlKey = String(ttlRow.ttl_key ?? '')
+        const tokens = toSafeNumber(ttlRow.tokens)
+        if (!ttlKey || tokens <= 0) {
+          continue
+        }
+        const pointKey = buildTimeSeriesPointKey(ttlRow, groupBy.length)
+        const bucket = ttlByPointKey.get(pointKey) ?? {}
+        bucket[ttlKey] = tokens
+        ttlByPointKey.set(pointKey, bucket)
+      }
+    }
+
+    return rows.map((row) => {
       const requestCount = toSafeNumber(row.request_count)
+      const dimensions: Partial<Record<TelemetryDimension, string>> = {}
+      for (const [idx, dim] of groupBy.entries()) {
+        dimensions[dim] = String(row[`dim_${idx}`] ?? '')
+      }
+      const cacheWriteByTtl = ttlByPointKey.get(buildTimeSeriesPointKey(row, groupBy.length))
+
       return {
         bucketStart: toIsoString(row.bucket_start),
-        dimensions: {},
+        dimensions,
         eventCount: requestCount,
         requestCount,
         turnCount: toSafeNumber(row.turn_count),
@@ -226,6 +289,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         outputTokens: toSafeNumber(row.output_tokens),
         cacheReadTokens: toSafeNumber(row.cache_read_tokens),
         cacheWriteTokens: toSafeNumber(row.cache_write_tokens),
+        ...(cacheWriteByTtl ? { cacheWriteByTtl } : {}),
         reasoningTokens: toSafeNumber(row.reasoning_tokens),
         totalTokens: toSafeNumber(row.total_tokens),
         totalCostUsd: 0,
@@ -238,13 +302,23 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
   async queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
     const connection = db.connection(this.config.connection)
     const dimExpr = getDimensionExpression(query.dimension)
-    const limit = Math.max(1, Math.min(100, query.limit ?? DEFAULT_BREAKDOWN_LIMIT))
+    const secExpr = query.secondaryDimension
+      ? getDimensionExpression(query.secondaryDimension)
+      : null
+    const maxLimit = secExpr ? 1000 : 100
+    const limit = Math.max(1, Math.min(maxLimit, query.limit ?? DEFAULT_BREAKDOWN_LIMIT))
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
+
+    const secondarySelect = secExpr ? `,\n        ${secExpr} AS secondary_key` : ''
+    const groupByClause = secExpr ? '1, 2' : '1'
+    const orderByClause = secExpr
+      ? 'total_tokens DESC, dim_key ASC, secondary_key ASC'
+      : 'total_tokens DESC, dim_key ASC'
 
     const result = await connection.rawQuery(
       `
       SELECT
-        ${dimExpr} AS dim_key,
+        ${dimExpr} AS dim_key${secondarySelect},
         COUNT(*)::bigint AS request_count,
         COUNT(DISTINCT concat_ws(':', device_id::text, session_id, turn_id))::bigint AS turn_count,
         COUNT(*) FILTER (WHERE status <> 'ok')::bigint AS error_count,
@@ -258,8 +332,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         AVG(ttft_ms)::double precision AS avg_ttft_ms
       FROM ${this.safeRequestsTable}
       WHERE ${requestWhere.sql}
-      GROUP BY 1
-      ORDER BY total_tokens DESC, dim_key ASC
+      GROUP BY ${groupByClause}
+      ORDER BY ${orderByClause}
       LIMIT ?
       `,
       [...requestWhere.bindings, limit]
@@ -270,42 +344,52 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       return []
     }
 
-    const keys = rows.map((row) => String(row.dim_key ?? ''))
-    const keyPlaceholders = keys.map(() => '?').join(', ')
+    const ttlByRowKey = new Map<string, Record<string, number>>()
 
-    const ttlResult = await connection.rawQuery(
-      `
-      SELECT
-        ${dimExpr} AS dim_key,
-        kv.key AS ttl_key,
-        COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
-      FROM ${this.safeRequestsTable}
-      CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
-      WHERE ${requestWhere.sql}
-        AND (${dimExpr}) IN (${keyPlaceholders})
-      GROUP BY 1, kv.key
-      ORDER BY 1 ASC, kv.key ASC
-      `,
-      [...requestWhere.bindings, ...keys]
-    )
+    if (rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)) {
+      const uniqueDimKeys = Array.from(new Set(rows.map((row) => String(row.dim_key ?? ''))))
+      const keyPlaceholders = uniqueDimKeys.map(() => '?').join(', ')
+      const ttlGroupBy = secExpr ? '1, 2, kv.key' : '1, kv.key'
+      const ttlOrderBy = secExpr ? '1 ASC, 2 ASC, kv.key ASC' : '1 ASC, kv.key ASC'
 
-    const ttlByDimKey = new Map<string, Record<string, number>>()
-    for (const ttlRow of (ttlResult.rows ?? []) as Array<Record<string, unknown>>) {
-      const dimKey = String(ttlRow.dim_key ?? '')
-      const ttlKey = String(ttlRow.ttl_key ?? '')
-      const tokens = toSafeNumber(ttlRow.tokens)
-      if (!ttlKey || tokens <= 0) {
-        continue
+      const ttlResult = await connection.rawQuery(
+        `
+        SELECT
+          ${dimExpr} AS dim_key${secondarySelect},
+          kv.key AS ttl_key,
+          COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
+        FROM ${this.safeRequestsTable}
+        CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
+        WHERE ${requestWhere.sql}
+          AND (${dimExpr}) IN (${keyPlaceholders})
+        GROUP BY ${ttlGroupBy}
+        ORDER BY ${ttlOrderBy}
+        `,
+        [...requestWhere.bindings, ...uniqueDimKeys]
+      )
+
+      for (const ttlRow of (ttlResult.rows ?? []) as Array<Record<string, unknown>>) {
+        const dimKey = String(ttlRow.dim_key ?? '')
+        const secKey = secExpr ? String(ttlRow.secondary_key ?? '') : ''
+        const rowKey = secExpr ? `${dimKey}\u0000${secKey}` : dimKey
+        const ttlKey = String(ttlRow.ttl_key ?? '')
+        const tokens = toSafeNumber(ttlRow.tokens)
+        if (!ttlKey || tokens <= 0) {
+          continue
+        }
+        const bucket = ttlByRowKey.get(rowKey) ?? {}
+        bucket[ttlKey] = tokens
+        ttlByRowKey.set(rowKey, bucket)
       }
-      const bucket = ttlByDimKey.get(dimKey) ?? {}
-      bucket[ttlKey] = tokens
-      ttlByDimKey.set(dimKey, bucket)
     }
 
     return rows.map((row) => {
       const key = String(row.dim_key ?? '')
+      const secondaryKey = secExpr ? String(row.secondary_key ?? '') : undefined
+      const rowKey = secExpr ? `${key}\u0000${secondaryKey ?? ''}` : key
       return {
         key,
+        ...(secondaryKey !== undefined ? { secondaryKey } : {}),
         requestCount: toSafeNumber(row.request_count),
         turnCount: toSafeNumber(row.turn_count),
         errorCount: toSafeNumber(row.error_count),
@@ -313,7 +397,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         outputTokens: toSafeNumber(row.output_tokens),
         cacheReadTokens: toSafeNumber(row.cache_read_tokens),
         cacheWriteTokens: toSafeNumber(row.cache_write_tokens),
-        cacheWriteByTtl: ttlByDimKey.get(key) ?? {},
+        cacheWriteByTtl: ttlByRowKey.get(rowKey) ?? {},
         reasoningTokens: toSafeNumber(row.reasoning_tokens),
         totalTokens: toSafeNumber(row.total_tokens),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
@@ -594,4 +678,27 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       tags: request.tags ? JSON.stringify(request.tags) : null,
     }
   }
+}
+
+const MIN_TZ_OFFSET_SECONDS = -43_200
+const MAX_TZ_OFFSET_SECONDS = 50_400
+
+function normalizeTzOffsetSeconds(tzOffsetMinutes: number | undefined): number {
+  if (typeof tzOffsetMinutes !== 'number' || !Number.isFinite(tzOffsetMinutes)) {
+    return 0
+  }
+  const seconds = Math.trunc(tzOffsetMinutes * 60)
+  return Math.max(MIN_TZ_OFFSET_SECONDS, Math.min(MAX_TZ_OFFSET_SECONDS, seconds))
+}
+
+function buildTimeSeriesPointKey(row: Record<string, unknown>, dimCount: number): string {
+  const bucketIso = toIsoString(row.bucket_start)
+  if (dimCount === 0) {
+    return bucketIso
+  }
+  const parts: string[] = [bucketIso]
+  for (let idx = 0; idx < dimCount; idx++) {
+    parts.push(String(row[`dim_${idx}`] ?? ''))
+  }
+  return parts.join('\u0000')
 }

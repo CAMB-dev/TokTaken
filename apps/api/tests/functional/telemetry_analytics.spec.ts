@@ -4,7 +4,12 @@ import db from '@adonisjs/lucid/services/db'
 import { test } from '@japa/runner'
 import type {
   OrganizationAnalyticsDashboardResponse,
+  OrganizationOverviewDashboardResponse,
+  OverviewRankingsResponse,
+  OverviewRealtimeResponse,
+  OverviewTrendResponse,
   PersonalAnalyticsDashboardResponse,
+  PersonalOverviewDashboardResponse,
   TelemetryTurnIngestInput,
 } from '@toktaken/shared'
 import Device from '#models/device'
@@ -801,6 +806,1407 @@ test.group(
       personalRes.assertStatus(200)
       const personal = unwrapData<PersonalAnalyticsDashboardResponse>(personalRes.body())
       assert.equal(personal.summary.totalTokens, 10000)
+    })
+  }
+)
+
+test.group(
+  'GET /api/v1/analytics/overview/{personal,organizations/:id} (Today + Yesterday same-time)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const HOUR_MS = 60 * 60 * 1000
+    let owner: User
+    let member: User
+    let outsider: User
+    let orgId: number
+    let ownerDevice1Id: string
+    let ownerDevice1Key: string
+    let ownerDevice2Id: string
+    let ownerDevice2Key: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Overview Owner ${suffix}`,
+        email: `overview-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `overview-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Overview Member ${suffix}`,
+        email: `overview-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `overview-member-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Overview Outsider ${suffix}`,
+        email: `overview-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `overview-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Overview Org ${suffix}`,
+        slug: `overview-org-${suffix}`,
+      })
+      orgId = created.organization.id
+
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const d1 = await deviceService.createDevice(owner.id, { name: 'MacBook Pro', kind: 'mac' })
+      ownerDevice1Id = d1.device.id
+      ownerDevice1Key = d1.deviceKey
+
+      const d2 = await deviceService.createDevice(owner.id, { name: 'Dev Server', kind: 'server' })
+      ownerDevice2Id = d2.device.id
+      ownerDevice2Key = d2.deviceKey
+
+      const dm = await deviceService.createDevice(member.id, {
+        name: 'Member Laptop',
+        kind: 'mac',
+      })
+      memberDeviceId = dm.device.id
+      memberDeviceKey = dm.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDevice1Id, ownerDevice2Id, memberDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, outsider]) {
+        if (user) {
+          await user.delete()
+        }
+      }
+    })
+
+    test('computes today 5-part split, USD estimate, turn duration, active counts, and strict yesterday same-time cutoff', async ({
+      client,
+      assert,
+    }) => {
+      // Pick a tzOffsetMinutes where local time right now is ~12:00 noon so both
+      // "2h earlier today" and "3h later yesterday (after cutoff)" stay cleanly on their respective days.
+      const nowMs = Date.now()
+      const utcMinutesOfDay = Math.floor((nowMs % DAY_MS) / 60_000)
+      let tzOffsetMinutes = 720 - utcMinutesOfDay
+      if (tzOffsetMinutes < -720) {
+        tzOffsetMinutes += 1440
+      }
+
+      const todayT1Start = new Date(nowMs - 2 * HOUR_MS).toISOString()
+      const todayT1End = new Date(nowMs - 2 * HOUR_MS + 6000).toISOString()
+      const todayT2Start = new Date(nowMs - HOUR_MS).toISOString()
+      const todayT2End = new Date(nowMs - HOUR_MS + 4000).toISOString()
+
+      const yestBeforeStart = new Date(nowMs - DAY_MS - 2 * HOUR_MS).toISOString()
+      const yestBeforeEnd = new Date(nowMs - DAY_MS - 2 * HOUR_MS + 5000).toISOString()
+      // Yesterday AFTER current time-of-day (~15:00 local vs ~12:00 now) -> MUST be excluded from yesterdaySameTime!
+      const yestAfterStart = new Date(nowMs - DAY_MS + 3 * HOUR_MS).toISOString()
+      const yestAfterEnd = new Date(nowMs - DAY_MS + 3 * HOUR_MS + 5000).toISOString()
+
+      // Owner Today Turn 1 on Device 1 (project: toktaken, claude-sonnet-4-6)
+      // input=100k, output=40k (reasoning=15k -> normalOutput=25k), cacheRead=200k, cacheWrite=60k (300s)
+      // total = 400k; cost = 0.1*3 + 0.04*15 + 0.2*0.3 + 0.06*3.75 = 0.3 + 0.6 + 0.06 + 0.225 = $1.185
+      const r1 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice1Key}`)
+        .json({
+          sessionId: `ov-s1-${suffix}`,
+          turnId: `ov-t1-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'toktaken',
+          status: 'completed',
+          startedAt: todayT1Start,
+          endedAt: todayT1End,
+          durationMs: 6000,
+          requests: [
+            {
+              requestId: 'ov-req-1',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: todayT1Start,
+              durationMs: 6000,
+              usage: {
+                inputTokens: 100_000,
+                outputTokens: 40_000,
+                cacheReadTokens: 200_000,
+                cacheWriteTiers: [{ ttlSeconds: 300, tokens: 60_000 }],
+                reasoningTokens: 15_000,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r1.assertStatus(201)
+
+      // Owner Today Turn 2 on Device 2 (project: agent-runtime, claude-sonnet-4-6)
+      // input=100k, output=20k (reasoning=5k -> normalOutput=15k), cacheRead=80k, cacheWrite=0
+      // total = 200k; cost = 0.1*3 + 0.02*15 + 0.08*0.3 = 0.3 + 0.3 + 0.024 = $0.624
+      // Owner Today combined: total=600k, cost=$1.809, turns=2, requests=2, avgTurnDuration=5000ms, devices=2, projects=2
+      const r2 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice2Key}`)
+        .json({
+          sessionId: `ov-s2-${suffix}`,
+          turnId: `ov-t2-${suffix}`,
+          harness: 'antigravity',
+          projectKey: 'agent-runtime',
+          status: 'completed',
+          startedAt: todayT2Start,
+          endedAt: todayT2End,
+          durationMs: 4000,
+          requests: [
+            {
+              requestId: 'ov-req-2',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: todayT2Start,
+              durationMs: 4000,
+              usage: {
+                inputTokens: 100_000,
+                outputTokens: 20_000,
+                cacheReadTokens: 80_000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 5_000,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r2.assertStatus(201)
+
+      // Owner Yesterday BEFORE cutoff: 300k total (so today 600k -> +100% = +1.0)
+      const r3 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice1Key}`)
+        .json({
+          sessionId: `ov-s3-${suffix}`,
+          turnId: `ov-t3-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'toktaken',
+          status: 'completed',
+          startedAt: yestBeforeStart,
+          endedAt: yestBeforeEnd,
+          durationMs: 5000,
+          requests: [
+            {
+              requestId: 'ov-req-3',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: yestBeforeStart,
+              durationMs: 5000,
+              usage: {
+                inputTokens: 100_000,
+                outputTokens: 20_000,
+                cacheReadTokens: 180_000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r3.assertStatus(201)
+
+      // Owner Yesterday AFTER cutoff (1,000,000 tokens — MUST NOT be counted in yesterdaySameTime!)
+      const r4 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice1Key}`)
+        .json({
+          sessionId: `ov-s4-${suffix}`,
+          turnId: `ov-t4-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'after-cutoff-proj',
+          status: 'completed',
+          startedAt: yestAfterStart,
+          endedAt: yestAfterEnd,
+          durationMs: 9000,
+          requests: [
+            {
+              requestId: 'ov-req-4',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: yestAfterStart,
+              durationMs: 9000,
+              usage: {
+                inputTokens: 500_000,
+                outputTokens: 100_000,
+                cacheReadTokens: 400_000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r4.assertStatus(201)
+
+      // Member Today Turn on project 'billing-engine' (100k tokens)
+      const r5 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${memberDeviceKey}`)
+        .json({
+          sessionId: `ov-sm-${suffix}`,
+          turnId: `ov-tm-${suffix}`,
+          harness: 'codex',
+          projectKey: 'billing-engine',
+          status: 'completed',
+          startedAt: todayT2Start,
+          endedAt: todayT2End,
+          durationMs: 2000,
+          requests: [
+            {
+              requestId: 'ov-req-m1',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              status: 'ok',
+              startedAt: todayT2Start,
+              durationMs: 2000,
+              usage: {
+                inputTokens: 40_000,
+                outputTokens: 10_000,
+                cacheReadTokens: 50_000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 2_000,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r5.assertStatus(201)
+
+      // 1. Personal Overview for Owner
+      const personalRes = await client
+        .get('/api/v1/analytics/overview/personal')
+        .qs({ tzOffsetMinutes })
+        .loginAs(owner)
+      personalRes.assertStatus(200)
+
+      const personal = unwrapData<PersonalOverviewDashboardResponse>(personalRes.body())
+      assert.equal(personal.tzOffsetMinutes, tzOffsetMinutes)
+      assert.equal(personal.registeredDeviceCount, 2)
+      assert.equal(personal.today.totalTokens, 600_000)
+      assert.equal(personal.today.inputTokens, 200_000)
+      assert.equal(personal.today.normalOutputTokens, 40_000) // 60k output - 20k reasoning
+      assert.equal(personal.today.reasoningTokens, 20_000)
+      assert.equal(personal.today.cacheReadTokens, 280_000)
+      assert.equal(personal.today.cacheWriteTokens, 60_000)
+      // 5 mutually exclusive segments sum strictly to totalTokens
+      assert.equal(
+        personal.today.inputTokens +
+          personal.today.normalOutputTokens +
+          personal.today.reasoningTokens +
+          personal.today.cacheReadTokens +
+          personal.today.cacheWriteTokens,
+        personal.today.totalTokens
+      )
+      assert.closeTo(personal.today.estimatedCostUsd, 1.809, 1e-4)
+      assert.equal(personal.today.turnCount, 2)
+      assert.equal(personal.today.requestCount, 2)
+      assert.equal(personal.today.avgTurnDurationMs, 5000)
+      assert.equal(personal.today.activeDeviceCount, 2)
+      assert.equal(personal.today.activeProjectCount, 2)
+
+      // Yesterday same-time excludes the 1,000,000-token turn that occurred AFTER current time-of-day!
+      assert.equal(personal.yesterdaySameTime.totalTokens, 300_000)
+      assert.equal(personal.yesterdaySameTime.turnCount, 1)
+      assert.equal(personal.yesterdaySameTime.requestCount, 1)
+      assert.equal(personal.comparison.totalTokensDeltaRate, 1) // (600k - 300k) / 300k = +100%
+      assert.equal(personal.comparison.turnCountDeltaRate, 1) // (2 - 1) / 1 = +100%
+
+      // 7-day trend includes 7 local calendar days: today matches today's KPIs, yesterday includes full day (300k + 1M)
+      assert.lengthOf(personal.last7d.days, 7)
+      assert.equal(personal.last7d.days[6]?.totalTokens, 600_000)
+      assert.closeTo(personal.last7d.days[6]?.estimatedCostUsd ?? 0, 1.809, 1e-4)
+      assert.equal(personal.last7d.days[6]?.turnCount, 2)
+      assert.equal(personal.last7d.days[6]?.requestCount, 2)
+      assert.equal(personal.last7d.days[5]?.totalTokens, 1_300_000)
+      assert.closeTo(personal.last7d.days[5]?.estimatedCostUsd ?? 0, 3.774, 1e-4)
+      assert.equal(personal.last7d.totals.totalTokens, 1_900_000)
+      assert.closeTo(personal.last7d.totals.estimatedCostUsd, 5.583, 1e-4)
+      assert.equal(personal.last7d.totals.turnCount, 4)
+      assert.equal(personal.last7d.totals.requestCount, 4)
+      assert.equal(personal.last7d.previousTotals.totalTokens, 0)
+      assert.isNull(personal.last7d.comparison.totalTokensDeltaRate)
+
+      // Member has zero yesterday turns -> comparison rates MUST be null (no division by zero)
+      const memberPersonalRes = await client
+        .get('/api/v1/analytics/overview/personal')
+        .qs({ tzOffsetMinutes })
+        .loginAs(member)
+      memberPersonalRes.assertStatus(200)
+      const memberPersonal = unwrapData<PersonalOverviewDashboardResponse>(memberPersonalRes.body())
+      assert.equal(memberPersonal.today.totalTokens, 100_000)
+      assert.isNull(memberPersonal.comparison.totalTokensDeltaRate)
+      assert.isNull(memberPersonal.comparison.estimatedCostDeltaRate)
+
+      // 2. Organization Overview aggregates Owner + Member, hides device counts, rejects outsider
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes })
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
+
+      const orgRes = await client
+        .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes })
+        .loginAs(member)
+      orgRes.assertStatus(200)
+
+      const org = unwrapData<OrganizationOverviewDashboardResponse>(orgRes.body())
+      assert.equal(org.organization.id, orgId)
+      assert.equal(org.organization.memberCount, 2)
+      assert.equal(org.today.totalTokens, 700_000) // 600k owner + 100k member
+      assert.equal(org.today.turnCount, 3)
+      assert.equal(org.today.requestCount, 3)
+      assert.equal(org.today.activeMemberCount, 2)
+      assert.equal(org.today.activeProjectCount, 3) // toktaken, agent-runtime, billing-engine
+      assert.equal(org.today.avgTurnDurationMs, 4000) // (6000 + 4000 + 2000) / 3
+      assert.equal(org.yesterdaySameTime.totalTokens, 300_000)
+      assert.lengthOf(org.last7d.days, 7)
+      assert.equal(org.last7d.days[6]?.totalTokens, 700_000)
+      assert.equal(org.last7d.totals.totalTokens, 2_000_000)
+      assert.isUndefined((org.today as unknown as Record<string, unknown>).activeDeviceCount)
+      assert.isUndefined((org as unknown as Record<string, unknown>).registeredDeviceCount)
+    })
+  }
+)
+
+test.group(
+  'Overview 7-day trend (last7d) & Realtime 30-minute endpoints (PostgreSQL functional)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    const MINUTE_MS = 60_000
+    const HOUR_MS = 60 * 60 * 1000
+    const DAY_MS = 24 * 60 * 60 * 1000
+    let owner: User
+    let member: User
+    let outsider: User
+    let orgId: number
+    let ownerDeviceId: string
+    let ownerDeviceKey: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+    let outsiderDeviceId: string
+    let outsiderDeviceKey: string
+
+    function formatUtcDateLabel(epochMs: number, tzOffsetMinutes: number): string {
+      const shifted = new Date(epochMs + tzOffsetMinutes * 60_000)
+      const y = shifted.getUTCFullYear()
+      const m = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+      const d = String(shifted.getUTCDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Trend Owner ${suffix}`,
+        email: `trend-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Trend Member ${suffix}`,
+        email: `trend-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-member-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Trend Outsider ${suffix}`,
+        email: `trend-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Trend Org ${suffix}`,
+        slug: `trend-org-${suffix}`,
+      })
+      orgId = created.organization.id
+
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const dOwner = await deviceService.createDevice(owner.id, {
+        name: 'Trend Owner Mac',
+        kind: 'mac',
+      })
+      ownerDeviceId = dOwner.device.id
+      ownerDeviceKey = dOwner.deviceKey
+
+      const dMember = await deviceService.createDevice(member.id, {
+        name: 'Trend Member Linux',
+        kind: 'desktop',
+      })
+      memberDeviceId = dMember.device.id
+      memberDeviceKey = dMember.deviceKey
+
+      const dOutsider = await deviceService.createDevice(outsider.id, {
+        name: 'Trend Outsider Box',
+        kind: 'server',
+      })
+      outsiderDeviceId = dOutsider.device.id
+      outsiderDeviceKey = dOutsider.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDeviceId, memberDeviceId, outsiderDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, outsider]) {
+        if (user) {
+          await user.delete()
+        }
+      }
+    })
+
+    test('last7d aligns days to local tzOffsetMinutes, avoids multi-model turn double-counting, and compares against previous 7d window', async ({
+      client,
+      assert,
+    }) => {
+      const tzPlus8 = 480
+      const offsetMs = tzPlus8 * 60_000
+      const nowMs = Date.now()
+      const todayStartPlus8Ms = Math.floor((nowMs + offsetMs) / DAY_MS) * DAY_MS - offsetMs
+
+      // Event at 02:00 local UTC+8 (18:00 UTC on previous UTC date) 3 days ago:
+      // 1 turn with 2 DIFFERENT models (claude-sonnet-4-6 + claude-opus-4-6) + 1h cacheWrite tier
+      const multiModelDayStartMs = todayStartPlus8Ms - 3 * DAY_MS
+      const multiModelAt = new Date(multiModelDayStartMs + 2 * HOUR_MS).toISOString()
+      const multiModelEnd = new Date(multiModelDayStartMs + 2 * HOUR_MS + 5000).toISOString()
+
+      const rMulti = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `tr-s-multi-${suffix}`,
+          turnId: `tr-t-multi-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'toktaken',
+          status: 'completed',
+          startedAt: multiModelAt,
+          endedAt: multiModelEnd,
+          durationMs: 5000,
+          requests: [
+            {
+              requestId: 'tr-req-sonnet',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: multiModelAt,
+              durationMs: 3000,
+              usage: {
+                inputTokens: 100_000,
+                outputTokens: 20_000,
+                cacheReadTokens: 100_000,
+                cacheWriteTiers: [{ ttlSeconds: 3600, tokens: 50_000 }],
+                reasoningTokens: 5_000,
+              },
+            },
+            {
+              requestId: 'tr-req-opus',
+              sequence: 1,
+              provider: 'anthropic',
+              model: 'claude-opus-4-6',
+              type: 'subagent',
+              status: 'ok',
+              startedAt: new Date(multiModelDayStartMs + 2 * HOUR_MS + 3000).toISOString(),
+              durationMs: 2000,
+              usage: {
+                inputTokens: 40_000,
+                outputTokens: 10_000,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                reasoningTokens: 2_000,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rMulti.assertStatus(201)
+
+      // Event in previous 7-day window (8 days before todayStartPlus8Ms -> inside [today-13d, today-6d))
+      const prev7dAt = new Date(todayStartPlus8Ms - 8 * DAY_MS + 4 * HOUR_MS).toISOString()
+      const prev7dEnd = new Date(todayStartPlus8Ms - 8 * DAY_MS + 4 * HOUR_MS + 2000).toISOString()
+      const rPrev = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `tr-s-prev-${suffix}`,
+          turnId: `tr-t-prev-${suffix}`,
+          harness: 'claude-code',
+          status: 'completed',
+          startedAt: prev7dAt,
+          endedAt: prev7dEnd,
+          durationMs: 2000,
+          requests: [
+            {
+              requestId: 'tr-req-prev',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: prev7dAt,
+              durationMs: 2000,
+              usage: {
+                inputTokens: 100_000,
+                outputTokens: 20_000,
+                cacheReadTokens: 40_000,
+                cacheWriteTokens: 0,
+                reasoningTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rPrev.assertStatus(201)
+
+      // Event older than 14 days (15 days ago -> MUST be excluded from both totals and previousTotals)
+      const ancientAt = new Date(todayStartPlus8Ms - 15 * DAY_MS + 4 * HOUR_MS).toISOString()
+      const rAncient = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `tr-s-old-${suffix}`,
+          turnId: `tr-t-old-${suffix}`,
+          harness: 'claude-code',
+          status: 'completed',
+          startedAt: ancientAt,
+          endedAt: ancientAt,
+          durationMs: 1000,
+          requests: [
+            {
+              requestId: 'tr-req-old',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: ancientAt,
+              durationMs: 1000,
+              usage: {
+                inputTokens: 900_000,
+                outputTokens: 99_000,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rAncient.assertStatus(201)
+
+      // Member event 1 day ago (included in organization overview, excluded from owner personal overview)
+      const memberDayAt = new Date(todayStartPlus8Ms - 1 * DAY_MS + 3 * HOUR_MS).toISOString()
+      const rMember = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${memberDeviceKey}`)
+        .json({
+          sessionId: `tr-s-mem-${suffix}`,
+          turnId: `tr-t-mem-${suffix}`,
+          harness: 'codex',
+          status: 'completed',
+          startedAt: memberDayAt,
+          endedAt: memberDayAt,
+          durationMs: 1000,
+          requests: [
+            {
+              requestId: 'tr-req-mem',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              status: 'ok',
+              startedAt: memberDayAt,
+              durationMs: 1000,
+              usage: {
+                inputTokens: 60_000,
+                outputTokens: 20_000,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rMember.assertStatus(201)
+
+      // Query owner personal overview in UTC+8
+      const resPlus8 = await client
+        .get('/api/v1/analytics/overview/personal')
+        .qs({ tzOffsetMinutes: tzPlus8 })
+        .loginAs(owner)
+      resPlus8.assertStatus(200)
+      const plus8 = unwrapData<PersonalOverviewDashboardResponse>(resPlus8.body())
+
+      assert.lengthOf(plus8.last7d.days, 7)
+      const expectedDatePlus8 = formatUtcDateLabel(multiModelDayStartMs, tzPlus8)
+      const multiDayPoint = plus8.last7d.days.find((d) => d.date === expectedDatePlus8)
+      assert.isDefined(multiDayPoint)
+      assert.equal(multiDayPoint!.bucketStart, new Date(multiModelDayStartMs).toISOString())
+      assert.equal(multiDayPoint!.totalTokens, 320_000)
+      assert.equal(multiDayPoint!.inputTokens, 140_000)
+      assert.equal(multiDayPoint!.normalOutputTokens, 23_000)
+      assert.equal(multiDayPoint!.reasoningTokens, 7_000)
+      assert.equal(multiDayPoint!.cacheReadTokens, 100_000)
+      assert.equal(multiDayPoint!.cacheWriteTokens, 50_000)
+      // Multi-model single turn MUST report turnCount === 1 (zero double-counting!) and requestCount === 2
+      assert.equal(multiDayPoint!.turnCount, 1)
+      assert.equal(multiDayPoint!.requestCount, 2)
+      // Cost: sonnet ($0.93 incl. 1h TTL cache write) + opus ($0.45) = $1.38
+      assert.closeTo(multiDayPoint!.estimatedCostUsd, 1.38, 1e-4)
+
+      assert.equal(plus8.last7d.totals.totalTokens, 320_000)
+      assert.closeTo(plus8.last7d.totals.estimatedCostUsd, 1.38, 1e-4)
+      assert.equal(plus8.last7d.totals.turnCount, 1)
+      assert.equal(plus8.last7d.totals.requestCount, 2)
+
+      assert.equal(plus8.last7d.previousTotals.totalTokens, 160_000)
+      assert.closeTo(plus8.last7d.previousTotals.estimatedCostUsd, 0.612, 1e-4)
+      assert.equal(plus8.last7d.previousTotals.turnCount, 1)
+      assert.equal(plus8.last7d.previousTotals.requestCount, 1)
+
+      assert.equal(plus8.last7d.comparison.totalTokensDeltaRate, 1)
+      assert.closeTo(plus8.last7d.comparison.estimatedCostDeltaRate ?? 0, 1.2549, 1e-4)
+      assert.equal(plus8.last7d.comparison.turnCountDeltaRate, 0)
+      assert.equal(plus8.last7d.comparison.requestCountDeltaRate, 1)
+
+      // Same event queried in UTC-5 lands on the PREVIOUS local calendar date (02:00 UTC+8 = 13:00 prev day UTC-5)
+      const tzMinus5 = -300
+      const resMinus5 = await client
+        .get('/api/v1/analytics/overview/personal')
+        .qs({ tzOffsetMinutes: tzMinus5 })
+        .loginAs(owner)
+      resMinus5.assertStatus(200)
+      const minus5 = unwrapData<PersonalOverviewDashboardResponse>(resMinus5.body())
+      const expectedDateMinus5 = formatUtcDateLabel(multiModelDayStartMs + 2 * HOUR_MS, tzMinus5)
+      assert.notEqual(expectedDateMinus5, expectedDatePlus8)
+      const shiftedDayPoint = minus5.last7d.days.find((d) => d.date === expectedDateMinus5)
+      assert.isDefined(shiftedDayPoint)
+      assert.equal(shiftedDayPoint!.totalTokens, 320_000)
+      assert.equal(shiftedDayPoint!.turnCount, 1)
+
+      // Organization overview last7d aggregates owner + member
+      const orgRes = await client
+        .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes: tzPlus8 })
+        .loginAs(member)
+      orgRes.assertStatus(200)
+      const orgBody = unwrapData<OrganizationOverviewDashboardResponse>(orgRes.body())
+      assert.lengthOf(orgBody.last7d.days, 7)
+      assert.equal(orgBody.last7d.totals.totalTokens, 400_000)
+      assert.equal(orgBody.last7d.totals.turnCount, 2)
+      assert.equal(orgBody.last7d.totals.requestCount, 3)
+    })
+
+    test('GET /api/v1/analytics/realtime/{personal,organizations/:id} returns 30 zero-filled UTC minutes, excludes stale data, and enforces isolation', async ({
+      client,
+      assert,
+    }) => {
+      // Unauthenticated checks
+      const unauthPersonal = await client.get('/api/v1/analytics/realtime/personal')
+      unauthPersonal.assertStatus(401)
+      const unauthOrg = await client.get(`/api/v1/analytics/realtime/organizations/${orgId}`)
+      unauthOrg.assertStatus(401)
+
+      const nowMs = Date.now()
+      const minute5AgoMs = Math.floor((nowMs - 5 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS
+      const minute2AgoMs = Math.floor((nowMs - 2 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS
+      const minute35AgoMs = Math.floor((nowMs - 35 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS
+
+      // Owner multi-model turn 5 minutes ago:
+      // sonnet: 50k in + 10k out = 60k ($0.15 + $0.15 = $0.30)
+      // opus: 20k in + 4k out = 24k ($0.10 + $0.10 = $0.20)
+      // combined: 84k tokens, $0.50, 1 turn (NOT 2), 2 requests
+      const ownerRecentStart = new Date(minute5AgoMs + 10_000).toISOString()
+      const ownerRecentEnd = new Date(minute5AgoMs + 15_000).toISOString()
+      const rOwnerRecent = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `rt-s-owner-${suffix}`,
+          turnId: `rt-t-owner-${suffix}`,
+          harness: 'claude-code',
+          projectKey: 'toktaken-core',
+          status: 'completed',
+          startedAt: ownerRecentStart,
+          endedAt: ownerRecentEnd,
+          durationMs: 5000,
+          requests: [
+            {
+              requestId: 'rt-req-owner-1',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: ownerRecentStart,
+              durationMs: 2000,
+              usage: { inputTokens: 50_000, outputTokens: 10_000 },
+            },
+            {
+              requestId: 'rt-req-owner-2',
+              sequence: 1,
+              provider: 'anthropic',
+              model: 'claude-opus-4-6',
+              type: 'subagent',
+              status: 'ok',
+              startedAt: new Date(minute5AgoMs + 12_000).toISOString(),
+              durationMs: 3000,
+              usage: { inputTokens: 20_000, outputTokens: 4_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rOwnerRecent.assertStatus(201)
+
+      // Owner stale turn 35 minutes ago (MUST be excluded from 30m window!)
+      const ownerStaleAt = new Date(minute35AgoMs + 10_000).toISOString()
+      const rOwnerStale = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDeviceKey}`)
+        .json({
+          sessionId: `rt-s-stale-${suffix}`,
+          turnId: `rt-t-stale-${suffix}`,
+          harness: 'claude-code',
+          status: 'completed',
+          startedAt: ownerStaleAt,
+          endedAt: ownerStaleAt,
+          durationMs: 1000,
+          requests: [
+            {
+              requestId: 'rt-req-stale',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: ownerStaleAt,
+              durationMs: 1000,
+              usage: { inputTokens: 400_000, outputTokens: 100_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rOwnerStale.assertStatus(201)
+
+      // Member turn 2 minutes ago: gpt-5.2-codex 100k in + 20k out = 120k ($0.175 + $0.28 = $0.455)
+      const memberRecentAt = new Date(minute2AgoMs + 10_000).toISOString()
+      const rMemberRecent = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${memberDeviceKey}`)
+        .json({
+          sessionId: `rt-s-mem-${suffix}`,
+          turnId: `rt-t-mem-${suffix}`,
+          harness: 'codex',
+          projectKey: 'agent-sdk',
+          status: 'completed',
+          startedAt: memberRecentAt,
+          endedAt: memberRecentAt,
+          durationMs: 1000,
+          requests: [
+            {
+              requestId: 'rt-req-mem',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              status: 'ok',
+              startedAt: memberRecentAt,
+              durationMs: 1000,
+              usage: { inputTokens: 100_000, outputTokens: 20_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rMemberRecent.assertStatus(201)
+
+      // Outsider turn 2 minutes ago (700k tokens — MUST NOT leak to owner or org!)
+      const outsiderRecentAt = new Date(minute2AgoMs + 15_000).toISOString()
+      const rOutsiderRecent = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${outsiderDeviceKey}`)
+        .json({
+          sessionId: `rt-s-out-${suffix}`,
+          turnId: `rt-t-out-${suffix}`,
+          harness: 'codex',
+          status: 'completed',
+          startedAt: outsiderRecentAt,
+          endedAt: outsiderRecentAt,
+          durationMs: 1000,
+          requests: [
+            {
+              requestId: 'rt-req-out',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-5.2-codex',
+              type: 'main',
+              status: 'ok',
+              startedAt: outsiderRecentAt,
+              durationMs: 1000,
+              usage: { inputTokens: 600_000, outputTokens: 100_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      rOutsiderRecent.assertStatus(201)
+
+      // 1. Personal realtime for owner
+      const personalRes = await client.get('/api/v1/analytics/realtime/personal').loginAs(owner)
+      personalRes.assertStatus(200)
+      const personal = unwrapData<OverviewRealtimeResponse>(personalRes.body())
+
+      assert.equal(personal.windowMinutes, 30)
+      assert.lengthOf(personal.points, 30)
+      for (let i = 1; i < personal.points.length; i++) {
+        assert.equal(
+          Date.parse(personal.points[i]!.bucketStart) -
+            Date.parse(personal.points[i - 1]!.bucketStart),
+          MINUTE_MS
+        )
+      }
+
+      const ownerBucketIso = new Date(minute5AgoMs).toISOString()
+      const ownerBucket = personal.points.find((p) => p.bucketStart === ownerBucketIso)
+      assert.isDefined(ownerBucket)
+      assert.equal(ownerBucket!.totalTokens, 84_000)
+      assert.closeTo(ownerBucket!.estimatedCostUsd, 0.5, 1e-4)
+      assert.equal(ownerBucket!.turnCount, 1)
+      assert.equal(ownerBucket!.requestCount, 2)
+
+      // All other 29 minute buckets are zero-filled
+      const nonZeroPersonal = personal.points.filter((p) => p.totalTokens > 0)
+      assert.lengthOf(nonZeroPersonal, 1)
+
+      assert.equal(personal.totals.totalTokens, 84_000)
+      assert.closeTo(personal.totals.estimatedCostUsd, 0.5, 1e-4)
+      assert.equal(personal.totals.turnCount, 1)
+      assert.equal(personal.totals.requestCount, 2)
+
+      // Personal realtime rankings include devices + projects (no members)
+      assert.isDefined(personal.rankings.devices)
+      assert.isUndefined(personal.rankings.members)
+      assert.lengthOf(personal.rankings.devices!, 1)
+      assert.equal(personal.rankings.devices![0]!.key, ownerDeviceId)
+      assert.equal(personal.rankings.devices![0]!.latestTokens, 84_000)
+      assert.equal(personal.rankings.devices![0]!.medianTokens, 84_000)
+      assert.equal(personal.rankings.devices![0]!.maxTokens, 84_000)
+      assert.closeTo(personal.rankings.devices![0]!.latestCostUsd, 0.5, 1e-4)
+      assert.lengthOf(personal.rankings.projects, 1)
+      assert.equal(personal.rankings.projects[0]!.key, 'toktaken-core')
+      assert.equal(personal.rankings.projects[0]!.latestTokens, 84_000)
+
+      // 2. Organization realtime rejects non-member with 404
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/realtime/organizations/${orgId}`)
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
+
+      // 3. Organization realtime aggregates owner + member and excludes outsider & stale turns
+      const orgRes = await client
+        .get(`/api/v1/analytics/realtime/organizations/${orgId}`)
+        .loginAs(member)
+      orgRes.assertStatus(200)
+      const orgRealtime = unwrapData<OverviewRealtimeResponse>(orgRes.body())
+
+      assert.equal(orgRealtime.windowMinutes, 30)
+      assert.lengthOf(orgRealtime.points, 30)
+
+      const orgOwnerBucket = orgRealtime.points.find((p) => p.bucketStart === ownerBucketIso)
+      assert.isDefined(orgOwnerBucket)
+      assert.equal(orgOwnerBucket!.totalTokens, 84_000)
+      assert.closeTo(orgOwnerBucket!.estimatedCostUsd, 0.5, 1e-4)
+
+      const memberBucketIso = new Date(minute2AgoMs).toISOString()
+      const orgMemberBucket = orgRealtime.points.find((p) => p.bucketStart === memberBucketIso)
+      assert.isDefined(orgMemberBucket)
+      assert.equal(orgMemberBucket!.totalTokens, 120_000)
+      assert.closeTo(orgMemberBucket!.estimatedCostUsd, 0.455, 1e-4)
+      assert.equal(orgMemberBucket!.turnCount, 1)
+      assert.equal(orgMemberBucket!.requestCount, 1)
+
+      assert.equal(orgRealtime.totals.totalTokens, 204_000)
+      assert.closeTo(orgRealtime.totals.estimatedCostUsd, 0.955, 1e-4)
+      assert.equal(orgRealtime.totals.turnCount, 2)
+      assert.equal(orgRealtime.totals.requestCount, 3)
+
+      // Organization realtime rankings include members + projects and NEVER expose private devices
+      assert.isUndefined(orgRealtime.rankings.devices)
+      assert.isDefined(orgRealtime.rankings.members)
+      assert.lengthOf(orgRealtime.rankings.members!, 2)
+      assert.equal(orgRealtime.rankings.members![0]!.key, String(member.id))
+      assert.equal(orgRealtime.rankings.members![0]!.latestTokens, 120_000)
+      assert.equal(orgRealtime.rankings.members![1]!.key, String(owner.id))
+      assert.equal(orgRealtime.rankings.members![1]!.latestTokens, 84_000)
+      assert.lengthOf(orgRealtime.rankings.projects, 2)
+      assert.equal(orgRealtime.rankings.projects[0]!.key, 'agent-sdk')
+      assert.equal(orgRealtime.rankings.projects[1]!.key, 'toktaken-core')
+    })
+  }
+)
+
+test.group(
+  'GET /api/v1/analytics/trend/{personal,organizations/:id} (multi-range trend + previous period)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    let owner: User
+    let member: User
+    let outsider: User
+    let orgId: number
+    let ownerDeviceId: string
+    let ownerDeviceKey: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Trend Owner ${suffix}`,
+        email: `trend-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Trend Member ${suffix}`,
+        email: `trend-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-member-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Trend Outsider ${suffix}`,
+        email: `trend-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `trend-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Trend Team ${suffix}`,
+        slug: `trend-team-${suffix}`,
+      })
+      orgId = created.organization.id
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const dOwner = await deviceService.createDevice(owner.id, {
+        name: 'Trend Owner Mac',
+        kind: 'mac',
+      })
+      ownerDeviceId = dOwner.device.id
+      ownerDeviceKey = dOwner.deviceKey
+
+      const dMember = await deviceService.createDevice(member.id, {
+        name: 'Trend Member Linux',
+        kind: 'desktop',
+      })
+      memberDeviceId = dMember.device.id
+      memberDeviceKey = dMember.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDeviceId, memberDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, outsider]) {
+        if (user) await user.delete()
+      }
+    })
+
+    test('returns current and previous-period trend buckets for multiple ranges and enforces org isolation', async ({
+      client,
+      assert,
+    }) => {
+      const DAY_MS = 24 * 60 * 60 * 1000
+      const nowMs = Date.now()
+      const tzOffsetMinutes = 0
+      const todayStartMs = Math.floor(nowMs / DAY_MS) * DAY_MS
+
+      // 2 days ago (inside last_7d current period): owner 100k tokens
+      const twoDaysAgoAt = new Date(todayStartMs - 2 * DAY_MS + 6 * 3600_000).toISOString()
+      // 9 days ago (inside last_7d previous period): owner 50k tokens
+      const nineDaysAgoAt = new Date(todayStartMs - 9 * DAY_MS + 6 * 3600_000).toISOString()
+      // Yesterday 03:00 UTC (inside yesterday current period): member 60k tokens
+      const yesterday3am = new Date(todayStartMs - DAY_MS + 3 * 3600_000).toISOString()
+      // Day before yesterday 03:00 UTC (inside yesterday previous period): member 30k tokens
+      const twoDaysAgo3am = new Date(todayStartMs - 2 * DAY_MS + 3 * 3600_000).toISOString()
+
+      const ingest = async (key: string, id: string, at: string, inputTokens: number) => {
+        const res = await client
+          .post('/api/v1/ingest/turns')
+          .header('Authorization', `Bearer ${key}`)
+          .json({
+            sessionId: `tr-s-${id}-${suffix}`,
+            turnId: `tr-t-${id}-${suffix}`,
+            harness: 'claude-code',
+            status: 'completed',
+            startedAt: at,
+            endedAt: at,
+            durationMs: 1000,
+            requests: [
+              {
+                requestId: `tr-req-${id}`,
+                sequence: 0,
+                provider: 'anthropic',
+                model: 'claude-sonnet-4-6',
+                type: 'main',
+                status: 'ok',
+                startedAt: at,
+                durationMs: 1000,
+                usage: { inputTokens, outputTokens: 0 },
+              },
+            ],
+          } satisfies TelemetryTurnIngestInput)
+        res.assertStatus(201)
+      }
+
+      await ingest(ownerDeviceKey, 'cur7', twoDaysAgoAt, 100_000)
+      await ingest(ownerDeviceKey, 'prev7', nineDaysAgoAt, 50_000)
+      await ingest(memberDeviceKey, 'yest', yesterday3am, 60_000)
+      await ingest(memberDeviceKey, 'prevyest', twoDaysAgo3am, 30_000)
+
+      // 1. Personal last_7d (default)
+      const res7d = await client
+        .get('/api/v1/analytics/trend/personal')
+        .qs({ range: 'last_7d', tzOffsetMinutes })
+        .loginAs(owner)
+      res7d.assertStatus(200)
+      const body7d = unwrapData<OverviewTrendResponse>(res7d.body())
+
+      assert.equal(body7d.range, 'last_7d')
+      assert.equal(body7d.bucket, '1d')
+      assert.lengthOf(body7d.points, 7)
+      assert.lengthOf(body7d.previousPoints, 7)
+      assert.equal(body7d.totals.totalTokens, 100_000)
+      assert.equal(body7d.previousTotals.totalTokens, 50_000)
+      assert.closeTo(body7d.comparison.totalTokensDeltaRate!, 1.0, 1e-4)
+      assert.equal(
+        body7d.points.reduce((sum, p) => sum + p.totalTokens, 0),
+        100_000
+      )
+      assert.equal(
+        body7d.previousPoints.reduce((sum, p) => sum + p.totalTokens, 0),
+        50_000
+      )
+
+      // 2. Organization yesterday (hourly, 24 buckets each, aggregates owner + member)
+      const orgYestRes = await client
+        .get(`/api/v1/analytics/trend/organizations/${orgId}`)
+        .qs({ range: 'yesterday', tzOffsetMinutes })
+        .loginAs(member)
+      orgYestRes.assertStatus(200)
+      const orgYest = unwrapData<OverviewTrendResponse>(orgYestRes.body())
+
+      assert.equal(orgYest.range, 'yesterday')
+      assert.equal(orgYest.bucket, '1h')
+      assert.lengthOf(orgYest.points, 24)
+      assert.lengthOf(orgYest.previousPoints, 24)
+      assert.equal(orgYest.points[3]?.totalTokens, 60_000)
+      assert.equal(orgYest.previousPoints[3]?.totalTokens, 30_000)
+      assert.equal(orgYest.previousPoints[6]?.totalTokens, 100_000)
+      assert.equal(orgYest.totals.totalTokens, 60_000)
+      assert.equal(orgYest.previousTotals.totalTokens, 130_000)
+
+      // 3. Invalid range rejected with 422 & outsider rejected with 404
+      const invalidRes = await client
+        .get('/api/v1/analytics/trend/personal?range=invalid_range')
+        .loginAs(owner)
+      invalidRes.assertStatus(422)
+
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/trend/organizations/${orgId}`)
+        .qs({ range: 'last_30d' })
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
+    })
+  }
+)
+
+test.group(
+  'GET /api/v1/analytics/rankings/{personal,organizations/:id} (Model / Harness / Device & Member)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    let owner: User
+    let member: User
+    let outsider: User
+    let orgId: number
+    let ownerDevice1Id: string
+    let ownerDevice1Key: string
+    let ownerDevice2Id: string
+    let ownerDevice2Key: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Rank Owner ${suffix}`,
+        email: `rank-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `rank-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Rank Member ${suffix}`,
+        email: `rank-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `rank-member-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Rank Outsider ${suffix}`,
+        email: `rank-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `rank-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Rank Org ${suffix}`,
+        slug: `rank-org-${suffix}`,
+      })
+      orgId = created.organization.id
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const d1 = await deviceService.createDevice(owner.id, {
+        name: 'MacBook Studio',
+        kind: 'mac',
+      })
+      ownerDevice1Id = d1.device.id
+      ownerDevice1Key = d1.deviceKey
+
+      const d2 = await deviceService.createDevice(owner.id, {
+        name: 'Linux Rig',
+        kind: 'server',
+      })
+      ownerDevice2Id = d2.device.id
+      ownerDevice2Key = d2.deviceKey
+
+      const dm = await deviceService.createDevice(member.id, {
+        name: 'Secret Member Laptop',
+        kind: 'mac',
+      })
+      memberDeviceId = dm.device.id
+      memberDeviceKey = dm.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDevice1Id, ownerDevice2Id, memberDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, outsider]) {
+        if (user) await user.delete()
+      }
+    })
+
+    test('computes token & USD cost rankings for models, harnesses, devices (personal) and members (org)', async ({
+      client,
+      assert,
+    }) => {
+      const DAY_MS = 24 * 60 * 60 * 1000
+      const nowMs = Date.now()
+      const todayStartMs = Math.floor(nowMs / DAY_MS) * DAY_MS
+      const twoDaysAgoAt = new Date(todayStartMs - 2 * DAY_MS + 4 * 3600_000).toISOString()
+
+      // Device 1 (MacBook Studio) + claude-code: 100k input + 20k output on claude-opus-4-6 (high cost, fewer tokens)
+      const r1 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice1Key}`)
+        .json({
+          sessionId: `rk-s1-${suffix}`,
+          turnId: `rk-t1-${suffix}`,
+          harness: 'claude-code',
+          status: 'completed',
+          startedAt: twoDaysAgoAt,
+          endedAt: twoDaysAgoAt,
+          durationMs: 1200,
+          requests: [
+            {
+              requestId: 'rk-req-1',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-opus-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: twoDaysAgoAt,
+              durationMs: 1200,
+              usage: { inputTokens: 100_000, outputTokens: 20_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r1.assertStatus(201)
+
+      // Device 2 (Linux Rig) + codex: 400k input + 100k output on gpt-4o-mini (more tokens, much lower cost)
+      const r2 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${ownerDevice2Key}`)
+        .json({
+          sessionId: `rk-s2-${suffix}`,
+          turnId: `rk-t2-${suffix}`,
+          harness: 'codex',
+          status: 'completed',
+          startedAt: twoDaysAgoAt,
+          endedAt: twoDaysAgoAt,
+          durationMs: 900,
+          requests: [
+            {
+              requestId: 'rk-req-2',
+              sequence: 0,
+              provider: 'openai',
+              model: 'gpt-4o-mini',
+              type: 'main',
+              status: 'ok',
+              startedAt: twoDaysAgoAt,
+              durationMs: 900,
+              usage: { inputTokens: 400_000, outputTokens: 100_000 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r2.assertStatus(201)
+
+      // Member device + cursor: 50k input on claude-sonnet-4-6
+      const r3 = await client
+        .post('/api/v1/ingest/turns')
+        .header('Authorization', `Bearer ${memberDeviceKey}`)
+        .json({
+          sessionId: `rk-s3-${suffix}`,
+          turnId: `rk-t3-${suffix}`,
+          harness: 'cursor',
+          status: 'completed',
+          startedAt: twoDaysAgoAt,
+          endedAt: twoDaysAgoAt,
+          durationMs: 800,
+          requests: [
+            {
+              requestId: 'rk-req-3',
+              sequence: 0,
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              type: 'main',
+              status: 'ok',
+              startedAt: twoDaysAgoAt,
+              durationMs: 800,
+              usage: { inputTokens: 50_000, outputTokens: 0 },
+            },
+          ],
+        } satisfies TelemetryTurnIngestInput)
+      r3.assertStatus(201)
+
+      // 1. Personal rankings (last_7d)
+      const personalRes = await client
+        .get('/api/v1/analytics/rankings/personal')
+        .qs({ range: 'last_7d', tzOffsetMinutes: 0 })
+        .loginAs(owner)
+      personalRes.assertStatus(200)
+      const personal = unwrapData<OverviewRankingsResponse>(personalRes.body())
+
+      assert.equal(personal.range, 'last_7d')
+      assert.equal(personal.totals.totalTokens, 620_000)
+      assert.isAbove(personal.totals.estimatedCostUsd, 0)
+      assert.isUndefined(personal.members)
+
+      // Models ordered by totalTokens desc: gpt-4o-mini (500k) > claude-opus-4-6 (120k),
+      // while claude-opus-4-6 has strictly higher USD cost!
+      assert.lengthOf(personal.models, 2)
+      assert.equal(personal.models[0]?.key, 'gpt-4o-mini')
+      assert.equal(personal.models[0]?.totalTokens, 500_000)
+      assert.equal(personal.models[1]?.key, 'claude-opus-4-6')
+      assert.equal(personal.models[1]?.totalTokens, 120_000)
+      assert.isAbove(personal.models[1]!.estimatedCostUsd, personal.models[0]!.estimatedCostUsd)
+
+      // Harnesses: codex (500k) > claude-code (120k), cost claude-code > codex
+      assert.lengthOf(personal.harnesses, 2)
+      assert.equal(personal.harnesses[0]?.key, 'codex')
+      assert.equal(personal.harnesses[1]?.key, 'claude-code')
+      assert.isAbove(
+        personal.harnesses[1]!.estimatedCostUsd,
+        personal.harnesses[0]!.estimatedCostUsd
+      )
+
+      // Devices: Linux Rig (500k) > MacBook Studio (120k), cost MacBook Studio > Linux Rig
+      assert.isDefined(personal.devices)
+      assert.lengthOf(personal.devices!, 2)
+      assert.equal(personal.devices![0]?.label, 'Linux Rig')
+      assert.equal(personal.devices![1]?.label, 'MacBook Studio')
+      assert.isAbove(personal.devices![1]!.estimatedCostUsd, personal.devices![0]!.estimatedCostUsd)
+
+      // 2. Organization rankings: aggregates owner + member, exposes members, omits devices
+      const orgRes = await client
+        .get(`/api/v1/analytics/rankings/organizations/${orgId}`)
+        .qs({ range: 'last_7d', tzOffsetMinutes: 0 })
+        .loginAs(member)
+      orgRes.assertStatus(200)
+      const org = unwrapData<OverviewRankingsResponse>(orgRes.body())
+
+      assert.equal(org.totals.totalTokens, 670_000)
+      assert.isUndefined(org.devices)
+      assert.isDefined(org.members)
+      assert.lengthOf(org.members!, 2)
+      assert.equal(org.members![0]?.label, owner.displayName)
+      assert.equal(org.members![0]?.totalTokens, 620_000)
+      assert.equal(org.members![1]?.label, member.displayName)
+      assert.equal(org.members![1]?.totalTokens, 50_000)
+      assert.lengthOf(org.harnesses, 3)
+
+      // 3. Outsider blocked with 404
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/rankings/organizations/${orgId}`)
+        .qs({ range: 'last_7d' })
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
     })
   }
 )

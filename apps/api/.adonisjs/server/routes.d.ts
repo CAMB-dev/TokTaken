@@ -29,6 +29,14 @@ export type ScannedRoutes = {
     'organizations.leave': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'invitations.accept': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'analytics.overview.personal': { paramsTuple?: []; params?: {} }
+    'analytics.overview.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.realtime.personal': { paramsTuple?: []; params?: {} }
+    'analytics.realtime.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.trend.personal': { paramsTuple?: []; params?: {} }
+    'analytics.trend.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.rankings.personal': { paramsTuple?: []; params?: {} }
+    'analytics.rankings.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
     'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
@@ -45,6 +53,14 @@ export type ScannedRoutes = {
     'organizations.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'analytics.overview.personal': { paramsTuple?: []; params?: {} }
+    'analytics.overview.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.realtime.personal': { paramsTuple?: []; params?: {} }
+    'analytics.realtime.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.trend.personal': { paramsTuple?: []; params?: {} }
+    'analytics.trend.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.rankings.personal': { paramsTuple?: []; params?: {} }
+    'analytics.rankings.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
     'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
@@ -60,6 +76,14 @@ export type ScannedRoutes = {
     'organizations.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.inviteLink': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'analytics.overview.personal': { paramsTuple?: []; params?: {} }
+    'analytics.overview.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.realtime.personal': { paramsTuple?: []; params?: {} }
+    'analytics.realtime.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.trend.personal': { paramsTuple?: []; params?: {} }
+    'analytics.trend.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'analytics.rankings.personal': { paramsTuple?: []; params?: {} }
+    'analytics.rankings.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
     'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }

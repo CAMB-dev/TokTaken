@@ -3,7 +3,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { useOrganizationAnalyticsQuery } from '~/composables/queries/useOrganizationAnalyticsQuery'
 
-/** 组织聚合统计查询 + 页面需要的加载 / 失败 / 空数据状态，概览页与 Token 统计页共用。 */
+/** 组织聚合统计查询 + 页面需要的加载 / 失败 / 空数据状态。 */
 export function useOrganizationAnalyticsDashboard(
   organizationId: MaybeRefOrGetter<number | null | undefined>,
   params: MaybeRefOrGetter<OrganizationAnalyticsQueryParams>

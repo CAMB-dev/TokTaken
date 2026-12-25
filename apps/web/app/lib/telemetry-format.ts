@@ -185,3 +185,44 @@ export function formatShortDateTime(iso: string): string {
   const min = String(date.getMinutes()).padStart(2, '0')
   return `${mm}-${dd} ${hh}:${min}`
 }
+
+export function formatLocalTimeHHmm(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const hh = String(date.getHours()).padStart(2, '0')
+  const min = String(date.getMinutes()).padStart(2, '0')
+  return `${hh}:${min}`
+}
+
+/** 浏览器相对 UTC 的有符号分钟偏移（UTC+8 为 +480，UTC-5 为 -300）。 */
+export function getBrowserTzOffsetMinutes(date = new Date()): number {
+  return -date.getTimezoneOffset()
+}
+
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '$0.00'
+  if (value < 0.01) return '<$0.01'
+  return `$${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+export function formatExactUsd(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '$0.00'
+  if (value < 0.01) return `$${value.toFixed(4)}`
+  return formatUsd(value)
+}
+
+/** 格式化环比涨跌幅，例如 `+18.4%`、`-6.2%`、`0%`；昨日无基数时返回 `null`。 */
+export function formatDeltaPercent(rate: number | null | undefined): string | null {
+  if (rate === null || rate === undefined || !Number.isFinite(rate)) {
+    return null
+  }
+  const pct = rate * 100
+  if (Math.abs(pct) < 0.05) return '0%'
+  const abs = Math.abs(pct)
+  const formatted =
+    abs >= 100 ? String(Math.round(abs)) : abs < 1 ? abs.toFixed(2) : abs.toFixed(1)
+  return `${pct > 0 ? '+' : '-'}${formatted}%`
+}

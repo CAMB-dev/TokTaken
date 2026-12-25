@@ -47,6 +47,8 @@ export interface TelemetryFilter {
 export interface TelemetryTimeSeriesQuery {
   timeRange: TelemetryTimeRange
   bucket: TimeBucketInterval
+  /** Optional signed minutes east of UTC for calendar-aligned bucketing (e.g. '1d' in local time). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
   filters?: TelemetryFilter
   groupBy?: TelemetryDimension[]
 }
@@ -91,17 +93,23 @@ export interface TelemetrySummaryMetrics {
   avgLatencyMs: number | null
   avgTtftMs?: number | null
   avgTurnDurationMs?: number | null
+  activeDeviceCount?: number
+  activeProjectCount?: number
+  activeUserCount?: number
 }
 
 export interface TelemetryBreakdownQuery {
   timeRange: TelemetryTimeRange
   dimension: TelemetryDimension
+  /** Optional secondary grouping dimension (e.g. 'model' for cost attribution per harness/device/member) */
+  secondaryDimension?: TelemetryDimension
   filters?: TelemetryFilter
   limit?: number
 }
 
 export interface TelemetryBreakdownItem {
   key: string
+  secondaryKey?: string
   label?: string
   requestCount: number
   turnCount: number
@@ -272,4 +280,255 @@ export interface OrganizationAnalyticsDashboardResponse {
   }
   members: OrganizationAnalyticsMemberItem[]
   filterOptions: OrganizationAnalyticsFilterOptions
+}
+
+export interface OverviewQueryParams {
+  /** Signed minutes east of UTC (e.g. +480 for UTC+8, -300 for UTC-5). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
+}
+
+export interface OverviewTokenBreakdown {
+  /** Uncached prompt input tokens */
+  inputTokens: number
+  /** Output tokens excluding reasoningTokens (mutually exclusive with reasoningTokens) */
+  normalOutputTokens: number
+  /** Reasoning / thinking tokens */
+  reasoningTokens: number
+  /** Cache read tokens */
+  cacheReadTokens: number
+  /** Cache write tokens */
+  cacheWriteTokens: number
+}
+
+export interface OverviewTodayMetrics extends OverviewTokenBreakdown {
+  totalTokens: number
+  outputTokens: number
+  estimatedCostUsd: number
+  cacheSavingsUsd: number
+  turnCount: number
+  requestCount: number
+  errorCount: number
+  avgTurnDurationMs: number | null
+  activeProjectCount: number
+}
+
+export interface PersonalOverviewTodayMetrics extends OverviewTodayMetrics {
+  activeDeviceCount: number
+}
+
+export interface OrganizationOverviewTodayMetrics extends OverviewTodayMetrics {
+  activeMemberCount: number
+}
+
+export interface OverviewYesterdaySameTimeMetrics {
+  totalTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+  avgTurnDurationMs: number | null
+}
+
+export interface OverviewComparisonDeltas {
+  /** (today - yesterday) / yesterday, or null when yesterday === 0 */
+  totalTokensDeltaRate: number | null
+  estimatedCostDeltaRate: number | null
+  turnCountDeltaRate: number | null
+  requestCountDeltaRate: number | null
+}
+
+export interface OverviewDailyTrendPoint {
+  /** Start of the local calendar day as ISO-8601 UTC string */
+  bucketStart: string
+  /** Local calendar date label YYYY-MM-DD */
+  date: string
+  totalTokens: number
+  inputTokens: number
+  normalOutputTokens: number
+  reasoningTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export interface OverviewSevenDayTotals {
+  totalTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export interface OverviewSevenDayTrend {
+  days: OverviewDailyTrendPoint[]
+  totals: OverviewSevenDayTotals
+  previousTotals: OverviewSevenDayTotals
+  comparison: OverviewComparisonDeltas
+}
+
+export const OVERVIEW_TREND_RANGES = [
+  'today',
+  'yesterday',
+  'last_7d',
+  'this_week',
+  'last_week',
+  'last_30d',
+  'this_month',
+  'last_month',
+  'this_quarter',
+  'last_quarter',
+  'this_year',
+] as const
+
+export type OverviewTrendRange = (typeof OVERVIEW_TREND_RANGES)[number]
+
+export interface OverviewTrendQueryParams {
+  range?: OverviewTrendRange
+  /** Signed minutes east of UTC (e.g. +480 for UTC+8, -300 for UTC-5). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
+}
+
+export interface OverviewTrendPoint {
+  /** Start of the bucket as ISO-8601 UTC string */
+  bucketStart: string
+  /** Local bucket key: `YYYY-MM-DD HH:00` for '1h' buckets, `YYYY-MM-DD` for '1d' buckets */
+  label: string
+  totalTokens: number
+  inputTokens: number
+  normalOutputTokens: number
+  reasoningTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export interface OverviewTrendResponse {
+  range: OverviewTrendRange
+  bucket: '1h' | '1d'
+  generatedAt: string
+  tzOffsetMinutes: number
+  timeRange: TelemetryTimeRange
+  previousTimeRange: TelemetryTimeRange
+  points: OverviewTrendPoint[]
+  previousPoints: OverviewTrendPoint[]
+  totals: OverviewSevenDayTotals
+  previousTotals: OverviewSevenDayTotals
+  comparison: OverviewComparisonDeltas
+}
+
+export interface OverviewRealtimeMinutePoint {
+  /** Start of the 1-minute UTC bucket as ISO-8601 UTC string */
+  bucketStart: string
+  totalTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export interface OverviewRealtimeTotals {
+  totalTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export type OverviewRealtimeRankingDimension = 'device' | 'project' | 'member'
+export type OverviewRealtimeRankingStat = 'latest' | 'median' | 'max'
+
+export interface OverviewRealtimeRankingItem {
+  key: string
+  label: string
+  activeMinutes: number
+  lastBucketStart: string
+  latestTokens: number
+  medianTokens: number
+  maxTokens: number
+  latestCostUsd: number
+  medianCostUsd: number
+  maxCostUsd: number
+}
+
+export interface OverviewRealtimeRankings {
+  /** Personal view only (omitted in Organization view to protect member device privacy) */
+  devices?: OverviewRealtimeRankingItem[]
+  /** Organization view only */
+  members?: OverviewRealtimeRankingItem[]
+  projects: OverviewRealtimeRankingItem[]
+}
+
+export interface OverviewRealtimeResponse {
+  generatedAt: string
+  windowMinutes: number
+  points: OverviewRealtimeMinutePoint[]
+  totals: OverviewRealtimeTotals
+  rankings: OverviewRealtimeRankings
+}
+
+export type OverviewRankingSortBy = 'tokens' | 'cost'
+
+export interface OverviewRankingsQueryParams {
+  range?: OverviewTrendRange
+  /** Signed minutes east of UTC (e.g. +480 for UTC+8, -300 for UTC-5). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
+}
+
+export interface OverviewRankingItem {
+  key: string
+  label: string
+  totalTokens: number
+  estimatedCostUsd: number
+  requestCount: number
+  turnCount: number
+}
+
+export interface OverviewRankingsTotals {
+  totalTokens: number
+  estimatedCostUsd: number
+}
+
+export interface OverviewRankingsResponse {
+  range: OverviewTrendRange
+  generatedAt: string
+  tzOffsetMinutes: number
+  timeRange: TelemetryTimeRange
+  totals: OverviewRankingsTotals
+  models: OverviewRankingItem[]
+  harnesses: OverviewRankingItem[]
+  /** Personal view only (omitted in Organization view to protect member device privacy) */
+  devices?: OverviewRankingItem[]
+  /** Organization view only */
+  members?: OverviewRankingItem[]
+}
+
+export interface PersonalOverviewDashboardResponse {
+  generatedAt: string
+  tzOffsetMinutes: number
+  todayRange: TelemetryTimeRange
+  yesterdayRange: TelemetryTimeRange
+  today: PersonalOverviewTodayMetrics
+  yesterdaySameTime: OverviewYesterdaySameTimeMetrics
+  comparison: OverviewComparisonDeltas
+  registeredDeviceCount: number
+  last7d: OverviewSevenDayTrend
+}
+
+export interface OrganizationOverviewDashboardResponse {
+  organization: {
+    id: number
+    slug: string
+    name: string
+    avatarUrl: string | null
+    role: OrganizationRole
+    memberCount: number
+  }
+  generatedAt: string
+  tzOffsetMinutes: number
+  todayRange: TelemetryTimeRange
+  yesterdayRange: TelemetryTimeRange
+  today: OrganizationOverviewTodayMetrics
+  yesterdaySameTime: OverviewYesterdaySameTimeMetrics
+  comparison: OverviewComparisonDeltas
+  last7d: OverviewSevenDayTrend
 }

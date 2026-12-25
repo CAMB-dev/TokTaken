@@ -4,14 +4,32 @@ import type {
   OrganizationAnalyticsMemberItem,
   OrganizationAnalyticsQueryParams,
   OrganizationAnalyticsSummary,
+  OrganizationOverviewDashboardResponse,
+  OverviewComparisonDeltas,
+  OverviewDailyTrendPoint,
+  OverviewQueryParams,
+  OverviewRankingsQueryParams,
+  OverviewRankingsResponse,
+  OverviewRealtimeMinutePoint,
+  OverviewRealtimeRankings,
+  OverviewRealtimeResponse,
+  OverviewSevenDayTotals,
+  OverviewSevenDayTrend,
+  OverviewTrendPoint,
+  OverviewTrendQueryParams,
+  OverviewTrendRange,
+  OverviewTrendResponse,
+  OverviewYesterdaySameTimeMetrics,
   PersonalAnalyticsDashboardResponse,
   PersonalAnalyticsQueryParams,
   PersonalAnalyticsSummary,
+  PersonalOverviewDashboardResponse,
   TelemetryAnalyticsDeviceOption,
   TelemetryBreakdownItem,
   TelemetryFilter,
   TelemetryRangePreset,
   TelemetryRecentTurnItem,
+  TelemetrySummaryMetrics,
   TelemetryTimeRange,
   TelemetryTimeSeriesPoint,
   TimeBucketInterval,
@@ -20,6 +38,20 @@ import { OrganizationNotFoundException } from '#exceptions/organization_exceptio
 import type Device from '#models/device'
 import DeviceRepository from '#repositories/device_repository'
 import OrganizationRepository from '#repositories/organization_repository'
+import ModelPricingService, { type ModelUsageEntry } from '#services/model_pricing_service'
+import {
+  buildDimensionRankingItems,
+  buildModelRankingItems,
+} from '#services/overview_rankings_aggregator'
+import {
+  formatLocalTrendBucketLabel,
+  resolveOverviewTrendWindow,
+} from '#services/overview_trend_windows'
+import {
+  aggregateRealtimeRankings,
+  formatProjectRankingLabel,
+  normalizeProjectRankingKey,
+} from '#services/realtime_ranking_aggregator'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 const BUCKET_SECONDS: Readonly<Record<TimeBucketInterval, number>> = {
@@ -44,7 +76,14 @@ const DEFAULT_BUCKET_BY_RANGE: Readonly<Record<TelemetryRangePreset, TimeBucketI
 }
 
 const BREAKDOWN_LIMIT = 12
+const COST_MODEL_BREAKDOWN_LIMIT = 100
+const RANKING_PRIMARY_LIMIT = 50
+const RANKING_MODEL_PAIR_LIMIT = 1000
 const RECENT_TURNS_LIMIT = 20
+const MINUTE_MS = 60_000
+const DAY_MS = 24 * 60 * 60 * 1000
+const OVERVIEW_TREND_DAYS = 7
+const REALTIME_WINDOW_MINUTES = 30
 
 /**
  * Storage-agnostic analytical service for Personal and Organization Token Analytics.
@@ -59,8 +98,239 @@ export default class TelemetryAnalyticsService {
   constructor(
     private readonly telemetryStore: TelemetryStoreContract,
     private readonly deviceRepository: DeviceRepository,
-    private readonly organizationRepository: OrganizationRepository
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly modelPricingService: ModelPricingService
   ) {}
+
+  async getPersonalOverview(
+    userId: number,
+    params: OverviewQueryParams = {}
+  ): Promise<PersonalOverviewDashboardResponse> {
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const {
+      generatedAt,
+      todayRange,
+      yesterdayRange,
+      sevenDayStartMs,
+      sevenDayRange,
+      prevSevenDayRange,
+    } = resolveOverviewWindows(tzOffsetMinutes)
+    const filters: TelemetryFilter = { ownerUserIds: [userId] }
+
+    const [todaySummary, todayModels, yesterdaySummary, yesterdayModels, last7d, userDevices] =
+      await Promise.all([
+        this.telemetryStore.querySummary({ timeRange: todayRange, filters }),
+        this.telemetryStore.queryBreakdown({
+          timeRange: todayRange,
+          dimension: 'model',
+          filters,
+          limit: COST_MODEL_BREAKDOWN_LIMIT,
+        }),
+        this.telemetryStore.querySummary({ timeRange: yesterdayRange, filters }),
+        this.telemetryStore.queryBreakdown({
+          timeRange: yesterdayRange,
+          dimension: 'model',
+          filters,
+          limit: COST_MODEL_BREAKDOWN_LIMIT,
+        }),
+        this.buildSevenDayTrend(
+          filters,
+          tzOffsetMinutes,
+          sevenDayStartMs,
+          sevenDayRange,
+          prevSevenDayRange
+        ),
+        this.deviceRepository.listPersonalByOwner(userId),
+      ])
+
+    const { todayBase, yesterdaySameTime, comparison } = this.buildOverviewComparison(
+      todaySummary,
+      todayModels,
+      yesterdaySummary,
+      yesterdayModels
+    )
+
+    return {
+      generatedAt,
+      tzOffsetMinutes,
+      todayRange,
+      yesterdayRange,
+      today: {
+        ...todayBase,
+        activeDeviceCount: todaySummary.activeDeviceCount ?? 0,
+      },
+      yesterdaySameTime,
+      comparison,
+      registeredDeviceCount: userDevices.length,
+      last7d,
+    }
+  }
+
+  async getOrganizationOverview(
+    userId: number,
+    organizationId: number,
+    params: OverviewQueryParams = {}
+  ): Promise<OrganizationOverviewDashboardResponse> {
+    const organization = await this.organizationRepository.getListItemForUser(
+      organizationId,
+      userId
+    )
+    if (!organization) {
+      throw new OrganizationNotFoundException(organizationId)
+    }
+
+    const members = await this.organizationRepository.listMembers(organizationId)
+    const memberUserIds = members.map((member) => member.userId)
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const {
+      generatedAt,
+      todayRange,
+      yesterdayRange,
+      sevenDayStartMs,
+      sevenDayRange,
+      prevSevenDayRange,
+    } = resolveOverviewWindows(tzOffsetMinutes)
+    const filters: TelemetryFilter = { ownerUserIds: memberUserIds }
+
+    const [todaySummary, todayModels, yesterdaySummary, yesterdayModels, last7d] =
+      await Promise.all([
+        this.telemetryStore.querySummary({ timeRange: todayRange, filters }),
+        this.telemetryStore.queryBreakdown({
+          timeRange: todayRange,
+          dimension: 'model',
+          filters,
+          limit: COST_MODEL_BREAKDOWN_LIMIT,
+        }),
+        this.telemetryStore.querySummary({ timeRange: yesterdayRange, filters }),
+        this.telemetryStore.queryBreakdown({
+          timeRange: yesterdayRange,
+          dimension: 'model',
+          filters,
+          limit: COST_MODEL_BREAKDOWN_LIMIT,
+        }),
+        this.buildSevenDayTrend(
+          filters,
+          tzOffsetMinutes,
+          sevenDayStartMs,
+          sevenDayRange,
+          prevSevenDayRange
+        ),
+      ])
+
+    const { todayBase, yesterdaySameTime, comparison } = this.buildOverviewComparison(
+      todaySummary,
+      todayModels,
+      yesterdaySummary,
+      yesterdayModels
+    )
+
+    return {
+      organization: {
+        id: organization.id,
+        slug: organization.slug,
+        name: organization.name,
+        avatarUrl: organization.avatarUrl,
+        role: organization.role,
+        memberCount: members.length,
+      },
+      generatedAt,
+      tzOffsetMinutes,
+      todayRange,
+      yesterdayRange,
+      today: {
+        ...todayBase,
+        activeMemberCount: todaySummary.activeUserCount ?? 0,
+      },
+      yesterdaySameTime,
+      comparison,
+      last7d,
+    }
+  }
+
+  async getPersonalRealtime(userId: number): Promise<OverviewRealtimeResponse> {
+    return this.buildRealtimeResponse({ ownerUserIds: [userId] }, { mode: 'personal', userId })
+  }
+
+  async getOrganizationRealtime(
+    userId: number,
+    organizationId: number
+  ): Promise<OverviewRealtimeResponse> {
+    const organization = await this.organizationRepository.getListItemForUser(
+      organizationId,
+      userId
+    )
+    if (!organization) {
+      throw new OrganizationNotFoundException(organizationId)
+    }
+
+    const members = await this.organizationRepository.listMembers(organizationId)
+    const memberUserIds = members.map((member) => member.userId)
+
+    return this.buildRealtimeResponse(
+      { ownerUserIds: memberUserIds },
+      { mode: 'organization', members }
+    )
+  }
+
+  async getPersonalTrend(
+    userId: number,
+    params: OverviewTrendQueryParams = {}
+  ): Promise<OverviewTrendResponse> {
+    return this.buildOverviewTrendResponse({ ownerUserIds: [userId] }, params)
+  }
+
+  async getOrganizationTrend(
+    userId: number,
+    organizationId: number,
+    params: OverviewTrendQueryParams = {}
+  ): Promise<OverviewTrendResponse> {
+    const organization = await this.organizationRepository.getListItemForUser(
+      organizationId,
+      userId
+    )
+    if (!organization) {
+      throw new OrganizationNotFoundException(organizationId)
+    }
+
+    const members = await this.organizationRepository.listMembers(organizationId)
+    const memberUserIds = members.map((member) => member.userId)
+
+    return this.buildOverviewTrendResponse({ ownerUserIds: memberUserIds }, params)
+  }
+
+  async getPersonalRankings(
+    userId: number,
+    params: OverviewRankingsQueryParams = {}
+  ): Promise<OverviewRankingsResponse> {
+    return this.buildOverviewRankingsResponse(
+      { ownerUserIds: [userId] },
+      { mode: 'personal', userId },
+      params
+    )
+  }
+
+  async getOrganizationRankings(
+    userId: number,
+    organizationId: number,
+    params: OverviewRankingsQueryParams = {}
+  ): Promise<OverviewRankingsResponse> {
+    const organization = await this.organizationRepository.getListItemForUser(
+      organizationId,
+      userId
+    )
+    if (!organization) {
+      throw new OrganizationNotFoundException(organizationId)
+    }
+
+    const members = await this.organizationRepository.listMembers(organizationId)
+    const memberUserIds = members.map((member) => member.userId)
+
+    return this.buildOverviewRankingsResponse(
+      { ownerUserIds: memberUserIds },
+      { mode: 'organization', members },
+      params
+    )
+  }
 
   async getPersonalDashboard(
     userId: number,
@@ -374,6 +644,689 @@ export default class TelemetryAnalyticsService {
       },
     }
   }
+
+  private buildOverviewComparison(
+    todaySummary: TelemetrySummaryMetrics,
+    todayModels: TelemetryBreakdownItem[],
+    yesterdaySummary: TelemetrySummaryMetrics,
+    yesterdayModels: TelemetryBreakdownItem[]
+  ): {
+    todayBase: {
+      inputTokens: number
+      normalOutputTokens: number
+      reasoningTokens: number
+      cacheReadTokens: number
+      cacheWriteTokens: number
+      totalTokens: number
+      outputTokens: number
+      estimatedCostUsd: number
+      cacheSavingsUsd: number
+      turnCount: number
+      requestCount: number
+      errorCount: number
+      avgTurnDurationMs: number | null
+      activeProjectCount: number
+    }
+    yesterdaySameTime: OverviewYesterdaySameTimeMetrics
+    comparison: OverviewComparisonDeltas
+  } {
+    const todayCost = this.modelPricingService.estimateBreakdownCost(todayModels)
+    const yesterdayCost = this.modelPricingService.estimateBreakdownCost(yesterdayModels)
+
+    const reasoningTokens = Math.min(todaySummary.outputTokens, todaySummary.reasoningTokens)
+    const normalOutputTokens = Math.max(0, todaySummary.outputTokens - reasoningTokens)
+
+    const todayBase = {
+      inputTokens: todaySummary.inputTokens,
+      normalOutputTokens,
+      reasoningTokens,
+      cacheReadTokens: todaySummary.cacheReadTokens,
+      cacheWriteTokens: todaySummary.cacheWriteTokens,
+      totalTokens: todaySummary.totalTokens,
+      outputTokens: todaySummary.outputTokens,
+      estimatedCostUsd: todayCost.estimatedCostUsd,
+      cacheSavingsUsd: todayCost.cacheSavingsUsd,
+      turnCount: todaySummary.turnCount,
+      requestCount: todaySummary.requestCount,
+      errorCount: todaySummary.errorCount,
+      avgTurnDurationMs: todaySummary.avgTurnDurationMs ?? null,
+      activeProjectCount: todaySummary.activeProjectCount ?? 0,
+    }
+
+    const yesterdaySameTime: OverviewYesterdaySameTimeMetrics = {
+      totalTokens: yesterdaySummary.totalTokens,
+      estimatedCostUsd: yesterdayCost.estimatedCostUsd,
+      turnCount: yesterdaySummary.turnCount,
+      requestCount: yesterdaySummary.requestCount,
+      avgTurnDurationMs: yesterdaySummary.avgTurnDurationMs ?? null,
+    }
+
+    const comparison: OverviewComparisonDeltas = {
+      totalTokensDeltaRate: computeDeltaRate(todayBase.totalTokens, yesterdaySameTime.totalTokens),
+      estimatedCostDeltaRate: computeDeltaRate(
+        todayBase.estimatedCostUsd,
+        yesterdaySameTime.estimatedCostUsd
+      ),
+      turnCountDeltaRate: computeDeltaRate(todayBase.turnCount, yesterdaySameTime.turnCount),
+      requestCountDeltaRate: computeDeltaRate(
+        todayBase.requestCount,
+        yesterdaySameTime.requestCount
+      ),
+    }
+
+    return { todayBase, yesterdaySameTime, comparison }
+  }
+
+  private async buildSevenDayTrend(
+    filters: TelemetryFilter,
+    tzOffsetMinutes: number,
+    sevenDayStartMs: number,
+    sevenDayRange: TelemetryTimeRange,
+    prevSevenDayRange: TelemetryTimeRange
+  ): Promise<OverviewSevenDayTrend> {
+    const [dailySeries, dailyByModelSeries, prevSevenDaySummary, prevSevenDayModels] =
+      await Promise.all([
+        this.telemetryStore.queryTimeSeries({
+          timeRange: sevenDayRange,
+          bucket: '1d',
+          tzOffsetMinutes,
+          filters,
+        }),
+        this.telemetryStore.queryTimeSeries({
+          timeRange: sevenDayRange,
+          bucket: '1d',
+          tzOffsetMinutes,
+          filters,
+          groupBy: ['model'],
+        }),
+        this.telemetryStore.querySummary({ timeRange: prevSevenDayRange, filters }),
+        this.telemetryStore.queryBreakdown({
+          timeRange: prevSevenDayRange,
+          dimension: 'model',
+          filters,
+          limit: COST_MODEL_BREAKDOWN_LIMIT,
+        }),
+      ])
+
+    const dailyByBucketMs = indexSeriesByBucketMs(dailySeries)
+    const modelEntriesByBucketMs = groupModelUsageEntriesByBucketMs(dailyByModelSeries)
+    const allModelEntries: ModelUsageEntry[] = []
+
+    const days: OverviewDailyTrendPoint[] = []
+    let totalTokens = 0
+    let totalTurnCount = 0
+    let totalRequestCount = 0
+
+    for (let dayIndex = 0; dayIndex < OVERVIEW_TREND_DAYS; dayIndex++) {
+      const bucketStartMs = sevenDayStartMs + dayIndex * DAY_MS
+      const point = dailyByBucketMs.get(bucketStartMs)
+      const dayModelEntries = modelEntriesByBucketMs.get(bucketStartMs) ?? []
+      allModelEntries.push(...dayModelEntries)
+
+      const outputTokens = point?.outputTokens ?? 0
+      const reasoningTokens = Math.min(outputTokens, point?.reasoningTokens ?? 0)
+      const normalOutputTokens = Math.max(0, outputTokens - reasoningTokens)
+      const dayTotalTokens = point?.totalTokens ?? 0
+      const dayTurnCount = point?.turnCount ?? 0
+      const dayRequestCount = point?.requestCount ?? 0
+      const dayCost =
+        dayModelEntries.length > 0
+          ? this.modelPricingService.estimateUsagesCost(dayModelEntries).estimatedCostUsd
+          : 0
+
+      totalTokens += dayTotalTokens
+      totalTurnCount += dayTurnCount
+      totalRequestCount += dayRequestCount
+
+      days.push({
+        bucketStart: new Date(bucketStartMs).toISOString(),
+        date: formatLocalDateLabel(bucketStartMs, tzOffsetMinutes),
+        totalTokens: dayTotalTokens,
+        inputTokens: point?.inputTokens ?? 0,
+        normalOutputTokens,
+        reasoningTokens,
+        cacheReadTokens: point?.cacheReadTokens ?? 0,
+        cacheWriteTokens: point?.cacheWriteTokens ?? 0,
+        estimatedCostUsd: dayCost,
+        turnCount: dayTurnCount,
+        requestCount: dayRequestCount,
+      })
+    }
+
+    const totals: OverviewSevenDayTotals = {
+      totalTokens,
+      estimatedCostUsd:
+        this.modelPricingService.estimateUsagesCost(allModelEntries).estimatedCostUsd,
+      turnCount: totalTurnCount,
+      requestCount: totalRequestCount,
+    }
+
+    const prevCost = this.modelPricingService.estimateBreakdownCost(prevSevenDayModels)
+    const previousTotals: OverviewSevenDayTotals = {
+      totalTokens: prevSevenDaySummary.totalTokens,
+      estimatedCostUsd: prevCost.estimatedCostUsd,
+      turnCount: prevSevenDaySummary.turnCount,
+      requestCount: prevSevenDaySummary.requestCount,
+    }
+
+    const comparison: OverviewComparisonDeltas = {
+      totalTokensDeltaRate: computeDeltaRate(totals.totalTokens, previousTotals.totalTokens),
+      estimatedCostDeltaRate: computeDeltaRate(
+        totals.estimatedCostUsd,
+        previousTotals.estimatedCostUsd
+      ),
+      turnCountDeltaRate: computeDeltaRate(totals.turnCount, previousTotals.turnCount),
+      requestCountDeltaRate: computeDeltaRate(totals.requestCount, previousTotals.requestCount),
+    }
+
+    return {
+      days,
+      totals,
+      previousTotals,
+      comparison,
+    }
+  }
+
+  private async buildRealtimeResponse(
+    filters: TelemetryFilter,
+    rankingScope:
+      | { mode: 'personal'; userId: number }
+      | { mode: 'organization'; members: Array<{ userId: number; displayName: string }> },
+    nowMs = Date.now()
+  ): Promise<OverviewRealtimeResponse> {
+    const currentMinuteStartMs = Math.floor(nowMs / MINUTE_MS) * MINUTE_MS
+    const fromMs = currentMinuteStartMs - (REALTIME_WINDOW_MINUTES - 1) * MINUTE_MS
+    const toMs = currentMinuteStartMs + MINUTE_MS
+    const timeRange: TelemetryTimeRange = {
+      from: new Date(fromMs).toISOString(),
+      to: new Date(toMs).toISOString(),
+    }
+
+    const primaryDimension = rankingScope.mode === 'personal' ? 'deviceId' : 'ownerUserId'
+
+    const [
+      minuteSeries,
+      minuteByModelSeries,
+      windowSummary,
+      primaryRankingSeries,
+      projectRankingSeries,
+      personalDevices,
+    ] = await Promise.all([
+      this.telemetryStore.queryTimeSeries({
+        timeRange,
+        bucket: '1m',
+        filters,
+      }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange,
+        bucket: '1m',
+        filters,
+        groupBy: ['model'],
+      }),
+      this.telemetryStore.querySummary({ timeRange, filters }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange,
+        bucket: '1m',
+        filters,
+        groupBy: [primaryDimension, 'model'],
+      }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange,
+        bucket: '1m',
+        filters,
+        groupBy: ['projectKey', 'model'],
+      }),
+      rankingScope.mode === 'personal'
+        ? this.deviceRepository.listPersonalByOwner(rankingScope.userId)
+        : Promise.resolve<Device[]>([]),
+    ])
+
+    const minuteByBucketMs = indexSeriesByBucketMs(minuteSeries)
+    const modelEntriesByBucketMs = groupModelUsageEntriesByBucketMs(minuteByModelSeries)
+    const allModelEntries: ModelUsageEntry[] = []
+
+    const points: OverviewRealtimeMinutePoint[] = []
+    let totalTokens = 0
+    let totalRequestCount = 0
+
+    for (let minuteIndex = 0; minuteIndex < REALTIME_WINDOW_MINUTES; minuteIndex++) {
+      const bucketStartMs = fromMs + minuteIndex * MINUTE_MS
+      const point = minuteByBucketMs.get(bucketStartMs)
+      const minuteModelEntries = modelEntriesByBucketMs.get(bucketStartMs) ?? []
+      allModelEntries.push(...minuteModelEntries)
+
+      const bucketTotalTokens = point?.totalTokens ?? 0
+      const bucketRequestCount = point?.requestCount ?? 0
+      const bucketCost =
+        minuteModelEntries.length > 0
+          ? this.modelPricingService.estimateUsagesCost(minuteModelEntries).estimatedCostUsd
+          : 0
+
+      totalTokens += bucketTotalTokens
+      totalRequestCount += bucketRequestCount
+
+      points.push({
+        bucketStart: new Date(bucketStartMs).toISOString(),
+        totalTokens: bucketTotalTokens,
+        estimatedCostUsd: bucketCost,
+        turnCount: point?.turnCount ?? 0,
+        requestCount: bucketRequestCount,
+      })
+    }
+
+    const projects = aggregateRealtimeRankings({
+      points: projectRankingSeries,
+      dimension: 'projectKey',
+      modelPricingService: this.modelPricingService,
+      normalizeKey: normalizeProjectRankingKey,
+      resolveLabel: formatProjectRankingLabel,
+    })
+
+    let rankings: OverviewRealtimeRankings
+    if (rankingScope.mode === 'personal') {
+      const deviceNameById = new Map<string, string>(
+        personalDevices.map((device) => [device.id, device.name])
+      )
+      rankings = {
+        devices: aggregateRealtimeRankings({
+          points: primaryRankingSeries,
+          dimension: 'deviceId',
+          modelPricingService: this.modelPricingService,
+          resolveLabel: (id) => deviceNameById.get(id) ?? formatFallbackDeviceName(id),
+        }),
+        projects,
+      }
+    } else {
+      const memberNameById = new Map<string, string>(
+        rankingScope.members.map((member) => [String(member.userId), member.displayName])
+      )
+      rankings = {
+        members: aggregateRealtimeRankings({
+          points: primaryRankingSeries,
+          dimension: 'ownerUserId',
+          modelPricingService: this.modelPricingService,
+          resolveLabel: (id) => memberNameById.get(id) ?? `成员 #${id}`,
+        }),
+        projects,
+      }
+    }
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      windowMinutes: REALTIME_WINDOW_MINUTES,
+      points,
+      totals: {
+        totalTokens,
+        estimatedCostUsd:
+          this.modelPricingService.estimateUsagesCost(allModelEntries).estimatedCostUsd,
+        turnCount: windowSummary.turnCount,
+        requestCount: totalRequestCount,
+      },
+      rankings,
+    }
+  }
+
+  private async buildOverviewTrendResponse(
+    filters: TelemetryFilter,
+    params: OverviewTrendQueryParams
+  ): Promise<OverviewTrendResponse> {
+    const range: OverviewTrendRange = params.range ?? 'last_7d'
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const win = resolveOverviewTrendWindow(range, tzOffsetMinutes)
+
+    const [
+      currentSeries,
+      currentByModelSeries,
+      currentSummary,
+      previousSeries,
+      previousByModelSeries,
+      previousSummary,
+    ] = await Promise.all([
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.timeRange,
+        bucket: win.bucket,
+        tzOffsetMinutes,
+        filters,
+      }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.timeRange,
+        bucket: win.bucket,
+        tzOffsetMinutes,
+        filters,
+        groupBy: ['model'],
+      }),
+      this.telemetryStore.querySummary({ timeRange: win.timeRange, filters }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.previousTimeRange,
+        bucket: win.bucket,
+        tzOffsetMinutes,
+        filters,
+      }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.previousTimeRange,
+        bucket: win.bucket,
+        tzOffsetMinutes,
+        filters,
+        groupBy: ['model'],
+      }),
+      this.telemetryStore.querySummary({ timeRange: win.previousTimeRange, filters }),
+    ])
+
+    const currentFilled = this.buildTrendPoints(
+      currentSeries,
+      currentByModelSeries,
+      win.currentStartMs,
+      win.currentBucketCount,
+      win.bucketMs,
+      win.bucket,
+      tzOffsetMinutes
+    )
+
+    const previousFilled = this.buildTrendPoints(
+      previousSeries,
+      previousByModelSeries,
+      win.previousStartMs,
+      win.previousBucketCount,
+      win.bucketMs,
+      win.bucket,
+      tzOffsetMinutes
+    )
+
+    const totals: OverviewSevenDayTotals = {
+      totalTokens: currentSummary.totalTokens,
+      estimatedCostUsd: this.modelPricingService.estimateUsagesCost(currentFilled.allModelEntries)
+        .estimatedCostUsd,
+      turnCount: currentSummary.turnCount,
+      requestCount: currentSummary.requestCount,
+    }
+
+    const previousTotals: OverviewSevenDayTotals = {
+      totalTokens: previousSummary.totalTokens,
+      estimatedCostUsd: this.modelPricingService.estimateUsagesCost(previousFilled.allModelEntries)
+        .estimatedCostUsd,
+      turnCount: previousSummary.turnCount,
+      requestCount: previousSummary.requestCount,
+    }
+
+    const comparison: OverviewComparisonDeltas = {
+      totalTokensDeltaRate: computeDeltaRate(totals.totalTokens, previousTotals.totalTokens),
+      estimatedCostDeltaRate: computeDeltaRate(
+        totals.estimatedCostUsd,
+        previousTotals.estimatedCostUsd
+      ),
+      turnCountDeltaRate: computeDeltaRate(totals.turnCount, previousTotals.turnCount),
+      requestCountDeltaRate: computeDeltaRate(totals.requestCount, previousTotals.requestCount),
+    }
+
+    return {
+      range,
+      bucket: win.bucket,
+      generatedAt: win.generatedAt,
+      tzOffsetMinutes,
+      timeRange: win.timeRange,
+      previousTimeRange: win.previousTimeRange,
+      points: currentFilled.points,
+      previousPoints: previousFilled.points,
+      totals,
+      previousTotals,
+      comparison,
+    }
+  }
+
+  private buildTrendPoints(
+    series: readonly TelemetryTimeSeriesPoint[],
+    byModelSeries: readonly TelemetryTimeSeriesPoint[],
+    startMs: number,
+    bucketCount: number,
+    bucketMs: number,
+    bucket: '1h' | '1d',
+    tzOffsetMinutes: number
+  ): { points: OverviewTrendPoint[]; allModelEntries: ModelUsageEntry[] } {
+    const byBucketMs = indexSeriesByBucketMs(series)
+    const modelEntriesByBucketMs = groupModelUsageEntriesByBucketMs(byModelSeries)
+    const allModelEntries: ModelUsageEntry[] = []
+    const points: OverviewTrendPoint[] = []
+
+    for (let index = 0; index < bucketCount; index++) {
+      const bucketStartMs = startMs + index * bucketMs
+      const point = byBucketMs.get(bucketStartMs)
+      const bucketModelEntries = modelEntriesByBucketMs.get(bucketStartMs) ?? []
+      allModelEntries.push(...bucketModelEntries)
+
+      const outputTokens = point?.outputTokens ?? 0
+      const reasoningTokens = Math.min(outputTokens, point?.reasoningTokens ?? 0)
+      const normalOutputTokens = Math.max(0, outputTokens - reasoningTokens)
+      const estimatedCostUsd =
+        bucketModelEntries.length > 0
+          ? this.modelPricingService.estimateUsagesCost(bucketModelEntries).estimatedCostUsd
+          : 0
+
+      points.push({
+        bucketStart: new Date(bucketStartMs).toISOString(),
+        label: formatLocalTrendBucketLabel(bucketStartMs, tzOffsetMinutes, bucket),
+        totalTokens: point?.totalTokens ?? 0,
+        inputTokens: point?.inputTokens ?? 0,
+        normalOutputTokens,
+        reasoningTokens,
+        cacheReadTokens: point?.cacheReadTokens ?? 0,
+        cacheWriteTokens: point?.cacheWriteTokens ?? 0,
+        estimatedCostUsd,
+        turnCount: point?.turnCount ?? 0,
+        requestCount: point?.requestCount ?? 0,
+      })
+    }
+
+    return { points, allModelEntries }
+  }
+
+  private async buildOverviewRankingsResponse(
+    filters: TelemetryFilter,
+    scope:
+      | { mode: 'personal'; userId: number }
+      | { mode: 'organization'; members: Array<{ userId: number; displayName: string }> },
+    params: OverviewRankingsQueryParams
+  ): Promise<OverviewRankingsResponse> {
+    const range: OverviewTrendRange = params.range ?? 'last_7d'
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const win = resolveOverviewTrendWindow(range, tzOffsetMinutes)
+    const thirdDimension = scope.mode === 'personal' ? 'deviceId' : 'ownerUserId'
+
+    const [
+      summary,
+      modelBreakdowns,
+      harnessBreakdowns,
+      harnessModelBreakdowns,
+      thirdBreakdowns,
+      thirdModelBreakdowns,
+      personalDevices,
+    ] = await Promise.all([
+      this.telemetryStore.querySummary({ timeRange: win.timeRange, filters }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'model',
+        filters,
+        limit: COST_MODEL_BREAKDOWN_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'harness',
+        filters,
+        limit: RANKING_PRIMARY_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'harness',
+        secondaryDimension: 'model',
+        filters,
+        limit: RANKING_MODEL_PAIR_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: thirdDimension,
+        filters,
+        limit: RANKING_PRIMARY_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: thirdDimension,
+        secondaryDimension: 'model',
+        filters,
+        limit: RANKING_MODEL_PAIR_LIMIT,
+      }),
+      scope.mode === 'personal'
+        ? this.deviceRepository.listPersonalByOwner(scope.userId)
+        : Promise.resolve<Device[]>([]),
+    ])
+
+    const models = buildModelRankingItems(modelBreakdowns, this.modelPricingService)
+    const harnesses = buildDimensionRankingItems({
+      primaryBreakdowns: harnessBreakdowns,
+      dimensionModelBreakdowns: harnessModelBreakdowns,
+      modelPricingService: this.modelPricingService,
+      resolveLabel: (key) => key,
+    })
+
+    const totalCostUsd =
+      this.modelPricingService.estimateBreakdownCost(modelBreakdowns).estimatedCostUsd
+
+    const baseResponse: OverviewRankingsResponse = {
+      range,
+      generatedAt: win.generatedAt,
+      tzOffsetMinutes,
+      timeRange: win.timeRange,
+      totals: {
+        totalTokens: summary.totalTokens,
+        estimatedCostUsd: totalCostUsd,
+      },
+      models,
+      harnesses,
+    }
+
+    if (scope.mode === 'personal') {
+      const deviceNameById = new Map<string, string>(
+        personalDevices.map((device) => [device.id, device.name])
+      )
+      baseResponse.devices = buildDimensionRankingItems({
+        primaryBreakdowns: thirdBreakdowns,
+        dimensionModelBreakdowns: thirdModelBreakdowns,
+        modelPricingService: this.modelPricingService,
+        resolveLabel: (id) => deviceNameById.get(id) ?? formatFallbackDeviceName(id),
+      })
+    } else {
+      const memberNameById = new Map<string, string>(
+        scope.members.map((member) => [String(member.userId), member.displayName])
+      )
+      baseResponse.members = buildDimensionRankingItems({
+        primaryBreakdowns: thirdBreakdowns,
+        dimensionModelBreakdowns: thirdModelBreakdowns,
+        modelPricingService: this.modelPricingService,
+        resolveLabel: (id) => memberNameById.get(id) ?? `成员 #${id}`,
+      })
+    }
+
+    return baseResponse
+  }
+}
+
+function normalizeTzOffsetMinutes(rawOffset: number | undefined): number {
+  if (typeof rawOffset !== 'number' || !Number.isFinite(rawOffset)) {
+    return 0
+  }
+  return Math.max(-720, Math.min(840, Math.trunc(rawOffset)))
+}
+
+function resolveOverviewWindows(tzOffsetMinutes: number, nowMs = Date.now()) {
+  const offsetMs = tzOffsetMinutes * 60_000
+  const localTodayStartMs = Math.floor((nowMs + offsetMs) / DAY_MS) * DAY_MS
+  const todayStartMs = localTodayStartMs - offsetMs
+  const elapsedMs = Math.min(DAY_MS, Math.max(1_000, nowMs - todayStartMs))
+
+  const todayRange: TelemetryTimeRange = {
+    from: new Date(todayStartMs).toISOString(),
+    to: new Date(todayStartMs + elapsedMs).toISOString(),
+  }
+
+  const yesterdayStartMs = todayStartMs - DAY_MS
+  const yesterdayRange: TelemetryTimeRange = {
+    from: new Date(yesterdayStartMs).toISOString(),
+    to: new Date(yesterdayStartMs + elapsedMs).toISOString(),
+  }
+
+  const sevenDayStartMs = todayStartMs - (OVERVIEW_TREND_DAYS - 1) * DAY_MS
+  const sevenDayEndMs = todayStartMs + DAY_MS
+  const sevenDayRange: TelemetryTimeRange = {
+    from: new Date(sevenDayStartMs).toISOString(),
+    to: new Date(sevenDayEndMs).toISOString(),
+  }
+
+  const prevSevenDayStartMs = sevenDayStartMs - OVERVIEW_TREND_DAYS * DAY_MS
+  const prevSevenDayRange: TelemetryTimeRange = {
+    from: new Date(prevSevenDayStartMs).toISOString(),
+    to: new Date(sevenDayStartMs).toISOString(),
+  }
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    todayRange,
+    yesterdayRange,
+    sevenDayStartMs,
+    sevenDayRange,
+    prevSevenDayRange,
+  }
+}
+
+function formatLocalDateLabel(bucketStartMs: number, tzOffsetMinutes: number): string {
+  const shifted = new Date(bucketStartMs + tzOffsetMinutes * 60_000)
+  const year = shifted.getUTCFullYear()
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(shifted.getUTCDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function indexSeriesByBucketMs(
+  points: readonly TelemetryTimeSeriesPoint[]
+): Map<number, TelemetryTimeSeriesPoint> {
+  const map = new Map<number, TelemetryTimeSeriesPoint>()
+  for (const point of points) {
+    const parsedMs = Date.parse(point.bucketStart)
+    if (!Number.isNaN(parsedMs)) {
+      map.set(parsedMs, point)
+    }
+  }
+  return map
+}
+
+function groupModelUsageEntriesByBucketMs(
+  points: readonly TelemetryTimeSeriesPoint[]
+): Map<number, ModelUsageEntry[]> {
+  const map = new Map<number, ModelUsageEntry[]>()
+  for (const point of points) {
+    const parsedMs = Date.parse(point.bucketStart)
+    if (Number.isNaN(parsedMs)) {
+      continue
+    }
+    const list = map.get(parsedMs) ?? []
+    list.push({
+      model: point.dimensions.model ?? '',
+      usage: {
+        inputTokens: point.inputTokens,
+        outputTokens: point.outputTokens,
+        cacheReadTokens: point.cacheReadTokens,
+        cacheWriteTokens: point.cacheWriteTokens,
+        cacheWriteByTtl: point.cacheWriteByTtl,
+      },
+    })
+    map.set(parsedMs, list)
+  }
+  return map
+}
+
+function computeDeltaRate(today: number, yesterday: number): number | null {
+  if (!Number.isFinite(yesterday) || yesterday <= 0) {
+    return null
+  }
+  const rate = (today - yesterday) / yesterday
+  return Math.round(rate * 10_000) / 10_000
 }
 
 function resolveTimeWindow(

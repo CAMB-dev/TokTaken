@@ -1,5 +1,8 @@
 import type {
   OrganizationAnalyticsQueryParams,
+  OverviewQueryParams,
+  OverviewRankingsQueryParams,
+  OverviewTrendQueryParams,
   PersonalAnalyticsQueryParams,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesQuery,
@@ -13,6 +16,21 @@ import type {
 export const queryKeys = {
   analytics: {
     all: ['analytics'] as const,
+    personalOverview: (params: OverviewQueryParams) =>
+      [...queryKeys.analytics.all, 'overview', 'personal', params] as const,
+    organizationOverview: (organizationId: number, params: OverviewQueryParams) =>
+      [...queryKeys.analytics.all, 'overview', 'organization', organizationId, params] as const,
+    personalTrend: (params: OverviewTrendQueryParams) =>
+      [...queryKeys.analytics.all, 'trend', 'personal', params] as const,
+    organizationTrend: (organizationId: number, params: OverviewTrendQueryParams) =>
+      [...queryKeys.analytics.all, 'trend', 'organization', organizationId, params] as const,
+    personalRealtime: () => [...queryKeys.analytics.all, 'realtime', 'personal'] as const,
+    organizationRealtime: (organizationId: number) =>
+      [...queryKeys.analytics.all, 'realtime', 'organization', organizationId] as const,
+    personalRankings: (params: OverviewRankingsQueryParams) =>
+      [...queryKeys.analytics.all, 'rankings', 'personal', params] as const,
+    organizationRankings: (organizationId: number, params: OverviewRankingsQueryParams) =>
+      [...queryKeys.analytics.all, 'rankings', 'organization', organizationId, params] as const,
     personal: (params: PersonalAnalyticsQueryParams) =>
       [...queryKeys.analytics.all, 'personal', params] as const,
     organization: (organizationId: number, params: OrganizationAnalyticsQueryParams) =>

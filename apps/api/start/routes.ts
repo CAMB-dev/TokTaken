@@ -101,6 +101,39 @@ router
 
     router
       .group(() => {
+        router
+          .get('overview/personal', [controllers.TelemetryAnalytics, 'personalOverview'])
+          .as('overview.personal')
+        router
+          .get('overview/organizations/:id', [
+            controllers.TelemetryAnalytics,
+            'organizationOverview',
+          ])
+          .as('overview.organization')
+        router
+          .get('realtime/personal', [controllers.TelemetryAnalytics, 'personalRealtime'])
+          .as('realtime.personal')
+        router
+          .get('realtime/organizations/:id', [
+            controllers.TelemetryAnalytics,
+            'organizationRealtime',
+          ])
+          .as('realtime.organization')
+        router
+          .get('trend/personal', [controllers.TelemetryAnalytics, 'personalTrend'])
+          .as('trend.personal')
+        router
+          .get('trend/organizations/:id', [controllers.TelemetryAnalytics, 'organizationTrend'])
+          .as('trend.organization')
+        router
+          .get('rankings/personal', [controllers.TelemetryAnalytics, 'personalRankings'])
+          .as('rankings.personal')
+        router
+          .get('rankings/organizations/:id', [
+            controllers.TelemetryAnalytics,
+            'organizationRankings',
+          ])
+          .as('rankings.organization')
         router.get('personal', [controllers.TelemetryAnalytics, 'personal']).as('personal')
         router
           .get('organizations/:id', [controllers.TelemetryAnalytics, 'organization'])

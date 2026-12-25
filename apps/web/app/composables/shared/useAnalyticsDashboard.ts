@@ -3,7 +3,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { usePersonalAnalyticsQuery } from '~/composables/queries/usePersonalAnalyticsQuery'
 
-/** 个人统计查询 + 页面需要的加载 / 失败 / 空数据状态，概览页与 Token 统计页共用。 */
+/** 个人统计查询 + 页面需要的加载 / 失败 / 空数据状态。 */
 export function useAnalyticsDashboard(params: MaybeRefOrGetter<PersonalAnalyticsQueryParams>) {
   const { dashboard, isPending, isError, isFetching, isPlaceholderData, error, refetch } =
     usePersonalAnalyticsQuery(params)

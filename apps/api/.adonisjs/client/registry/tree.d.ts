@@ -44,6 +44,22 @@ export interface ApiDefinition {
     accept: typeof routes['invitations.accept']
   }
   analytics: {
+    overview: {
+      personal: typeof routes['analytics.overview.personal']
+      organization: typeof routes['analytics.overview.organization']
+    }
+    realtime: {
+      personal: typeof routes['analytics.realtime.personal']
+      organization: typeof routes['analytics.realtime.organization']
+    }
+    trend: {
+      personal: typeof routes['analytics.trend.personal']
+      organization: typeof routes['analytics.trend.organization']
+    }
+    rankings: {
+      personal: typeof routes['analytics.rankings.personal']
+      organization: typeof routes['analytics.rankings.organization']
+    }
     personal: typeof routes['analytics.personal']
     organization: typeof routes['analytics.organization']
   }
