@@ -2,8 +2,8 @@
 import type { OverviewRealtimeMinutePoint } from '@toktaken/shared'
 import type { RealtimeMetric } from '~/lib/overview-charts'
 import { useElementSize } from '@vueuse/core'
-import { computed, ref, useTemplateRef, watch } from 'vue'
-import { useAnimatedNumbers } from '~/composables/shared/useAnimatedNumbers'
+import { computed, ref, useId, useTemplateRef, watch } from 'vue'
+import { useAnimatedRealtimeBars } from '~/composables/shared/useAnimatedRealtimeBars'
 import {
   buildRealtimeBarsGeometry,
   buildRealtimeTooltipRows,
@@ -21,6 +21,7 @@ const props = withDefaults(
   { height: OVERVIEW_PLOT_HEIGHT }
 )
 
+const clipId = `realtime-bars-clip-${useId()}`
 const rootRef = useTemplateRef<HTMLElement>('root')
 const { width } = useElementSize(rootRef)
 const activeIndex = ref<number | null>(null)
@@ -34,23 +35,20 @@ const chart = computed(() =>
   })
 )
 
-const zeroBaseline = computed(() => 0)
-const targetBarHeights = computed(() => chart.value.bars.map((bar) => bar.height))
-const animatedHeights = useAnimatedNumbers(targetBarHeights, {
-  baseline: zeroBaseline,
-  durationMs: 420,
+const animationSource = computed(() => ({
+  chart: chart.value,
+  metric: props.metric,
+  width: width.value,
+}))
+
+const animatedBars = useAnimatedRealtimeBars(animationSource)
+
+const activeBar = computed(() => {
+  if (activeIndex.value === null) return undefined
+  const target = chart.value.bars[activeIndex.value]
+  if (!target) return undefined
+  return animatedBars.value.find((bar) => !bar.exiting && bar.bucketStart === target.bucketStart)
 })
-
-const animatedBars = computed(() =>
-  chart.value.bars.map((bar, idx) => {
-    const h = Math.max(0, animatedHeights.value[idx] ?? bar.height)
-    return { ...bar, height: h, y: chart.value.baseline - h }
-  })
-)
-
-const activeBar = computed(() =>
-  activeIndex.value === null ? undefined : animatedBars.value[activeIndex.value]
-)
 
 const tooltipHeading = computed(() =>
   activeBar.value ? formatLocalTimeHHmm(activeBar.value.bucketStart) : ''
@@ -61,6 +59,13 @@ const tooltipRows = computed(() =>
 )
 
 watch(() => [props.points.length, props.metric] as const, () => { activeIndex.value = null })
+
+function barOpacity(index: number | null, baseOpacity: number): number {
+  if (index === null || activeIndex.value === null || activeIndex.value === index) {
+    return baseOpacity
+  }
+  return baseOpacity * 0.4
+}
 
 function handlePointerMove(event: PointerEvent) {
   if (!props.points.length) return
@@ -94,6 +99,12 @@ function step(delta: number) {
     @keydown.esc="activeIndex = null"
   >
     <svg v-if="width > 0" :width="width" :height="height" class="block overflow-visible" aria-hidden="true">
+      <defs>
+        <clipPath :id="clipId">
+          <rect :x="chart.barsLeft" y="0" :width="chart.barsWidth" :height="chart.baseline + 2" />
+        </clipPath>
+      </defs>
+
       <g v-for="tick in chart.yTicks" :key="tick.y">
         <line
           :x1="PAD.left" :x2="width - PAD.right" :y1="tick.y" :y2="tick.y"
@@ -112,19 +123,22 @@ function step(delta: number) {
         {{ tick.label }}
       </text>
 
-      <g v-for="bar in animatedBars" :key="bar.bucketStart">
-        <rect
-          v-if="bar.height > 0.25"
-          :x="bar.x" :y="bar.y" :width="chart.barWidth" :height="bar.height" rx="1.5"
-          fill="var(--ds-series-1)"
-          :opacity="activeIndex === null || activeIndex === bar.index ? 1 : 0.4"
-          class="transition-opacity duration-150 ease-out"
-        />
-        <rect
-          v-else
-          :x="bar.x" :y="chart.baseline - 2" :width="chart.barWidth" height="2" rx="1"
-          :fill="activeIndex === bar.index ? 'var(--md-sys-color-outline)' : 'var(--chart-grid-color)'"
-        />
+      <g :clip-path="`url(#${clipId})`">
+        <g v-for="bar in animatedBars" :key="bar.bucketStart">
+          <rect
+            v-if="bar.height > 0.25 || bar.targetHeight > 0.25"
+            :x="bar.x" :y="bar.y" :width="chart.barWidth" :height="bar.height" rx="1.5"
+            fill="var(--ds-series-1)"
+            :opacity="barOpacity(bar.index, bar.opacity)"
+            class="transition-opacity duration-150 ease-out"
+          />
+          <rect
+            v-else
+            :x="bar.x" :y="chart.baseline - 2" :width="chart.barWidth" height="2" rx="1"
+            :fill="activeIndex === bar.index ? 'var(--md-sys-color-outline)' : 'var(--chart-grid-color)'"
+            :opacity="bar.opacity"
+          />
+        </g>
       </g>
     </svg>
 

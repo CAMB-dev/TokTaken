@@ -105,6 +105,8 @@ const analyticsTo = computed(() =>
           />
         </div>
       </div>
+
+      <OverviewActivityHeatmapCard scope="organization" :organization-id="organizationId" />
     </div>
   </div>
 </template>

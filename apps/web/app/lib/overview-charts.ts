@@ -123,6 +123,7 @@ export interface RealtimeBarItem {
 export interface RealtimeBarsGeometry {
   baseline: number
   barsLeft: number
+  barsWidth: number
   barWidth: number
   stepX: number
   yTicks: ChartYTick[]
@@ -312,7 +313,7 @@ export function buildRealtimeBarsGeometry(options: {
     label: metric === 'cost' ? formatAxisUsd(value, step) : formatAxisCount(value),
   }))
 
-  return { baseline, barsLeft, barWidth, stepX, yTicks, xTicks, bars }
+  return { baseline, barsLeft, barsWidth, barWidth, stepX, yTicks, xTicks, bars }
 }
 
 function buildRealtimeTickIndices(length: number, barsWidth: number): number[] {
