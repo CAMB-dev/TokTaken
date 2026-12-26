@@ -2133,7 +2133,7 @@ test.group(
         displayName: `Rank Owner ${suffix}`,
         email: `rank-owner-${suffix}@toktaken.test`,
         phoneNumber: null,
-        avatarUrl: null,
+        avatarUrl: 'https://example.com/avatars/rank-owner.png',
         personalSlug: `rank-owner-${suffix}`,
       })
       member = await User.create({
@@ -2330,8 +2330,10 @@ test.group(
       assert.equal(personal.devices![0]?.label, 'Linux Rig')
       assert.equal(personal.devices![1]?.label, 'MacBook Studio')
       assert.isAbove(personal.devices![1]!.estimatedCostUsd, personal.devices![0]!.estimatedCostUsd)
+      assert.isUndefined(personal.devices![0]?.avatarUrl)
+      assert.isUndefined(personal.devices![0]?.initials)
 
-      // 2. Organization rankings: aggregates owner + member, exposes members, omits devices
+      // 2. Organization rankings: aggregates owner + member, exposes members with avatarUrl/initials, omits devices
       const orgRes = await client
         .get(`/api/v1/analytics/rankings/organizations/${orgId}`)
         .qs({ range: 'last_7d', tzOffsetMinutes: 0 })
@@ -2345,8 +2347,12 @@ test.group(
       assert.lengthOf(org.members!, 2)
       assert.equal(org.members![0]?.label, owner.displayName)
       assert.equal(org.members![0]?.totalTokens, 620_000)
+      assert.equal(org.members![0]?.avatarUrl, 'https://example.com/avatars/rank-owner.png')
+      assert.equal(org.members![0]?.initials, owner.initials)
       assert.equal(org.members![1]?.label, member.displayName)
       assert.equal(org.members![1]?.totalTokens, 50_000)
+      assert.isNull(org.members![1]?.avatarUrl)
+      assert.equal(org.members![1]?.initials, member.initials)
       assert.lengthOf(org.harnesses, 3)
 
       // 3. Outsider blocked with 404

@@ -55,8 +55,15 @@ export function buildDimensionRankingItems(options: {
   dimensionModelBreakdowns: readonly TelemetryBreakdownItem[]
   modelPricingService: ModelPricingService
   resolveLabel: (key: string) => string
+  resolveMeta?: (key: string) => { avatarUrl?: string | null; initials?: string } | undefined
 }): OverviewRankingItem[] {
-  const { primaryBreakdowns, dimensionModelBreakdowns, modelPricingService, resolveLabel } = options
+  const {
+    primaryBreakdowns,
+    dimensionModelBreakdowns,
+    modelPricingService,
+    resolveLabel,
+    resolveMeta,
+  } = options
   const usagesByKey = new Map<string, ModelUsageEntry[]>()
 
   for (const pair of dimensionModelBreakdowns) {
@@ -82,6 +89,7 @@ export function buildDimensionRankingItems(options: {
     const usages = usagesByKey.get(row.key) ?? []
     const cost =
       usages.length > 0 ? modelPricingService.estimateUsagesCost(usages).estimatedCostUsd : 0
+    const meta = resolveMeta?.(row.key)
 
     items.push({
       key: row.key,
@@ -90,6 +98,8 @@ export function buildDimensionRankingItems(options: {
       estimatedCostUsd: cost,
       requestCount: row.requestCount,
       turnCount: row.turnCount,
+      ...(meta?.avatarUrl !== undefined ? { avatarUrl: meta.avatarUrl } : {}),
+      ...(meta?.initials !== undefined ? { initials: meta.initials } : {}),
     })
   }
 

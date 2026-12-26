@@ -117,6 +117,67 @@ test.group('overview_rankings_aggregator', () => {
     assert.equal(items[1]?.turnCount, 2)
     // claude-code (Opus + 1h cache write) costs strictly more than codex (gpt-4o-mini)
     assert.isAbove(items[1]!.estimatedCostUsd, items[0]!.estimatedCostUsd)
+    assert.isUndefined(items[0]?.avatarUrl)
+    assert.isUndefined(items[0]?.initials)
+  })
+
+  test('attaches optional member metadata (avatarUrl and initials) via resolveMeta when present', ({
+    assert,
+  }) => {
+    const primary = [
+      makeBreakdownRow({ key: '101', totalTokens: 400_000, requestCount: 4, turnCount: 2 }),
+      makeBreakdownRow({ key: '102', totalTokens: 200_000, requestCount: 2, turnCount: 1 }),
+      makeBreakdownRow({ key: '103', totalTokens: 100_000, requestCount: 1, turnCount: 1 }),
+    ]
+    const pairs = [
+      makeBreakdownRow({
+        key: '101',
+        secondaryKey: 'claude-sonnet-4-6',
+        inputTokens: 350_000,
+        outputTokens: 50_000,
+        totalTokens: 400_000,
+      }),
+      makeBreakdownRow({
+        key: '102',
+        secondaryKey: 'claude-sonnet-4-6',
+        inputTokens: 150_000,
+        outputTokens: 50_000,
+        totalTokens: 200_000,
+      }),
+      makeBreakdownRow({
+        key: '103',
+        secondaryKey: 'claude-sonnet-4-6',
+        inputTokens: 80_000,
+        outputTokens: 20_000,
+        totalTokens: 100_000,
+      }),
+    ]
+
+    const metaMap = new Map<string, { avatarUrl: string | null; initials: string }>([
+      ['101', { avatarUrl: 'https://example.com/u101.png', initials: 'AL' }],
+      ['102', { avatarUrl: null, initials: 'BO' }],
+    ])
+
+    const items = buildDimensionRankingItems({
+      primaryBreakdowns: primary,
+      dimensionModelBreakdowns: pairs,
+      modelPricingService: pricing,
+      resolveLabel: (key) => `User ${key}`,
+      resolveMeta: (key) => metaMap.get(key),
+    })
+
+    assert.lengthOf(items, 3)
+    assert.equal(items[0]?.key, '101')
+    assert.equal(items[0]?.avatarUrl, 'https://example.com/u101.png')
+    assert.equal(items[0]?.initials, 'AL')
+
+    assert.equal(items[1]?.key, '102')
+    assert.isNull(items[1]?.avatarUrl)
+    assert.equal(items[1]?.initials, 'BO')
+
+    assert.equal(items[2]?.key, '103')
+    assert.isUndefined(items[2]?.avatarUrl)
+    assert.isUndefined(items[2]?.initials)
   })
 
   test('computes viewer rank independently by totalTokens vs estimatedCostUsd and handles inactive/tied viewers', ({

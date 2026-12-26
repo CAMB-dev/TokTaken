@@ -40,7 +40,8 @@ function readMetricValue(item: OverviewRankingItem, sortBy: OverviewRankingSortB
 export function buildOverviewRankingRows(
   items: readonly OverviewRankingItem[],
   totals: OverviewRankingsTotals | undefined,
-  sortBy: OverviewRankingSortBy
+  sortBy: OverviewRankingSortBy,
+  maxItems = OVERVIEW_RANKING_MAX_ITEMS
 ): OverviewRankingBarRow[] {
   if (items.length === 0) return []
 
@@ -58,7 +59,7 @@ export function buildOverviewRankingRows(
     sortBy === 'cost' ? (totals?.estimatedCostUsd ?? 0) : (totals?.totalTokens ?? 0)
   const denominator = Math.max(declaredTotal, sumOfItems)
 
-  return sorted.slice(0, OVERVIEW_RANKING_MAX_ITEMS).map((item) => {
+  return sorted.slice(0, maxItems).map((item) => {
     const value = readMetricValue(item, sortBy)
     const share = denominator > 0 && value > 0 ? Math.min(1, value / denominator) : 0
     return {

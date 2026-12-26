@@ -512,6 +512,8 @@ export interface OverviewRankingItem {
   estimatedCostUsd: number
   requestCount: number
   turnCount: number
+  avatarUrl?: string | null
+  initials?: string
 }
 
 export interface OverviewRankingsTotals {

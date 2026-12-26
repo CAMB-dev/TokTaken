@@ -7,7 +7,7 @@ import type {
 } from '@toktaken/shared'
 import { computed, ref } from 'vue'
 import { OVERVIEW_TREND_RANGE_GROUPS } from '~/lib/overview-charts'
-import { buildOverviewRankingRows, OVERVIEW_RANKING_SORT_OPTIONS } from '~/lib/overview-rankings'
+import { buildOverviewRankingRows } from '~/lib/overview-rankings'
 
 const props = defineProps<{
   title: string
@@ -40,27 +40,7 @@ const rows = computed(() => buildOverviewRankingRows(props.items, props.totals, 
         <h2 class="ds-card__title truncate">{{ title }}</h2>
       </div>
 
-      <div
-        class="inline-flex shrink-0 items-center rounded-full bg-(--md-sys-color-surface-container) p-0.5"
-        role="group"
-        :aria-label="`${title}排序方式`"
-      >
-        <button
-          v-for="option in OVERVIEW_RANKING_SORT_OPTIONS"
-          :key="option.value"
-          type="button"
-          :aria-pressed="sortBy === option.value"
-          :class="[
-            'h-7 cursor-pointer rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
-            sortBy === option.value
-              ? 'bg-(--md-sys-color-secondary-container) text-(--md-sys-color-on-secondary-container)'
-              : 'text-muted-foreground hover:text-foreground',
-          ]"
-          @click="sortBy = option.value"
-        >
-          {{ option.label }}
-        </button>
-      </div>
+      <OverviewRankingSortToggle v-model="sortBy" :label="`${title}排序方式`" />
     </header>
 
     <div class="mt-4 flex-1">

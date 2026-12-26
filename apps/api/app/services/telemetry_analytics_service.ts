@@ -1229,13 +1229,29 @@ export default class TelemetryAnalyticsService {
     filters: TelemetryFilter,
     scope:
       | { mode: 'personal'; userId: number }
-      | { mode: 'organization'; members: Array<{ userId: number; displayName: string }> },
+      | {
+          mode: 'organization'
+          members: Array<{
+            userId: number
+            displayName: string
+            avatarUrl: string | null
+            initials: string
+          }>
+        },
     params: OverviewRankingsQueryParams
   ): Promise<OverviewRankingsResponse> {
     const range: OverviewTrendRange = params.range ?? 'last_7d'
     const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
     const win = resolveOverviewTrendWindow(range, tzOffsetMinutes)
     const thirdDimension = scope.mode === 'personal' ? 'deviceId' : 'ownerUserId'
+    const thirdPrimaryLimit =
+      scope.mode === 'organization'
+        ? Math.max(scope.members.length, RANKING_PRIMARY_LIMIT)
+        : RANKING_PRIMARY_LIMIT
+    const thirdModelPairLimit =
+      scope.mode === 'organization'
+        ? Math.max(scope.members.length * 20, RANKING_MODEL_PAIR_LIMIT)
+        : RANKING_MODEL_PAIR_LIMIT
 
     const [
       summary,
@@ -1270,14 +1286,14 @@ export default class TelemetryAnalyticsService {
         timeRange: win.timeRange,
         dimension: thirdDimension,
         filters,
-        limit: RANKING_PRIMARY_LIMIT,
+        limit: thirdPrimaryLimit,
       }),
       this.telemetryStore.queryBreakdown({
         timeRange: win.timeRange,
         dimension: thirdDimension,
         secondaryDimension: 'model',
         filters,
-        limit: RANKING_MODEL_PAIR_LIMIT,
+        limit: thirdModelPairLimit,
       }),
       scope.mode === 'personal'
         ? this.deviceRepository.listPersonalByOwner(scope.userId)
@@ -1319,14 +1335,22 @@ export default class TelemetryAnalyticsService {
         resolveLabel: (id) => deviceNameById.get(id) ?? formatFallbackDeviceName(id),
       })
     } else {
-      const memberNameById = new Map<string, string>(
-        scope.members.map((member) => [String(member.userId), member.displayName])
+      const memberById = new Map(
+        scope.members.map((member) => [String(member.userId), member] as const)
       )
       baseResponse.members = buildDimensionRankingItems({
         primaryBreakdowns: thirdBreakdowns,
         dimensionModelBreakdowns: thirdModelBreakdowns,
         modelPricingService: this.modelPricingService,
-        resolveLabel: (id) => memberNameById.get(id) ?? `成员 #${id}`,
+        resolveLabel: (id) => memberById.get(id)?.displayName ?? `成员 #${id}`,
+        resolveMeta: (id) => {
+          const member = memberById.get(id)
+          if (!member) return undefined
+          return {
+            avatarUrl: member.avatarUrl,
+            initials: member.initials,
+          }
+        },
       })
     }
 
