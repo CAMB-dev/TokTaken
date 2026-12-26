@@ -5,6 +5,7 @@ import { test } from '@japa/runner'
 import type {
   OrganizationAnalyticsDashboardResponse,
   OrganizationOverviewDashboardResponse,
+  OverviewHeatmapResponse,
   OverviewRankingsResponse,
   OverviewRealtimeResponse,
   OverviewTrendResponse,
@@ -2205,6 +2206,182 @@ test.group(
       const outsiderRes = await client
         .get(`/api/v1/analytics/rankings/organizations/${orgId}`)
         .qs({ range: 'last_7d' })
+        .loginAs(outsider)
+      outsiderRes.assertStatus(404)
+    })
+  }
+)
+
+test.group(
+  'GET /api/v1/analytics/heatmap/{personal,organizations/:id} (Trailing 365-day activity)',
+  (group) => {
+    const suffix = randomUUID().slice(0, 8)
+    let owner: User
+    let member: User
+    let outsider: User
+    let orgId: number
+    let ownerDeviceId: string
+    let ownerDeviceKey: string
+    let memberDeviceId: string
+    let memberDeviceKey: string
+
+    group.setup(async () => {
+      owner = await User.create({
+        displayName: `Heatmap Owner ${suffix}`,
+        email: `hm-owner-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `hm-owner-${suffix}`,
+      })
+      member = await User.create({
+        displayName: `Heatmap Member ${suffix}`,
+        email: `hm-member-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `hm-member-${suffix}`,
+      })
+      outsider = await User.create({
+        displayName: `Heatmap Outsider ${suffix}`,
+        email: `hm-outsider-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `hm-outsider-${suffix}`,
+      })
+
+      const orgService = await app.container.make(OrganizationService)
+      const created = await orgService.createOrganization(owner.id, {
+        name: `Heatmap Org ${suffix}`,
+        slug: `hm-org-${suffix}`,
+      })
+      orgId = created.organization.id
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: member.id,
+        role: 'member',
+      })
+
+      const deviceService = await app.container.make(DeviceService)
+      const dOwner = await deviceService.createDevice(owner.id, {
+        name: 'Heatmap Mac',
+        kind: 'mac',
+      })
+      ownerDeviceId = dOwner.device.id
+      ownerDeviceKey = dOwner.deviceKey
+
+      const dMember = await deviceService.createDevice(member.id, {
+        name: 'Heatmap Server',
+        kind: 'server',
+      })
+      memberDeviceId = dMember.device.id
+      memberDeviceKey = dMember.deviceKey
+    })
+
+    group.teardown(async () => {
+      const deviceIds = [ownerDeviceId, memberDeviceId].filter(Boolean)
+      if (deviceIds.length > 0) {
+        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+      }
+      if (orgId) {
+        await Organization.query().where('id', orgId).delete()
+      }
+      for (const user of [owner, member, outsider]) {
+        if (user) await user.delete()
+      }
+    })
+
+    test('returns 365 zero-filled days with activeDays, streaks, org aggregation, and blocks outsiders', async ({
+      client,
+      assert,
+    }) => {
+      const DAY_MS = 24 * 60 * 60 * 1000
+      const nowMs = Date.now()
+      const todayStartMs = Math.floor(nowMs / DAY_MS) * DAY_MS
+      const ingestAt = async (
+        deviceKey: string,
+        turnKey: string,
+        daysAgo: number,
+        inputTokens: number
+      ) => {
+        const at = new Date(todayStartMs - daysAgo * DAY_MS + 1000).toISOString()
+        const res = await client
+          .post('/api/v1/ingest/turns')
+          .header('Authorization', `Bearer ${deviceKey}`)
+          .json({
+            sessionId: `hm-sess-${turnKey}-${suffix}`,
+            turnId: `hm-turn-${turnKey}-${suffix}`,
+            harness: 'claude-code',
+            status: 'completed',
+            startedAt: at,
+            endedAt: at,
+            durationMs: 1000,
+            requests: [
+              {
+                requestId: `hm-req-${turnKey}`,
+                sequence: 0,
+                provider: 'anthropic',
+                model: 'claude-sonnet-4-6',
+                type: 'main',
+                status: 'ok',
+                startedAt: at,
+                durationMs: 1000,
+                usage: { inputTokens, outputTokens: 10_000 },
+              },
+            ],
+          } satisfies TelemetryTurnIngestInput)
+        res.assertStatus(201)
+      }
+
+      // Owner: 3-day historical streak (20, 19, 18 days ago) + 2-day current streak (1, 0 days ago)
+      await ingestAt(ownerDeviceKey, 'o-20', 20, 40_000)
+      await ingestAt(ownerDeviceKey, 'o-19', 19, 90_000)
+      await ingestAt(ownerDeviceKey, 'o-18', 18, 50_000)
+      await ingestAt(ownerDeviceKey, 'o-1', 1, 70_000)
+      await ingestAt(ownerDeviceKey, 'o-0', 0, 110_000)
+      // Out-of-window (370 days ago) MUST be excluded
+      await ingestAt(ownerDeviceKey, 'o-370', 370, 500_000)
+
+      // Member: active 2 days ago — bridges owner's current streak to 3 days in Org view!
+      await ingestAt(memberDeviceKey, 'm-2', 2, 60_000)
+
+      // 1. Personal heatmap (owner)
+      const personalRes = await client
+        .get('/api/v1/analytics/heatmap/personal')
+        .qs({ tzOffsetMinutes: 0 })
+        .loginAs(owner)
+      personalRes.assertStatus(200)
+      const personal = unwrapData<OverviewHeatmapResponse>(personalRes.body())
+
+      assert.lengthOf(personal.days, 365)
+      assert.equal(personal.summary.activeDays, 5)
+      assert.equal(personal.summary.longestStreakDays, 3)
+      assert.equal(personal.summary.currentStreakDays, 2)
+      assert.equal(personal.summary.totalTokens, 410_000)
+      assert.equal(personal.summary.maxDailyTokens, 120_000)
+      assert.isAbove(personal.summary.estimatedCostUsd, 0)
+      assert.equal(personal.days[364]?.totalTokens, 120_000)
+      assert.equal(personal.days[363]?.totalTokens, 80_000)
+      assert.equal(personal.days[362]?.totalTokens, 0)
+
+      // 2. Organization heatmap (owner + member combined)
+      const orgRes = await client
+        .get(`/api/v1/analytics/heatmap/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes: 0 })
+        .loginAs(member)
+      orgRes.assertStatus(200)
+      const org = unwrapData<OverviewHeatmapResponse>(orgRes.body())
+
+      assert.lengthOf(org.days, 365)
+      assert.equal(org.summary.activeDays, 6)
+      assert.equal(org.summary.longestStreakDays, 3)
+      assert.equal(org.summary.currentStreakDays, 3)
+      assert.equal(org.summary.totalTokens, 480_000)
+      assert.equal(org.days[362]?.totalTokens, 70_000)
+
+      // 3. Outsider blocked with 404
+      const outsiderRes = await client
+        .get(`/api/v1/analytics/heatmap/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes: 0 })
         .loginAs(outsider)
       outsiderRes.assertStatus(404)
     })

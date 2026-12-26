@@ -7,6 +7,8 @@ import type {
   OrganizationOverviewDashboardResponse,
   OverviewComparisonDeltas,
   OverviewDailyTrendPoint,
+  OverviewHeatmapQueryParams,
+  OverviewHeatmapResponse,
   OverviewQueryParams,
   OverviewRankingsQueryParams,
   OverviewRankingsResponse,
@@ -38,6 +40,10 @@ import { OrganizationNotFoundException } from '#exceptions/organization_exceptio
 import type Device from '#models/device'
 import DeviceRepository from '#repositories/device_repository'
 import OrganizationRepository from '#repositories/organization_repository'
+import {
+  buildActivityHeatmap,
+  resolveActivityHeatmapWindow,
+} from '#services/activity_heatmap_aggregator'
 import ModelPricingService, { type ModelUsageEntry } from '#services/model_pricing_service'
 import {
   buildDimensionRankingItems,
@@ -330,6 +336,32 @@ export default class TelemetryAnalyticsService {
       { mode: 'organization', members },
       params
     )
+  }
+
+  async getPersonalHeatmap(
+    userId: number,
+    params: OverviewHeatmapQueryParams = {}
+  ): Promise<OverviewHeatmapResponse> {
+    return this.buildOverviewHeatmapResponse({ ownerUserIds: [userId] }, params)
+  }
+
+  async getOrganizationHeatmap(
+    userId: number,
+    organizationId: number,
+    params: OverviewHeatmapQueryParams = {}
+  ): Promise<OverviewHeatmapResponse> {
+    const organization = await this.organizationRepository.getListItemForUser(
+      organizationId,
+      userId
+    )
+    if (!organization) {
+      throw new OrganizationNotFoundException(organizationId)
+    }
+
+    const members = await this.organizationRepository.listMembers(organizationId)
+    const memberUserIds = members.map((member) => member.userId)
+
+    return this.buildOverviewHeatmapResponse({ ownerUserIds: memberUserIds }, params)
   }
 
   async getPersonalDashboard(
@@ -1225,6 +1257,46 @@ export default class TelemetryAnalyticsService {
     }
 
     return baseResponse
+  }
+
+  private async buildOverviewHeatmapResponse(
+    filters: TelemetryFilter,
+    params: OverviewHeatmapQueryParams
+  ): Promise<OverviewHeatmapResponse> {
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const win = resolveActivityHeatmapWindow(tzOffsetMinutes)
+
+    const [dailySeries, dailyByModelSeries] = await Promise.all([
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.timeRange,
+        bucket: '1d',
+        tzOffsetMinutes,
+        filters,
+      }),
+      this.telemetryStore.queryTimeSeries({
+        timeRange: win.timeRange,
+        bucket: '1d',
+        tzOffsetMinutes,
+        filters,
+        groupBy: ['model'],
+      }),
+    ])
+
+    const { days, summary } = buildActivityHeatmap({
+      startMs: win.startMs,
+      tzOffsetMinutes,
+      dailySeries,
+      dailyByModelSeries,
+      modelPricingService: this.modelPricingService,
+    })
+
+    return {
+      generatedAt: win.generatedAt,
+      tzOffsetMinutes,
+      timeRange: win.timeRange,
+      days,
+      summary,
+    }
   }
 }
 

@@ -437,6 +437,32 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.heatmap.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/heatmap/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').overviewQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalHeatmap']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalHeatmap']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalHeatmap']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'analytics.heatmap.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/heatmap/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').overviewQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationHeatmap']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationHeatmap']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationHeatmap']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'analytics.personal': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/analytics/personal'

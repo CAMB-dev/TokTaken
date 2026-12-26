@@ -3,6 +3,8 @@ import type {
   OrganizationAnalyticsDashboardResponse,
   OrganizationAnalyticsQueryParams,
   OrganizationOverviewDashboardResponse,
+  OverviewHeatmapQueryParams,
+  OverviewHeatmapResponse,
   OverviewQueryParams,
   OverviewRankingsQueryParams,
   OverviewRankingsResponse,
@@ -132,6 +134,37 @@ export const analyticsService = {
 
     const response = await client<ApiSuccessResponse<OverviewRankingsResponse>>(
       `/api/v1/analytics/rankings/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchPersonalHeatmap(params: OverviewHeatmapQueryParams): Promise<OverviewHeatmapResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewHeatmapResponse>>(
+      '/api/v1/analytics/heatmap/personal',
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationHeatmap(
+    organizationId: number,
+    params: OverviewHeatmapQueryParams
+  ): Promise<OverviewHeatmapResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OverviewHeatmapResponse>>(
+      `/api/v1/analytics/heatmap/organizations/${organizationId}`,
       { query }
     )
     return response.data

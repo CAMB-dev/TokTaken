@@ -504,3 +504,107 @@
   outline: none;
 }
 
+/* 过去一年活跃度热力图：浅色 MD3 蓝色 5 阶语义色阶（完全派生自现有系统色板） */
+:root,
+html.ds,
+.ds {
+  --ds-heatmap-0: var(--md-sys-color-surface-container);
+  --ds-heatmap-1: color-mix(
+    in srgb,
+    var(--md-sys-color-primary-container) 80%,
+    var(--ds-series-1-mid)
+  );
+  --ds-heatmap-2: var(--ds-series-1-mid);
+  --ds-heatmap-3: color-mix(in srgb, var(--md-sys-color-primary) 62%, var(--ds-series-1-mid));
+  --ds-heatmap-4: var(--md-sys-color-primary);
+}
+
+.ds-heatmap-cell {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border: 0;
+  padding: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  transition:
+    transform var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard),
+    box-shadow var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+}
+
+@container page (min-width: 1600px) {
+  .ds-heatmap-cell {
+    border-radius: 4px;
+  }
+}
+
+.ds-heatmap-cell[data-level='0'] {
+  background: var(--ds-heatmap-0);
+}
+
+.ds-heatmap-cell[data-level='1'] {
+  background: var(--ds-heatmap-1);
+}
+
+.ds-heatmap-cell[data-level='2'] {
+  background: var(--ds-heatmap-2);
+}
+
+.ds-heatmap-cell[data-level='3'] {
+  background: var(--ds-heatmap-3);
+}
+
+.ds-heatmap-cell[data-level='4'] {
+  background: var(--ds-heatmap-4);
+}
+
+.ds-heatmap-cell:hover {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 1.5px var(--md-sys-color-primary);
+  position: relative;
+  z-index: 2;
+}
+
+.ds-heatmap-cell:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 2;
+}
+
+.ds-heatmap-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.ds-heatmap-swatch[data-level='0'] {
+  background: var(--ds-heatmap-0);
+}
+
+.ds-heatmap-swatch[data-level='1'] {
+  background: var(--ds-heatmap-1);
+}
+
+.ds-heatmap-swatch[data-level='2'] {
+  background: var(--ds-heatmap-2);
+}
+
+.ds-heatmap-swatch[data-level='3'] {
+  background: var(--ds-heatmap-3);
+}
+
+.ds-heatmap-swatch[data-level='4'] {
+  background: var(--ds-heatmap-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-heatmap-cell {
+    transition: none;
+  }
+  .ds-heatmap-cell:hover {
+    transform: none;
+  }
+}
+

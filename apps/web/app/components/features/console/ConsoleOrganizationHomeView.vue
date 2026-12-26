@@ -87,6 +87,7 @@ const coverageCard = computed<OverviewCoverageCard | null>(() => {
         />
       </div>
       <OverviewRankingsGrid scope="organization" :organization-id="organizationId" />
+      <OverviewActivityHeatmapCard scope="organization" :organization-id="organizationId" />
     </div>
   </div>
 </template>

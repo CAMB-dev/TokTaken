@@ -502,6 +502,39 @@ export interface OverviewRankingsResponse {
   members?: OverviewRankingItem[]
 }
 
+export interface OverviewHeatmapQueryParams {
+  /** Signed minutes east of UTC (e.g. +480 for UTC+8, -300 for UTC-5). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
+}
+
+export interface OverviewHeatmapDay {
+  /** Local calendar date label YYYY-MM-DD */
+  date: string
+  /** Start of the local calendar day as ISO-8601 UTC string */
+  bucketStart: string
+  totalTokens: number
+  estimatedCostUsd: number
+  turnCount: number
+  requestCount: number
+}
+
+export interface OverviewHeatmapSummary {
+  activeDays: number
+  longestStreakDays: number
+  currentStreakDays: number
+  totalTokens: number
+  estimatedCostUsd: number
+  maxDailyTokens: number
+}
+
+export interface OverviewHeatmapResponse {
+  generatedAt: string
+  tzOffsetMinutes: number
+  timeRange: TelemetryTimeRange
+  days: OverviewHeatmapDay[]
+  summary: OverviewHeatmapSummary
+}
+
 export interface PersonalOverviewDashboardResponse {
   generatedAt: string
   tzOffsetMinutes: number

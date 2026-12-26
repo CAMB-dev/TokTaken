@@ -99,6 +99,29 @@ export default class TelemetryAnalyticsController {
     return serialize(result)
   }
 
+  async personalHeatmap({ auth, request, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const query = await request.validateUsing(overviewQueryValidator, {
+      data: request.qs(),
+    })
+
+    const result = await this.telemetryAnalyticsService.getPersonalHeatmap(user.id, query)
+    return serialize(result)
+  }
+
+  async organizationHeatmap({ auth, params, request, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { id } = await request.validateUsing(organizationIdParamValidator, {
+      data: { id: params.id },
+    })
+    const query = await request.validateUsing(overviewQueryValidator, {
+      data: request.qs(),
+    })
+
+    const result = await this.telemetryAnalyticsService.getOrganizationHeatmap(user.id, id, query)
+    return serialize(result)
+  }
+
   async personal({ auth, request, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const query = await request.validateUsing(personalAnalyticsQueryValidator, {

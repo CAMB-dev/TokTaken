@@ -134,6 +134,12 @@ router
             'organizationRankings',
           ])
           .as('rankings.organization')
+        router
+          .get('heatmap/personal', [controllers.TelemetryAnalytics, 'personalHeatmap'])
+          .as('heatmap.personal')
+        router
+          .get('heatmap/organizations/:id', [controllers.TelemetryAnalytics, 'organizationHeatmap'])
+          .as('heatmap.organization')
         router.get('personal', [controllers.TelemetryAnalytics, 'personal']).as('personal')
         router
           .get('organizations/:id', [controllers.TelemetryAnalytics, 'organization'])

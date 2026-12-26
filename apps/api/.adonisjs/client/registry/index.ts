@@ -206,6 +206,18 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"rankings"],[0,"organizations"],[1,"id"]],
     types: placeholder as Registry['analytics.rankings.organization']['types'],
   },
+  'analytics.heatmap.personal': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/analytics/heatmap/personal',
+    tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"heatmap"],[0,"personal"]],
+    types: placeholder as Registry['analytics.heatmap.personal']['types'],
+  },
+  'analytics.heatmap.organization': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/analytics/heatmap/organizations/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"heatmap"],[0,"organizations"],[1,"id"]],
+    types: placeholder as Registry['analytics.heatmap.organization']['types'],
+  },
   'analytics.personal': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/analytics/personal',
