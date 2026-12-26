@@ -1,17 +1,10 @@
 <script setup lang="ts">
-import type { OrganizationListItem } from '@toktaken/shared'
 import { ref } from 'vue'
 import { useOrganizationsQuery } from '~/composables/queries/useOrganizationsQuery'
-import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
-import { formatOrganizationError, toOrganizationScopeRef } from '~/lib/organization-utils'
+import { formatOrganizationError } from '~/lib/organization-utils'
 
 const createDialogOpen = ref(false)
-const { activeScope, selectScope } = useWorkspaceScope()
 const { organizations, isPending, isError, error, refetch } = useOrganizationsQuery()
-
-function isActiveOrganization(org: OrganizationListItem): boolean {
-  return activeScope.value?.type === 'organization' && activeScope.value?.slug === org.slug
-}
 </script>
 
 <template>
@@ -46,14 +39,14 @@ function isActiveOrganization(org: OrganizationListItem): boolean {
     </div>
 
     <div v-else class="ds-card relative overflow-x-auto">
-      <table class="ds-table">
+      <table class="ds-table [&_td]:px-6 [&_th]:px-6">
         <thead>
           <tr>
-            <th class="w-full">组织</th>
+            <th>组织</th>
             <th>我的角色</th>
             <th class="is-num">成员</th>
-            <th>视图状态</th>
-            <th><span class="sr-only">操作</span></th>
+            <th>创建时间</th>
+            <th class="w-28 text-right"><span class="sr-only">操作</span></th>
           </tr>
         </thead>
         <tbody>
@@ -61,8 +54,6 @@ function isActiveOrganization(org: OrganizationListItem): boolean {
             v-for="org in organizations"
             :key="org.id"
             :organization="org"
-            :active="isActiveOrganization(org)"
-            @select-scope="selectScope(toOrganizationScopeRef(org))"
           />
           <tr v-if="isPending" aria-busy="true">
             <td colspan="5"><div class="ds-skeleton h-8" /></td>

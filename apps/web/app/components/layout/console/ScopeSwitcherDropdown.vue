@@ -1,15 +1,21 @@
 <script setup lang="ts">
+import type { AnalyticsScopeRef } from '@toktaken/shared'
 import { DropdownMenu, DropdownMenuTrigger } from '~/components/ui/dropdown-menu'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
+import { resolveScopeSwitchTarget } from '~/lib/scope-routes'
 
+const route = useRoute()
 const {
   activeScope,
   activeScopeLabel,
   personalScope,
   organizationScopes,
   isOrganizationScope,
-  selectScope,
 } = useWorkspaceScope()
+
+function resolveTarget(scope: AnalyticsScopeRef) {
+  return resolveScopeSwitchTarget(route.path, route.query, scope)
+}
 </script>
 
 <template>
@@ -40,7 +46,7 @@ const {
       :active-scope="activeScope"
       :personal-scope="personalScope"
       :organization-scopes="organizationScopes"
-      @select="selectScope"
+      :resolve-target="resolveTarget"
     />
   </DropdownMenu>
 </template>

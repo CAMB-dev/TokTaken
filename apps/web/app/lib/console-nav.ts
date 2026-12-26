@@ -13,6 +13,10 @@ export interface ConsoleNavItem {
 
 export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
   { id: 'overview', label: '总览', to: '/', icon: 'home', tone: 'blue', keywords: 'home 首页 总览 概览' },
+]
+
+/** 不在主导航列表内、但仍支持顶栏快捷搜索的页面入口 */
+export const CONSOLE_QUICK_SEARCH_ITEMS: ConsoleNavItem[] = [
   {
     id: 'telemetry',
     label: 'Token 统计',
@@ -27,7 +31,7 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
     to: '/organizations',
     icon: 'groups',
     tone: 'pink',
-    keywords: '视图 组织 成员 邀请 org workspace scope view',
+    keywords: '管理组织 视图 组织 成员 邀请 org workspace scope view',
   },
   {
     id: 'devices',
@@ -35,17 +39,6 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
     to: '/devices',
     icon: 'devices',
     tone: 'green',
-    keywords: 'device key 电脑 mac 服务器 虚拟机',
+    keywords: '开始收集 token 数据 创建设备 绑定设备 device key 注册 电脑 mac 服务器 虚拟机',
   },
-  {
-    id: 'security',
-    label: '安全性与登录',
-    to: '/security',
-    icon: 'lock',
-    tone: 'cyan',
-    keywords: '退出 github logto 手机号 oauth',
-  },
-  { id: 'harnesses', label: 'Harness 接入', icon: 'hub', tone: 'orange' },
-  { id: 'models', label: '模型与成本', icon: 'account_balance_wallet', tone: 'yellow' },
-  { id: 'storage', label: '数据与存储', icon: 'database', tone: 'blue' },
 ]

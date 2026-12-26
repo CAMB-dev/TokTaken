@@ -4,7 +4,6 @@ import type { ConsoleNavItem } from '~/lib/console-nav'
 defineProps<{
   item: ConsoleNavItem
   active: boolean
-  collapsed: boolean
 }>()
 </script>
 
@@ -15,7 +14,6 @@ defineProps<{
     :class="['ds-nav__item ds-state', active && 'is-active']"
     :aria-current="active ? 'page' : undefined"
     :aria-label="item.label"
-    :title="collapsed ? item.label : undefined"
   >
     <span :class="['ds-nav__icon', `ds-tone-${item.tone}`]">
       <GoogleIcon :name="item.icon" filled :size="20" />

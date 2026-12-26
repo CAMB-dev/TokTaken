@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { useLocalStorage } from '@vueuse/core'
 import { useTemplateRef, watch } from 'vue'
+import { useSecurityDialog } from '~/composables/shared/useSecurityDialog'
 
 const route = useRoute()
-const navCollapsed = useLocalStorage('toktaken-nav-collapsed', false)
 const pageRef = useTemplateRef<HTMLElement>('page')
+const { isOpen: securityDialogOpen } = useSecurityDialog()
 
 // 只有内容区滚动，切换页面时需要自己回到顶部
 watch(
@@ -14,9 +14,9 @@ watch(
 </script>
 
 <template>
-  <div :class="['ds-shell h-dvh', navCollapsed && 'is-collapsed']">
-    <ConsoleTopbar :nav-collapsed="navCollapsed" @toggle-nav="navCollapsed = !navCollapsed" />
-    <ConsoleSidebar :collapsed="navCollapsed" />
+  <div class="ds-shell h-dvh">
+    <ConsoleTopbar />
+    <ConsoleSidebar />
     <div class="ds-main">
       <main ref="page" class="ds-page">
         <div class="ds-page__inner">
@@ -24,5 +24,6 @@ watch(
         </div>
       </main>
     </div>
+    <SecurityDialog v-model:open="securityDialogOpen" />
   </div>
 </template>

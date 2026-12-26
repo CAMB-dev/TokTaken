@@ -8,17 +8,14 @@ import {
 } from '~/components/ui/dropdown-menu'
 import { useLogoutMutation } from '~/composables/mutations/useLogoutMutation'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
+import { useSecurityDialog } from '~/composables/shared/useSecurityDialog'
 
 const { user } = useAuthSessionQuery()
 const { mutate: logout, isPending: isLoggingOut } = useLogoutMutation()
+const { openSecurityDialog } = useSecurityDialog()
 
 const displayName = computed(() => user.value?.displayName ?? 'TokTaken 用户')
 const contact = computed(() => user.value?.email ?? user.value?.phoneNumber ?? null)
-
-const accountLinks = [
-  { to: '/security', icon: 'lock', label: '安全性与登录' },
-  { to: '/devices', icon: 'devices', label: '设备与密钥' },
-] as const
 </script>
 
 <template>
@@ -47,12 +44,21 @@ const accountLinks = [
       </div>
 
       <div class="ds-account-menu__list">
-        <DropdownMenuItem v-for="item in accountLinks" :key="item.to" as-child>
-          <NuxtLink :to="item.to" class="ds-account-menu__item">
+        <DropdownMenuItem as-child @select="openSecurityDialog()">
+          <button type="button" class="ds-account-menu__item">
             <span class="ds-account-menu__icon">
-              <GoogleIcon :name="item.icon" :size="20" />
+              <GoogleIcon name="lock" :size="20" />
             </span>
-            <span class="ds-account-menu__label ds-label-l truncate">{{ item.label }}</span>
+            <span class="ds-account-menu__label ds-label-l truncate">安全性与登录</span>
+            <GoogleIcon name="chevron_right" :size="18" class="ds-account-menu__chevron" />
+          </button>
+        </DropdownMenuItem>
+        <DropdownMenuItem as-child>
+          <NuxtLink to="/devices" class="ds-account-menu__item">
+            <span class="ds-account-menu__icon">
+              <GoogleIcon name="devices" :size="20" />
+            </span>
+            <span class="ds-account-menu__label ds-label-l truncate">设备与密钥</span>
             <GoogleIcon name="chevron_right" :size="18" class="ds-account-menu__chevron" />
           </NuxtLink>
         </DropdownMenuItem>

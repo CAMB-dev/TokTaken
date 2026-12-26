@@ -1,9 +1,10 @@
 import { OAUTH_FRONTEND_CALLBACK_PATH_PREFIX } from '@toktaken/shared'
 import { AUTH_SESSION_STALE_TIME_MS } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
+import { readStoredScopeHeader, toScopeHeaderFromPath } from '~/lib/scope-routes'
 import { authService } from '~/services/auth.service'
 
-const PROTECTED_PREFIXES = ['/analytics', '/devices', '/organizations', '/security'] as const
+const PROTECTED_PREFIXES = ['/analytics', '/devices', '/organizations', '/org'] as const
 
 function isOAuthCallbackRoute(path: string): boolean {
   return (
@@ -30,7 +31,13 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
 
   const { $queryClient } = useNuxtApp()
-  const scopeHeaderState = useState<string | null>('toktaken-workspace-scope', () => null)
+  const scopeHeaderState = useState<string | null>('toktaken-workspace-scope', () =>
+    readStoredScopeHeader()
+  )
+  const routeScopeHeader = toScopeHeaderFromPath(to.path)
+  if (routeScopeHeader) {
+    scopeHeaderState.value = routeScopeHeader
+  }
 
   let isAuthenticated: boolean
 

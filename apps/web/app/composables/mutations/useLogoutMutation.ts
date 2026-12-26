@@ -1,6 +1,7 @@
 import type { AuthSessionResponse } from '@toktaken/shared'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { queryKeys } from '~/lib/query-keys'
+import { clearStoredScopeHeader } from '~/lib/scope-routes'
 import { authService, DEFAULT_AUTH_PROVIDERS } from '~/services/auth.service'
 
 export function useLogoutMutation() {
@@ -18,6 +19,7 @@ export function useLogoutMutation() {
       }
 
       scopeHeaderState.value = null
+      clearStoredScopeHeader()
       queryClient.setQueryData<AuthSessionResponse>(queryKeys.auth.session(), nextGuestSession)
       await queryClient.invalidateQueries({ queryKey: queryKeys.auth.all })
       await navigateTo('/')

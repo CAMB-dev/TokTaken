@@ -105,6 +105,7 @@
   border-radius: var(--ds-scope-menu-item-radius);
   background: transparent;
   color: var(--md-sys-color-on-surface);
+  text-decoration: none;
   cursor: pointer;
   outline: none;
 }
@@ -484,6 +485,15 @@
   max-width: min(312px, calc(100vw - 24px));
 }
 
+/* 弹窗（AppDialog）：去除 shadcn 内置 ring 描边，沿用下拉浮层柔和扩散投影 */
+.ds-dialog[data-slot='dialog-content'] {
+  border: none;
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  --tw-ring-shadow: 0 0 #0000;
+  outline: none;
+}
+
 .ds-delta__trigger {
   display: inline;
   padding: 0;
@@ -620,5 +630,109 @@ html.ds,
 .ds-device-create-card:hover {
   border-color: var(--md-sys-color-primary);
   background: var(--md-sys-color-surface-container-lowest);
+}
+
+/* 侧边栏底部「开始收集 Token 数据」快速上手卡片：偏白柔光极光底 + 右上角双星芒 */
+.ds-sidebar-guide-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--md-sys-shape-corner-large);
+  border: 1px solid
+    color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container-lowest));
+  background:
+    radial-gradient(
+      115% 88% at 104% -12%,
+      color-mix(in srgb, var(--ds-tone-purple) 36%, transparent) 0%,
+      color-mix(in srgb, var(--md-sys-color-secondary-container) 34%, transparent) 44%,
+      transparent 74%
+    ),
+    radial-gradient(
+      90% 80% at -8% 112%,
+      color-mix(in srgb, var(--ds-tone-cyan) 24%, transparent) 0%,
+      transparent 66%
+    ),
+    linear-gradient(
+      155deg,
+      var(--md-sys-color-surface-container-lowest) 0%,
+      color-mix(
+          in srgb,
+          var(--md-sys-color-primary-container) 20%,
+          var(--md-sys-color-surface-container-lowest)
+        )
+        100%
+    );
+  box-shadow: none;
+  transition:
+    border-color var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard),
+    box-shadow var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard);
+}
+
+.ds-sidebar-guide-card.is-active {
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 24%,
+    var(--md-sys-color-surface-container-lowest)
+  );
+}
+
+.ds-sidebar-guide-card:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 24%,
+    var(--md-sys-color-surface-container-lowest)
+  );
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--md-sys-color-primary) 15%, transparent);
+}
+
+.ds-sidebar-guide-card__spark {
+  position: absolute;
+  pointer-events: none;
+  clip-path: polygon(
+    50% 0%,
+    62% 38%,
+    100% 50%,
+    62% 62%,
+    50% 100%,
+    38% 62%,
+    0% 50%,
+    38% 38%
+  );
+  background: linear-gradient(135deg, var(--md-sys-color-primary), var(--ds-series-7));
+  transition: transform var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard);
+}
+
+.ds-sidebar-guide-card__spark--lg {
+  top: 13px;
+  right: 16px;
+  width: 14px;
+  height: 14px;
+  opacity: 0.72;
+}
+
+.ds-sidebar-guide-card__spark--sm {
+  top: 29px;
+  right: 32px;
+  width: 8px;
+  height: 8px;
+  opacity: 0.45;
+}
+
+.ds-sidebar-guide-card:hover .ds-sidebar-guide-card__spark--lg {
+  transform: rotate(22deg) scale(1.1);
+}
+
+.ds-sidebar-guide-card:hover .ds-sidebar-guide-card__spark--sm {
+  transform: rotate(-18deg) scale(1.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-sidebar-guide-card,
+  .ds-sidebar-guide-card__spark {
+    transition: none;
+  }
+  .ds-sidebar-guide-card:hover .ds-sidebar-guide-card__spark--lg,
+  .ds-sidebar-guide-card:hover .ds-sidebar-guide-card__spark--sm {
+    transform: none;
+  }
 }
 

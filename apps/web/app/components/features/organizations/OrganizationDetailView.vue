@@ -4,13 +4,11 @@ import { computed, ref } from 'vue'
 import { useUpdateMemberRoleMutation } from '~/composables/mutations/useOrganizationMemberMutations'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { useOrganizationDetailQuery } from '~/composables/queries/useOrganizationDetailQuery'
-import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
-import { formatOrganizationError, toOrganizationScopeRef } from '~/lib/organization-utils'
+import { formatOrganizationError } from '~/lib/organization-utils'
 
 const props = defineProps<{ organizationId: number }>()
 
 const { user } = useAuthSessionQuery()
-const { activeScope, selectScope } = useWorkspaceScope()
 const { organization, members, isPending, isError, error } = useOrganizationDetailQuery(
   () => props.organizationId
 )
@@ -30,17 +28,6 @@ const canManageInvite = computed(
 const transferCandidates = computed(() =>
   members.value.filter((member) => member.role !== 'owner' && member.userId !== user.value?.id)
 )
-const isCurrentScope = computed(
-  () =>
-    Boolean(organization.value) &&
-    activeScope.value?.type === 'organization' &&
-    activeScope.value.slug === organization.value?.slug
-)
-
-async function handleSelectScope() {
-  if (!organization.value) return
-  await selectScope(toOrganizationScopeRef(organization.value))
-}
 
 async function handleUpdateRole(member: OrganizationMemberSummary, role: OrganizationMemberRoleUpdate) {
   actionError.value = null
@@ -81,9 +68,7 @@ function handleOpenRemove(member: OrganizationMemberSummary) {
   <div v-else>
     <OrganizationDetailHeader
       :organization="organization"
-      :active="isCurrentScope"
       :can-transfer-ownership="transferCandidates.length > 0"
-      @select-scope="handleSelectScope"
       @open-leave="leaveDialogOpen = true"
       @open-transfer="handleOpenTransfer(null)"
     />

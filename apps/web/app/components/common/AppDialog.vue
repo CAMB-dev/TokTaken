@@ -15,7 +15,7 @@ const open = defineModel<boolean>('open', { required: true })
   <Dialog v-model:open="open">
     <DialogContent
       :show-close-button="false"
-      class="gap-0 rounded-(--md-sys-shape-corner-extra-large) bg-card p-6 shadow-(--md-sys-elevation-level3) ring-0 sm:max-w-[480px]"
+      class="ds-dialog gap-0 rounded-(--md-sys-shape-corner-extra-large) bg-card p-6 shadow-(--ds-elevation-popover) ring-0 sm:max-w-[480px]"
     >
       <DialogTitle class="ds-headline-s text-2xl leading-8 font-normal">{{ title }}</DialogTitle>
       <DialogDescription class="mt-4">

@@ -7,17 +7,14 @@ import { toneForId } from '~/lib/tones'
 withDefaults(
   defineProps<{
     organization: OrganizationListItem
-    active?: boolean
     canTransferOwnership?: boolean
   }>(),
   {
-    active: false,
     canTransferOwnership: false,
   }
 )
 
 const emit = defineEmits<{
-  selectScope: []
   openLeave: []
   openTransfer: []
 }>()
@@ -48,10 +45,12 @@ const emit = defineEmits<{
       </div>
 
       <div class="ds-pagehead__actions">
-        <StatusBadge v-if="active" tone="info" icon="check_circle" label="当前视图" />
-        <button v-else type="button" class="ds-btn ds-btn--filled" @click="emit('selectScope')">
-          切换到此视图
-        </button>
+        <NuxtLink
+          :to="`/org/${encodeURIComponent(organization.slug)}`"
+          class="ds-btn ds-btn--filled"
+        >
+          进入组织视图
+        </NuxtLink>
 
         <DropdownMenu>
           <DropdownMenuTrigger as-child>

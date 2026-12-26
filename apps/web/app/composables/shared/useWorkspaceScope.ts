@@ -3,26 +3,14 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { computed, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
-
-const SCOPE_STORAGE_KEY = 'toktaken-active-scope'
-
-function readStoredScopeHeader(): string | null {
-  if (!import.meta.client) return null
-  try {
-    return window.localStorage.getItem(SCOPE_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function writeStoredScopeHeader(value: string) {
-  if (!import.meta.client) return
-  try {
-    window.localStorage.setItem(SCOPE_STORAGE_KEY, value)
-  } catch {
-    // Ignore storage quota or privacy-mode errors.
-  }
-}
+import {
+  buildScopeAnalyticsPath,
+  buildScopeOverviewPath,
+  parseScopeFromPath,
+  readStoredScopeHeader,
+  resolveScopeSwitchTarget,
+  writeStoredScopeHeader,
+} from '~/lib/scope-routes'
 
 export function toScopeHeader(scope: AnalyticsScopeRef): string {
   if (scope.type === 'organization') {
@@ -32,21 +20,14 @@ export function toScopeHeader(scope: AnalyticsScopeRef): string {
 }
 
 export function useWorkspaceScope() {
+  const route = useRoute()
   const queryClient = useQueryClient()
-  const { user } = useAuthSessionQuery()
+  const { user, isPending: isSessionPending } = useAuthSessionQuery()
   const selectedScopeHeader = useState<string | null>('toktaken-workspace-scope', () =>
     readStoredScopeHeader()
   )
 
-  watch(
-    () => user.value?.activeScope,
-    (serverScope) => {
-      if (serverScope && !selectedScopeHeader.value) {
-        selectedScopeHeader.value = toScopeHeader(serverScope)
-      }
-    },
-    { immediate: true }
-  )
+  const routeScope = computed(() => parseScopeFromPath(route.path))
 
   const availableScopes = computed<AnalyticsScopeRef[]>(() => {
     if (!user.value) return []
@@ -56,23 +37,69 @@ export function useWorkspaceScope() {
     return [user.value.activeScope]
   })
 
-  const activeScope = computed<AnalyticsScopeRef | null>(() => {
-    if (!user.value) return null
-    if (!selectedScopeHeader.value) {
-      return user.value.activeScope
-    }
-    const matched = availableScopes.value.find(
-      (scope) => toScopeHeader(scope) === selectedScopeHeader.value
-    )
-    return matched ?? user.value.activeScope
-  })
-
   const personalScope = computed<AnalyticsScopeRef | null>(
     () => availableScopes.value.find((scope) => scope.type === 'personal') ?? null
   )
 
   const organizationScopes = computed<AnalyticsScopeRef[]>(() =>
     availableScopes.value.filter((scope) => scope.type === 'organization')
+  )
+
+  const routeOrganizationSlug = computed<string | null>(() =>
+    routeScope.value.mode === 'organization' ? routeScope.value.slug : null
+  )
+
+  const routeOrganizationScope = computed<AnalyticsScopeRef | null>(() => {
+    if (!routeOrganizationSlug.value) return null
+    return (
+      organizationScopes.value.find((scope) => scope.slug === routeOrganizationSlug.value) ?? null
+    )
+  })
+
+  const isRouteOrganizationNotFound = computed(
+    () =>
+      Boolean(routeOrganizationSlug.value) &&
+      Boolean(user.value) &&
+      !isSessionPending.value &&
+      !routeOrganizationScope.value
+  )
+
+  const activeScope = computed<AnalyticsScopeRef | null>(() => {
+    if (!user.value) return null
+
+    if (routeScope.value.mode === 'personal') {
+      return personalScope.value ?? user.value.activeScope
+    }
+
+    if (routeScope.value.mode === 'organization') {
+      return routeOrganizationScope.value
+    }
+
+    if (!selectedScopeHeader.value) {
+      return personalScope.value ?? user.value.activeScope
+    }
+
+    const matched = availableScopes.value.find(
+      (scope) => toScopeHeader(scope) === selectedScopeHeader.value
+    )
+    return matched ?? personalScope.value ?? user.value.activeScope
+  })
+
+  watch(
+    [routeScope, routeOrganizationScope],
+    ([parsed, matchedOrg]) => {
+      if (parsed.mode === 'personal') {
+        selectedScopeHeader.value = 'personal'
+        writeStoredScopeHeader('personal')
+        return
+      }
+      if (parsed.mode === 'organization' && matchedOrg) {
+        const header = toScopeHeader(matchedOrg)
+        selectedScopeHeader.value = header
+        writeStoredScopeHeader(header)
+      }
+    },
+    { immediate: true }
   )
 
   const isOrganizationScope = computed(() => activeScope.value?.type === 'organization')
@@ -84,11 +111,17 @@ export function useWorkspaceScope() {
   })
 
   const activeScopeLabel = computed(() => {
+    if (routeScope.value.mode === 'organization' && !routeOrganizationScope.value) {
+      return routeOrganizationSlug.value ?? '组织视图'
+    }
     if (!activeScope.value) return '个人视图'
     return activeScope.value.type === 'personal' ? '个人视图' : activeScope.value.name
   })
 
-  async function selectScope(scope: AnalyticsScopeRef) {
+  const scopeOverviewPath = computed(() => buildScopeOverviewPath(activeScope.value))
+  const scopeAnalyticsPath = computed(() => buildScopeAnalyticsPath(activeScope.value))
+
+  function syncScopeCache(scope: AnalyticsScopeRef) {
     const header = toScopeHeader(scope)
     selectedScopeHeader.value = header
     writeStoredScopeHeader(header)
@@ -103,17 +136,23 @@ export function useWorkspaceScope() {
         },
       })
     }
+  }
 
+  async function selectScope(scope: AnalyticsScopeRef) {
+    syncScopeCache(scope)
+    const target = resolveScopeSwitchTarget(route.path, route.query, scope)
+    if (target.path !== route.path) {
+      await navigateTo(target)
+    }
     await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session() })
   }
 
   async function resetToPersonalScope() {
-    if (personalScope.value) {
-      await selectScope(personalScope.value)
-      return
-    }
     selectedScopeHeader.value = 'personal'
     writeStoredScopeHeader('personal')
+    if (personalScope.value) {
+      syncScopeCache(personalScope.value)
+    }
     await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session() })
   }
 
@@ -125,6 +164,11 @@ export function useWorkspaceScope() {
     organizationScopes,
     isOrganizationScope,
     activeScopeLabel,
+    scopeOverviewPath,
+    scopeAnalyticsPath,
+    routeOrganizationSlug,
+    routeOrganizationScope,
+    isRouteOrganizationNotFound,
     selectedScopeHeader,
     selectScope,
     resetToPersonalScope,

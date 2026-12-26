@@ -1,35 +1,54 @@
 import type { Ref } from 'vue'
 import { computed } from 'vue'
 import { useOrganizationsQuery } from '~/composables/queries/useOrganizationsQuery'
-import { CONSOLE_NAV_ITEMS } from '~/lib/console-nav'
+import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
+import { CONSOLE_NAV_ITEMS, CONSOLE_QUICK_SEARCH_ITEMS } from '~/lib/console-nav'
 
 export interface ConsoleSearchResult {
+  key: string
   to: string
   label: string
   icon: string
-  group: '页面' | '组织'
+  group: '页面' | '组织视图'
 }
 
-/** 顶栏搜索：匹配已开放的页面与当前用户所属的组织。 */
+/** 顶栏搜索：匹配已开放的页面（遵循当前深链接视图）与当前用户所属的组织视图。 */
 export function useConsoleSearch(query: Ref<string>) {
   const { organizations } = useOrganizationsQuery()
+  const { scopeOverviewPath, scopeAnalyticsPath } = useWorkspaceScope()
 
   const results = computed<ConsoleSearchResult[]>(() => {
     const needle = query.value.trim().toLowerCase()
     const matches = (text: string) => text.toLowerCase().includes(needle)
 
-    const pages = CONSOLE_NAV_ITEMS.flatMap((item) =>
-      item.to && matches(`${item.label} ${item.keywords ?? ''}`)
-        ? [{ to: item.to, label: item.label, icon: item.icon, group: '页面' as const }]
+    const pages = [...CONSOLE_NAV_ITEMS, ...CONSOLE_QUICK_SEARCH_ITEMS].flatMap((item) => {
+      const target =
+        item.id === 'overview'
+          ? scopeOverviewPath.value
+          : item.id === 'telemetry'
+            ? scopeAnalyticsPath.value
+            : item.to
+
+      return target && matches(`${item.label} ${item.keywords ?? ''}`)
+        ? [
+            {
+              key: `page:${item.id}`,
+              to: target,
+              label: item.label,
+              icon: item.icon,
+              group: '页面' as const,
+            },
+          ]
         : []
-    )
+    })
     const orgs = organizations.value
       .filter((org) => matches(`${org.name} ${org.slug}`))
       .map((org) => ({
-        to: `/organizations/${org.id}`,
+        key: `org:${org.slug}`,
+        to: `/org/${encodeURIComponent(org.slug)}`,
         label: org.name,
         icon: 'corporate_fare',
-        group: '组织' as const,
+        group: '组织视图' as const,
       }))
     return [...pages, ...orgs].slice(0, 10)
   })

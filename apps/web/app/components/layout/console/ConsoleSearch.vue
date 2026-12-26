@@ -58,7 +58,7 @@ async function go(index: number) {
       <button
         v-for="(item, index) in results"
         :id="`console-search-${index}`"
-        :key="item.to"
+        :key="item.key"
         type="button"
         role="option"
         tabindex="-1"

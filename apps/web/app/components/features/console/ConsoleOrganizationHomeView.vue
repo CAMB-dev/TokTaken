@@ -9,7 +9,10 @@ import { formatExactNumber, formatLocalTimeHHmm } from '~/lib/telemetry-format'
 
 const props = defineProps<{
   organizationId: number
+  organizationSlug: string
 }>()
+
+const analyticsTo = computed(() => `/org/${encodeURIComponent(props.organizationSlug)}/analytics`)
 
 const trendRange = ref<OverviewTrendRange>('last_7d')
 
@@ -75,6 +78,7 @@ const coverageCard = computed<OverviewCoverageCard | null>(() => {
           :is-loading="isTrendLoading"
           :is-fetching="isTrendFetching"
           :is-error="isTrendError"
+          :analytics-to="analyticsTo"
           @retry="refetchTrend()"
         />
         <OverviewRealtimeCard

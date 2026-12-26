@@ -15,13 +15,19 @@ import {
   formatUsd,
 } from '~/lib/telemetry-format'
 
-const props = defineProps<{
-  trend: OverviewTrendResponse | null
-  range: OverviewTrendRange
-  isLoading: boolean
-  isFetching: boolean
-  isError: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    trend: OverviewTrendResponse | null
+    range: OverviewTrendRange
+    isLoading: boolean
+    isFetching: boolean
+    isError: boolean
+    analyticsTo?: string
+  }>(),
+  {
+    analyticsTo: '/analytics',
+  }
+)
 
 const emit = defineEmits<{
   'update:range': [range: OverviewTrendRange]
@@ -127,7 +133,7 @@ const tabs = computed<MetricTabItem[]>(() => {
           </span>
         </div>
       </div>
-      <NuxtLink to="/analytics" class="ds-btn ds-btn--text ds-btn--sm">
+      <NuxtLink :to="analyticsTo" class="ds-btn ds-btn--text ds-btn--sm">
         <span>查看 Token 统计</span>
         <GoogleIcon name="chevron_right" :size="18" />
       </NuxtLink>

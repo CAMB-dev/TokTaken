@@ -6,27 +6,17 @@ import type {
 } from '@toktaken/shared'
 import type { DeviceConfirmAction } from '~/components/features/devices/DeviceConfirmActionDialog.vue'
 import type { DeviceStatusFilter } from '~/lib/device-utils'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useDevicesQuery } from '~/composables/queries/useDevicesQuery'
-import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
 import { DEVICE_STATUS_FILTERS, formatDeviceError } from '~/lib/device-utils'
 
-const { activeScope, activeOrganizationId, activeScopeLabel, isOrganizationScope } =
-  useWorkspaceScope()
+// 后端与共享类型保留组织级设备能力；当前 UI 仅开放个人设备管理，暂不随视图切换组织设备列表
+const PERSONAL_SCOPE_LABEL = '个人视图'
 
 const { devices, revokedCount, isInitialLoading, isLoadFailed, error, refetch } =
-  useDevicesQuery(activeOrganizationId)
-
-const canManage = computed(() => {
-  if (!isOrganizationScope.value) return true
-  const role = activeScope.value?.role
-  return role === 'owner' || role === 'admin'
-})
+  useDevicesQuery(null)
 
 const statusFilter = ref<DeviceStatusFilter>('all')
-watch(activeOrganizationId, () => {
-  statusFilter.value = 'all'
-})
 
 const filteredDevices = computed(() => {
   if (statusFilter.value === 'all') return devices.value
@@ -78,10 +68,6 @@ function handleRotated(result: RotateDeviceKeyResponse) {
 
 <template>
   <div class="space-y-5">
-    <InlineAlert v-if="isOrganizationScope && !canManage" tone="info">
-      你在当前组织为普通成员或只读角色，仅组织创建人或管理员可以注册与管理组织设备。
-    </InlineAlert>
-
     <div v-if="revokedCount > 0" class="flex items-center justify-end">
       <div
         class="inline-flex items-center rounded-full bg-(--md-sys-color-surface-container-lowest) p-0.5"
@@ -116,8 +102,8 @@ function handleRotated(result: RotateDeviceKeyResponse) {
     <DeviceCardGrid
       v-else
       :devices="filteredDevices"
-      :scope-label="activeScopeLabel"
-      :can-manage="canManage"
+      :scope-label="PERSONAL_SCOPE_LABEL"
+      :can-manage="true"
       :is-loading="isInitialLoading"
       @create="openCreate"
       @edit="openEdit"
@@ -129,8 +115,8 @@ function handleRotated(result: RotateDeviceKeyResponse) {
     <DeviceFormDialog
       v-model:open="formOpen"
       :device="editingDevice"
-      :organization-id="activeOrganizationId"
-      :scope-label="activeScopeLabel"
+      :organization-id="null"
+      :scope-label="PERSONAL_SCOPE_LABEL"
       @created="handleCreated"
     />
     <DeviceKeyRevealDialog

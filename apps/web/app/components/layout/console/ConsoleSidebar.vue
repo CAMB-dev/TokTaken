@@ -1,22 +1,28 @@
 <script setup lang="ts">
-import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
+import type { ConsoleNavItem } from '~/lib/console-nav'
+import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
+import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
 import { CONSOLE_NAV_ITEMS } from '~/lib/console-nav'
-
-defineProps<{ collapsed: boolean }>()
+import { isScopeOverviewRoute } from '~/lib/scope-routes'
 
 const route = useRoute()
 const navRef = useTemplateRef<HTMLElement>('nav')
+const { scopeOverviewPath } = useWorkspaceScope()
 
-const footerLinks = [
-  { label: '隐私权', to: '/security' },
-  { label: '条款', to: '/security' },
-  { label: '帮助', to: '/security' },
-  { label: '关于', to: '/' },
-] as const
+const navItems = computed<ConsoleNavItem[]>(() =>
+  CONSOLE_NAV_ITEMS.map((item) =>
+    item.id === 'overview' ? { ...item, to: scopeOverviewPath.value } : item
+  )
+)
 
 function isRouteActive(path?: string): boolean {
   if (!path) return false
   return route.path === path || (path !== '/' && route.path.startsWith(`${path}/`))
+}
+
+function isNavItemActive(item: ConsoleNavItem): boolean {
+  if (item.id === 'overview') return isScopeOverviewRoute(route.path)
+  return isRouteActive(item.to)
 }
 
 // 窄屏时导航是横向滚动条，保证当前项可见
@@ -38,22 +44,28 @@ watch(() => route.path, revealActiveItem)
     </div>
     <nav ref="nav" class="ds-nav" aria-label="控制台导航">
       <ConsoleSidebarNavItem
-        v-for="item in CONSOLE_NAV_ITEMS"
+        v-for="item in navItems"
         :key="item.id"
         :item="item"
-        :active="isRouteActive(item.to)"
-        :collapsed="collapsed"
+        :active="isNavItemActive(item)"
       />
-      <div class="ds-nav__foot">
-        <NuxtLink
-          v-for="link in footerLinks"
-          :key="link.label"
-          :to="link.to"
-          class="hover:text-foreground"
-        >
-          {{ link.label }}
-        </NuxtLink>
-      </div>
+      <NuxtLink
+        to="/devices"
+        :class="[
+          'ds-nav__item ds-state min-[840px]:hidden',
+          isRouteActive('/devices') ? 'is-active' : 'bg-card',
+        ]"
+        :aria-current="isRouteActive('/devices') ? 'page' : undefined"
+        aria-label="开始收集 Token 数据"
+      >
+        <span class="ds-nav__icon ds-tone-green">
+          <GoogleIcon name="devices" filled :size="20" />
+        </span>
+        <span class="ds-nav__label">开始收集</span>
+      </NuxtLink>
     </nav>
+    <div class="flex-none px-[10px] pt-2 pb-4 max-[839px]:hidden">
+      <ConsoleSidebarDeviceCard :active="isRouteActive('/devices')" />
+    </div>
   </div>
 </template>
