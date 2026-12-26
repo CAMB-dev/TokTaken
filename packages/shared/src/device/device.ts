@@ -8,8 +8,6 @@ export interface DeviceSummary {
   id: string
   name: string
   kind: DeviceKind
-  os: string | null
-  hostname: string | null
   description: string | null
   status: DeviceStatus
   scopeType: AnalyticsScopeType
@@ -25,8 +23,6 @@ export interface DeviceSummary {
 export interface CreateDeviceRequest {
   name: string
   kind: DeviceKind
-  os?: string | null
-  hostname?: string | null
   description?: string | null
   organizationId?: number | null
 }
@@ -34,8 +30,6 @@ export interface CreateDeviceRequest {
 export interface UpdateDeviceRequest {
   name?: string
   kind?: DeviceKind
-  os?: string | null
-  hostname?: string | null
   description?: string | null
 }
 

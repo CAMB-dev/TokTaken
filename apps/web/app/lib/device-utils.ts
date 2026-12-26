@@ -1,0 +1,81 @@
+import type { DeviceKind, DeviceStatus } from '@toktaken/shared'
+import { extractApiErrorCode, formatZhDateTime } from '~/lib/organization-utils'
+
+export interface DeviceKindOption {
+  kind: DeviceKind
+  label: string
+  description: string
+  icon: string
+}
+
+export const DEVICE_KIND_OPTIONS: ReadonlyArray<DeviceKindOption> = [
+  { kind: 'desktop', label: '电脑', description: 'Windows 或 Linux 工作站', icon: 'desktop_windows' },
+  { kind: 'mac', label: 'Mac', description: 'MacBook、Mac Studio 等', icon: 'laptop_mac' },
+  { kind: 'server', label: '服务器', description: '物理机、云主机', icon: 'dns' },
+  { kind: 'vm', label: '虚拟机', description: '沙箱、CI Runner', icon: 'deployed_code' },
+  { kind: 'other', label: '其他', description: '容器、边缘设备', icon: 'memory' },
+]
+
+const KIND_OPTION_MAP = new Map<DeviceKind, DeviceKindOption>(
+  DEVICE_KIND_OPTIONS.map((item) => [item.kind, item])
+)
+
+export function getDeviceKindOption(kind: DeviceKind): DeviceKindOption {
+  return (
+    KIND_OPTION_MAP.get(kind) ?? {
+      kind: 'other',
+      label: '其他',
+      description: '容器、边缘设备',
+      icon: 'memory',
+    }
+  )
+}
+
+export type DeviceStatusFilter = 'all' | DeviceStatus
+
+/** 当设备数达到该阈值（满两行 4 列）时，将「注册设备」卡片置顶到网格首位，避免翻找。 */
+export const DEVICE_CREATE_FIRST_THRESHOLD = 8
+
+export const DEVICE_STATUS_FILTERS: ReadonlyArray<{
+  value: DeviceStatusFilter
+  label: string
+}> = [
+  { value: 'all', label: '全部' },
+  { value: 'active', label: '使用中' },
+  { value: 'revoked', label: '已吊销' },
+]
+
+export function formatDeviceLastSeen(value?: string | null): string {
+  return formatZhDateTime(value) ?? '尚无上报'
+}
+
+export function buildDeviceEnvSnippet(deviceKey: string, apiBaseUrl: string): string {
+  const normalizedBase = apiBaseUrl.replace(/\/+$/, '')
+  return [
+    `export TOKTAKEN_API_URL="${normalizedBase}"`,
+    `export TOKTAKEN_DEVICE_KEY="${deviceKey}"`,
+  ].join('\n')
+}
+
+const DEVICE_ERROR_MESSAGES: Record<string, string> = {
+  E_DEVICE_NOT_FOUND: '未找到该设备，可能已被删除',
+  E_DEVICE_ACCESS_DENIED: '你没有权限操作该设备',
+  E_DEVICE_ALREADY_REVOKED: '该设备已处于吊销状态，无法执行此操作',
+  E_ORGANIZATION_ACCESS_DENIED: '只有组织创建人或管理员可以管理组织设备',
+  E_VALIDATION_ERROR: '请检查表单内容是否填写正确',
+}
+
+export function formatDeviceError(err: unknown, fallback = '操作失败，请稍后重试'): string {
+  const code = extractApiErrorCode(err)
+  if (code && DEVICE_ERROR_MESSAGES[code]) {
+    return DEVICE_ERROR_MESSAGES[code]
+  }
+
+  const message = (err as { data?: { error?: { message?: unknown } } } | null)?.data?.error
+    ?.message
+  if (typeof message === 'string' && message.trim().length > 0) {
+    return message
+  }
+
+  return fallback
+}

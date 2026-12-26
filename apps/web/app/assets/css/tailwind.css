@@ -608,3 +608,17 @@ html.ds,
   }
 }
 
+/* 设备卡片网格里的「注册设备」缺省大卡片 */
+.ds-device-create-card {
+  border: 1.5px dashed var(--md-sys-color-outline-variant);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 65%, transparent);
+  transition:
+    background-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard),
+    border-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+}
+
+.ds-device-create-card:hover {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+

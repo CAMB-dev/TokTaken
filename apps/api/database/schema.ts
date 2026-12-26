@@ -8,18 +8,7 @@ import { BaseModel, column } from '@adonisjs/lucid/orm'
 import { DateTime } from 'luxon'
 
 export class AuthAccessTokenSchema extends BaseModel {
-  static $columns = [
-    'abilities',
-    'createdAt',
-    'expiresAt',
-    'hash',
-    'id',
-    'lastUsedAt',
-    'name',
-    'tokenableId',
-    'type',
-    'updatedAt',
-  ] as const
+  static $columns = ['abilities', 'createdAt', 'expiresAt', 'hash', 'id', 'lastUsedAt', 'name', 'tokenableId', 'type', 'updatedAt'] as const
   $columns = AuthAccessTokenSchema.$columns
   @column()
   declare abilities: string
@@ -44,35 +33,15 @@ export class AuthAccessTokenSchema extends BaseModel {
 }
 
 export class DeviceSchema extends BaseModel {
-  static $columns = [
-    'createdAt',
-    'description',
-    'hostname',
-    'id',
-    'keyHash',
-    'keyPrefix',
-    'keyRotatedAt',
-    'kind',
-    'lastSeenAt',
-    'lastSeenIp',
-    'name',
-    'organizationId',
-    'os',
-    'ownerUserId',
-    'revokedAt',
-    'status',
-    'updatedAt',
-  ] as const
+  static $columns = ['createdAt', 'description', 'id', 'keyHash', 'keyPrefix', 'keyRotatedAt', 'kind', 'lastSeenAt', 'lastSeenIp', 'name', 'organizationId', 'ownerUserId', 'revokedAt', 'status', 'updatedAt'] as const
   $columns = DeviceSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
   @column()
   declare description: string | null
-  @column()
-  declare hostname: string | null
   @column({ isPrimary: true })
   declare id: string
-  @column({ serializeAs: null })
+  @column()
   declare keyHash: string
   @column()
   declare keyPrefix: string
@@ -89,8 +58,6 @@ export class DeviceSchema extends BaseModel {
   @column()
   declare organizationId: number | null
   @column()
-  declare os: string | null
-  @column()
   declare ownerUserId: number
   @column.dateTime()
   declare revokedAt: DateTime | null
@@ -101,18 +68,7 @@ export class DeviceSchema extends BaseModel {
 }
 
 export class OrganizationInvitationSchema extends BaseModel {
-  static $columns = [
-    'createdAt',
-    'createdByUserId',
-    'expiresAt',
-    'id',
-    'organizationId',
-    'revokedAt',
-    'role',
-    'token',
-    'updatedAt',
-    'useCount',
-  ] as const
+  static $columns = ['createdAt', 'createdByUserId', 'expiresAt', 'id', 'organizationId', 'revokedAt', 'role', 'token', 'updatedAt', 'useCount'] as const
   $columns = OrganizationInvitationSchema.$columns
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -154,15 +110,7 @@ export class OrganizationMemberSchema extends BaseModel {
 }
 
 export class OrganizationSchema extends BaseModel {
-  static $columns = [
-    'avatarUrl',
-    'createdAt',
-    'createdByUserId',
-    'id',
-    'name',
-    'slug',
-    'updatedAt',
-  ] as const
+  static $columns = ['avatarUrl', 'createdAt', 'createdByUserId', 'id', 'name', 'slug', 'updatedAt'] as const
   $columns = OrganizationSchema.$columns
   @column()
   declare avatarUrl: string | null
@@ -181,20 +129,7 @@ export class OrganizationSchema extends BaseModel {
 }
 
 export class UserIdentitySchema extends BaseModel {
-  static $columns = [
-    'avatarUrl',
-    'createdAt',
-    'displayName',
-    'email',
-    'id',
-    'lastLoginAt',
-    'phoneNumber',
-    'provider',
-    'providerAccountId',
-    'rawProfile',
-    'updatedAt',
-    'userId',
-  ] as const
+  static $columns = ['avatarUrl', 'createdAt', 'displayName', 'email', 'id', 'lastLoginAt', 'phoneNumber', 'provider', 'providerAccountId', 'rawProfile', 'updatedAt', 'userId'] as const
   $columns = UserIdentitySchema.$columns
   @column()
   declare avatarUrl: string | null
@@ -215,7 +150,7 @@ export class UserIdentitySchema extends BaseModel {
   @column()
   declare providerAccountId: string
   @column()
-  declare rawProfile: Record<string, unknown> | null
+  declare rawProfile: any | null
   @column.dateTime({ autoCreate: true, autoUpdate: true })
   declare updatedAt: DateTime | null
   @column()
@@ -223,16 +158,7 @@ export class UserIdentitySchema extends BaseModel {
 }
 
 export class UserSchema extends BaseModel {
-  static $columns = [
-    'avatarUrl',
-    'createdAt',
-    'displayName',
-    'email',
-    'id',
-    'personalSlug',
-    'phoneNumber',
-    'updatedAt',
-  ] as const
+  static $columns = ['avatarUrl', 'createdAt', 'displayName', 'email', 'id', 'personalSlug', 'phoneNumber', 'updatedAt'] as const
   $columns = UserSchema.$columns
   @column()
   declare avatarUrl: string | null

@@ -95,8 +95,6 @@ export default class DeviceService {
       organizationId,
       name: payload.name.trim(),
       kind: payload.kind,
-      os: normalizeOptionalText(payload.os),
-      hostname: normalizeOptionalText(payload.hostname),
       description: normalizeOptionalText(payload.description),
       status: 'active',
       keyPrefix: generatedKey.keyPrefix,
@@ -122,12 +120,6 @@ export default class DeviceService {
     }
     if (payload.kind !== undefined) {
       patch.kind = payload.kind
-    }
-    if (payload.os !== undefined) {
-      patch.os = normalizeOptionalText(payload.os)
-    }
-    if (payload.hostname !== undefined) {
-      patch.hostname = normalizeOptionalText(payload.hostname)
     }
     if (payload.description !== undefined) {
       patch.description = normalizeOptionalText(payload.description)
@@ -219,8 +211,6 @@ export default class DeviceService {
       id: device.id,
       name: device.name,
       kind: normalizeDeviceKind(device.kind),
-      os: device.os ?? null,
-      hostname: device.hostname ?? null,
       description: device.description ?? null,
       status: normalizeDeviceStatus(device.status),
       scopeType: organizationId === null ? 'personal' : 'organization',

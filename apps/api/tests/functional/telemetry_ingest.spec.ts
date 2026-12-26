@@ -28,8 +28,6 @@ test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
     const activeCreated = await deviceService.createDevice(testUser.id, {
       name: 'Functional Test Mac',
       kind: 'mac',
-      os: 'macOS 15.2',
-      hostname: 'test-mbp',
     })
     activeDeviceId = activeCreated.device.id
     activeDeviceKey = activeCreated.deviceKey

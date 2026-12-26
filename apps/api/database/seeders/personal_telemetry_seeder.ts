@@ -17,8 +17,6 @@ import TelemetryIngestService from '#services/telemetry_ingest_service'
 interface SeedDeviceBlueprint {
   name: string
   kind: DeviceKind
-  os: string
-  hostname: string
   description: string
   weight: number
 }
@@ -41,24 +39,18 @@ const SEED_DEVICES: readonly SeedDeviceBlueprint[] = [
   {
     name: 'MacBook Pro M4 Max',
     kind: 'mac',
-    os: 'macOS 15.2',
-    hostname: 'hanmo-mbp.local',
     description: '日常主力开发笔记本',
     weight: 0.5,
   },
   {
     name: 'Tokyo GPU Devbox',
     kind: 'server',
-    os: 'Ubuntu 24.04 LTS',
-    hostname: 'devbox-tokyo-01',
     description: '远程高并发 Agent 运行节点',
     weight: 0.3,
   },
   {
     name: 'Workstation Linux',
     kind: 'desktop',
-    os: 'Arch Linux',
-    hostname: 'hanmo-arch',
     description: '桌面 Linux 编译与调试主机',
     weight: 0.2,
   },
@@ -419,8 +411,6 @@ export default class PersonalTelemetrySeeder extends BaseSeeder {
           organizationId: null,
           name: blueprint.name,
           kind: blueprint.kind,
-          os: blueprint.os,
-          hostname: blueprint.hostname,
           description: blueprint.description,
           status: 'active',
           keyPrefix: generatedKey.keyPrefix,

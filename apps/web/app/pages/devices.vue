@@ -9,8 +9,5 @@ useHead({
 </script>
 
 <template>
-  <div>
-    <PageHeader title="设备与密钥" description="每台设备使用独立密钥，用量按设备归属" />
-    <DeviceOverviewSection />
-  </div>
+  <DeviceOverviewSection />
 </template>

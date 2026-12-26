@@ -17,8 +17,6 @@ export interface CreateDeviceRecordDto {
   organizationId: number | null
   name: string
   kind: DeviceKind
-  os: string | null
-  hostname: string | null
   description: string | null
   status: DeviceStatus
   keyPrefix: string
@@ -28,8 +26,6 @@ export interface CreateDeviceRecordDto {
 export interface UpdateDeviceRecordDto {
   name?: string
   kind?: DeviceKind
-  os?: string | null
-  hostname?: string | null
   description?: string | null
 }
 

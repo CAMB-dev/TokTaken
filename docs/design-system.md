@@ -44,7 +44,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 ## 4. 色彩
 
 - **主色** `--primary` `#0B57D0`；**选中态** `--secondary` `#C2E7FF`；**错误** `--destructive` `#B3261E`。
-- **表面**：画布 `--background`，卡片 `--card`，菜单 `--popover`，弹窗与标签 `--muted`。
+- **表面**：画布 `--background`，卡片与弹窗 `--card`，菜单 `--popover`，标签 `--muted`。
 - **状态**：`StatusBadge` 固定为图标 + 文字 + 颜色，色调有 `success`、`warning`、`danger`、`info`、`neutral`。
 - **色调**：`blue`、`purple`、`green`、`cyan`、`orange`、`pink`、`yellow`，定义在 `lib/tones.ts`，用于导航图标和头像。成员与组织按 ID 固定取色（`toneForId`）。
 
@@ -88,7 +88,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 | 缓存命中率 | `bolt` | 转让 / 移除成员 | `swap_horiz` / `person_remove` |
 | 输出 Token | `psychology` | 加载失败 / 加载中 | `cloud_off` / `progress_activity` |
 | 请求 / 平均延迟 | `speed` / `timer` | 邀请过期 / 撤销 / 无效 | `schedule` / `cancel` / `link_off` |
-| 过去一年活跃度热力图 | `calendar_month` | | |
+| 过去一年活跃度热力图 | `calendar_month` | 编辑 / 密钥 / 吊销 / 删除 | `edit` / `key` / `block` / `delete` |
 
 设备类型：`desktop_windows`、`laptop_mac`、`dns`、`deployed_code`、`memory`。
 
@@ -123,7 +123,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 | `/analytics` | 按当前视图切换个人全量统计（含设备与近期轮次）或组织全员聚合统计（含成员用量表、隐藏个人设备与轮次明细）；筛选同步到 URL |
 | `/organizations` | 组织列表与空态引导，页头与空态均可创建组织，与个人视图分开管理 |
 | `/organizations/:id` | 成员表 + 邀请链接；转让与退出收进更多菜单 |
-| `/devices` | 设备列表、接入步骤、支持的设备类型 |
+| `/devices` | 不设顶部页头，整页采用 4 列卡片网格（`@min-[1100px]/page` 下 4 列，700–1099px 为 2 列，窄屏 1 列；一设备一卡，展示设备类型、密钥前缀、备注、状态徽标、最近上报时间及编辑/轮换密钥/吊销/删除操作菜单）；末尾配虚线缺省「注册设备」大卡片，当设备数量达到 8 台及以上时自动将该入口卡片置顶至网格首位；存在已吊销设备时顶部显示状态筛选药丸；创建或轮换密钥后通过一次性密钥弹窗提供复制密钥与环境变量片段 |
 | `/security` | 登录方式表 + 当前会话 |
 | `/login`、`/auth/callback/*`、`/invites/*` | 居中单卡，最大宽度 448px，不渲染外壳 |
 

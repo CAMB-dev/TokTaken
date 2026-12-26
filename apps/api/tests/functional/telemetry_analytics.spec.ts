@@ -58,8 +58,6 @@ test.group('GET /api/v1/analytics/personal (PostgreSQL functional)', (group) => 
     const dA1 = await deviceService.createDevice(userA.id, {
       name: 'Alpha MacBook',
       kind: 'mac',
-      os: 'macOS 15.2',
-      hostname: 'alpha-mbp',
     })
     deviceA1Id = dA1.device.id
     deviceA1Key = dA1.deviceKey
@@ -67,8 +65,6 @@ test.group('GET /api/v1/analytics/personal (PostgreSQL functional)', (group) => 
     const dA2 = await deviceService.createDevice(userA.id, {
       name: 'Beta GPU Server',
       kind: 'server',
-      os: 'Ubuntu 24.04',
-      hostname: 'beta-gpu',
     })
     deviceA2Id = dA2.device.id
     deviceA2Key = dA2.deviceKey

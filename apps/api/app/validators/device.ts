@@ -11,8 +11,6 @@ export const listDevicesQueryValidator = vine.create({
 export const createDeviceValidator = vine.create({
   name: vine.string().trim().minLength(1).maxLength(120),
   kind: vine.enum(deviceKinds),
-  os: vine.string().trim().maxLength(64).nullable().optional(),
-  hostname: vine.string().trim().maxLength(255).nullable().optional(),
   description: vine.string().trim().maxLength(500).nullable().optional(),
   organizationId: vine.number().positive().withoutDecimals().nullable().optional(),
 })
@@ -20,8 +18,6 @@ export const createDeviceValidator = vine.create({
 export const updateDeviceValidator = vine.create({
   name: vine.string().trim().minLength(1).maxLength(120).optional(),
   kind: vine.enum(deviceKinds).optional(),
-  os: vine.string().trim().maxLength(64).nullable().optional(),
-  hostname: vine.string().trim().maxLength(255).nullable().optional(),
   description: vine.string().trim().maxLength(500).nullable().optional(),
 })
 

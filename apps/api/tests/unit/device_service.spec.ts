@@ -80,8 +80,6 @@ class InMemoryDeviceRepository {
     device.organizationId = record.organizationId
     device.name = record.name
     device.kind = record.kind
-    device.os = record.os
-    device.hostname = record.hostname
     device.description = record.description
     device.status = record.status
     device.keyPrefix = record.keyPrefix
@@ -99,8 +97,6 @@ class InMemoryDeviceRepository {
   async update(device: Device, patch: UpdateDeviceRecordDto): Promise<Device> {
     if (patch.name !== undefined) device.name = patch.name
     if (patch.kind !== undefined) device.kind = patch.kind
-    if (patch.os !== undefined) device.os = patch.os
-    if (patch.hostname !== undefined) device.hostname = patch.hostname
     if (patch.description !== undefined) device.description = patch.description
     device.updatedAt = DateTime.utc()
     return device
@@ -252,8 +248,6 @@ test.group('DeviceService', () => {
     const created = await service.createDevice(10, {
       name: 'MacBook Pro M4',
       kind: 'mac',
-      os: 'macOS 15.2',
-      hostname: 'mbp-local',
       description: 'Primary dev machine',
     })
 
