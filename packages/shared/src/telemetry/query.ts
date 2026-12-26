@@ -75,6 +75,12 @@ export interface TelemetryTimeSeriesPoint {
 export interface TelemetrySummaryQuery {
   timeRange: TelemetryTimeRange
   filters?: TelemetryFilter
+  /**
+   * Optional per-turn duration cap (ms) applied when aggregating turn durations
+   * (`avgTurnDurationMs`, `totalTurnDurationMs`) to protect against idle/sleep outliers.
+   * Each storage driver translates this into its native SQL dialect.
+   */
+  maxTurnDurationMs?: number
 }
 
 export interface TelemetrySummaryMetrics {
@@ -93,6 +99,9 @@ export interface TelemetrySummaryMetrics {
   avgLatencyMs: number | null
   avgTtftMs?: number | null
   avgTurnDurationMs?: number | null
+  totalTurnDurationMs?: number
+  /** Distinct active users with at least one turn having reliable duration (`duration_ms > 0`) */
+  activeTurnDurationUserCount?: number
   activeDeviceCount?: number
   activeProjectCount?: number
   activeUserCount?: number
@@ -318,6 +327,26 @@ export interface PersonalOverviewTodayMetrics extends OverviewTodayMetrics {
 
 export interface OrganizationOverviewTodayMetrics extends OverviewTodayMetrics {
   activeMemberCount: number
+  /** Sum of reliable (and capped) turn durations across the organization today */
+  totalTurnDurationMs: number
+  /** Distinct active members who contributed at least one turn with reliable duration today */
+  activeTurnDurationMemberCount: number
+  /** Total organization turn duration divided by activeTurnDurationMemberCount (may exceed 86,400,000 ms) */
+  perCapitaAgentDurationMs: number | null
+}
+
+export interface OrganizationOverviewViewerRankingMetric {
+  /** 1-based competition rank among today's active members, or null if viewer has no activity today */
+  rank: number | null
+  /** Number of active members in the organization today (ranking denominator) */
+  activeMemberCount: number
+  /** Viewer's own value for this metric today (tokens or estimated USD) */
+  value: number
+}
+
+export interface OrganizationOverviewViewerRanking {
+  byTokens: OrganizationOverviewViewerRankingMetric
+  byCost: OrganizationOverviewViewerRankingMetric
 }
 
 export interface OverviewYesterdaySameTimeMetrics {
@@ -326,6 +355,7 @@ export interface OverviewYesterdaySameTimeMetrics {
   turnCount: number
   requestCount: number
   avgTurnDurationMs: number | null
+  perCapitaAgentDurationMs?: number | null
 }
 
 export interface OverviewComparisonDeltas {
@@ -334,6 +364,7 @@ export interface OverviewComparisonDeltas {
   estimatedCostDeltaRate: number | null
   turnCountDeltaRate: number | null
   requestCountDeltaRate: number | null
+  perCapitaAgentDurationDeltaRate?: number | null
 }
 
 export interface OverviewDailyTrendPoint {
@@ -563,5 +594,6 @@ export interface OrganizationOverviewDashboardResponse {
   today: OrganizationOverviewTodayMetrics
   yesterdaySameTime: OverviewYesterdaySameTimeMetrics
   comparison: OverviewComparisonDeltas
+  viewerRanking: OrganizationOverviewViewerRanking
   last7d: OverviewSevenDayTrend
 }

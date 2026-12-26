@@ -66,6 +66,26 @@ export function formatDurationMs(ms: number | null | undefined): string {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
 }
 
+/** 格式化 Agent 累计 / 人均运行时长，超过 24 小时（86,400 秒）继续按总小时展示，不折算为天。 */
+export function formatAgentDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'
+  if (ms === 0) return '0 s'
+  if (ms < 999.5) return `${Math.round(ms)} ms`
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`
+
+  const totalSeconds = Math.round(ms / 1000)
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60)
+    const seconds = totalSeconds % 60
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+  }
+
+  const totalMinutes = Math.round(totalSeconds / 60)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0 ? `${formatExactNumber(hours)}h ${minutes}m` : `${formatExactNumber(hours)}h`
+}
+
 export function formatTtlLabel(ttlKey: string): { label: string; shortLabel: string } {
   const seconds = Number(ttlKey)
   if (!Number.isFinite(seconds) || seconds <= 0) {

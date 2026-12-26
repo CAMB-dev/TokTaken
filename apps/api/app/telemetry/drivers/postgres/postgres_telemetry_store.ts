@@ -108,6 +108,18 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     const connection = db.connection(this.config.connection)
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
     const turnWhere = buildTurnWhereClause(query.timeRange, query.filters, this.safeRequestsTable)
+    const maxTurnDurationMs =
+      typeof query.maxTurnDurationMs === 'number' &&
+      Number.isFinite(query.maxTurnDurationMs) &&
+      query.maxTurnDurationMs > 0
+        ? Math.trunc(query.maxTurnDurationMs)
+        : null
+    const turnDurationExpr =
+      maxTurnDurationMs !== null ? 'LEAST(t.duration_ms, ?)' : 't.duration_ms'
+    const turnDurationBindings =
+      maxTurnDurationMs !== null
+        ? [maxTurnDurationMs, maxTurnDurationMs, ...turnWhere.bindings]
+        : turnWhere.bindings
 
     const [summaryResult, ttlResult, turnDurationResult] = await Promise.all([
       connection.rawQuery(
@@ -122,7 +134,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
           COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
           COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
           COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
-          AVG(duration_ms)::double precision AS avg_latency_ms,
+          AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
           AVG(ttft_ms)::double precision AS avg_ttft_ms,
           COUNT(DISTINCT device_id)::bigint AS active_device_count,
           COUNT(DISTINCT NULLIF(BTRIM(project_key), ''))::bigint AS active_project_count,
@@ -148,11 +160,13 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       connection.rawQuery(
         `
         SELECT
-          AVG(t.duration_ms)::double precision AS avg_turn_duration_ms
+          AVG(${turnDurationExpr}) FILTER (WHERE t.duration_ms > 0)::double precision AS avg_turn_duration_ms,
+          COALESCE(SUM(${turnDurationExpr}) FILTER (WHERE t.duration_ms > 0), 0)::bigint AS total_turn_duration_ms,
+          COUNT(DISTINCT t.owner_user_id) FILTER (WHERE t.duration_ms > 0)::bigint AS active_turn_duration_user_count
         FROM ${this.safeTurnsTable} t
         WHERE ${turnWhere.sql}
         `,
-        turnWhere.bindings
+        turnDurationBindings
       ),
     ])
 
@@ -186,6 +200,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
       avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
       avgTurnDurationMs: toNullableRoundedNumber(turnDurationRow.avg_turn_duration_ms),
+      totalTurnDurationMs: toSafeNumber(turnDurationRow.total_turn_duration_ms),
+      activeTurnDurationUserCount: toSafeNumber(turnDurationRow.active_turn_duration_user_count),
       activeDeviceCount: toSafeNumber(row.active_device_count),
       activeProjectCount: toSafeNumber(row.active_project_count),
       activeUserCount: toSafeNumber(row.active_user_count),
@@ -305,7 +321,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     const secExpr = query.secondaryDimension
       ? getDimensionExpression(query.secondaryDimension)
       : null
-    const maxLimit = secExpr ? 1000 : 100
+    const maxLimit = secExpr ? 10000 : 1000
     const limit = Math.max(1, Math.min(maxLimit, query.limit ?? DEFAULT_BREAKDOWN_LIMIT))
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
 

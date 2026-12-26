@@ -28,7 +28,8 @@ TokTaken/
 ├── packages/
 │   └── shared/            # @toktaken/shared — Cross-app domain types, telemetry event/query specs, API envelopes
 ├── docs/
-│   └── design-system.md   # Living frontend design system specification (single source of truth)
+│   ├── design-system.md       # Living frontend design system specification (single source of truth)
+│   └── telemetry-duration.md  # Turn/request duration reliability, zero-duration exclusion & capping rules
 ├── docker-compose.yml     # Local PostgreSQL (TimescaleDB-ready PG 17)
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -185,6 +186,7 @@ TokTaken's time-series telemetry plane starts on **PostgreSQL (with TimescaleDB 
 3. **Append-Only, Flat Event Model**: Telemetry events represent immutable point-in-time request/turn observations keyed by `occurredAt` + `eventId`. Never design telemetry features that depend on in-place `UPDATE` or relational foreign-key `JOIN`s between telemetry events and control-plane PostgreSQL tables (since Doris will live in a separate cluster!). Resolve control-plane metadata (project/harness names, pricing) in the service layer or enrich at ingestion time.
 4. **Batch-First Write Path**: Always ingest via `TelemetryStoreContract.ingestBatch(events)` so the write path maps efficiently to PostgreSQL multi-row `INSERT`/`COPY` today and Apache Doris HTTP Stream Load tomorrow.
 5. **Migration Path**: When migrating live data to Doris, implement a `DualWriteTelemetryStore` adapter registered via `TelemetryManager.extend()` to shadow-write, validate parity, and switch reads with zero downtime.
+6. **Duration Reliability & Capping Semantics**: Follow [`docs/telemetry-duration.md`](docs/telemetry-duration.md) across all harness adapters and telemetry store drivers (`durationMs = 0` means unreliable/unknown duration excluded from runtime sums/averages/denominators; `TelemetrySummaryQuery.maxTurnDurationMs` is enforced inside each driver).
 
 ---
 

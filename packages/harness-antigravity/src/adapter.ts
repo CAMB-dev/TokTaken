@@ -305,6 +305,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
         ? { fallbackModel: payload.modelName }
         : {}),
       ...(payload.terminationReason ? { latestTerminationReason: payload.terminationReason } : {}),
+      latestEndedAtIso: ctx.now.toISOString(),
       sqliteEnrichments,
     })
 

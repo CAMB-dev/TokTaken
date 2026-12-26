@@ -815,6 +815,7 @@ test.group(
     const HOUR_MS = 60 * 60 * 1000
     let owner: User
     let member: User
+    let quietMember: User
     let outsider: User
     let orgId: number
     let ownerDevice1Id: string
@@ -839,6 +840,13 @@ test.group(
         avatarUrl: null,
         personalSlug: `overview-member-${suffix}`,
       })
+      quietMember = await User.create({
+        displayName: `Overview Quiet ${suffix}`,
+        email: `overview-quiet-${suffix}@toktaken.test`,
+        phoneNumber: null,
+        avatarUrl: null,
+        personalSlug: `overview-quiet-${suffix}`,
+      })
       outsider = await User.create({
         displayName: `Overview Outsider ${suffix}`,
         email: `overview-outsider-${suffix}@toktaken.test`,
@@ -857,6 +865,11 @@ test.group(
       await OrganizationMember.create({
         organizationId: orgId,
         userId: member.id,
+        role: 'member',
+      })
+      await OrganizationMember.create({
+        organizationId: orgId,
+        userId: quietMember.id,
         role: 'member',
       })
 
@@ -886,7 +899,7 @@ test.group(
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
-      for (const user of [owner, member, outsider]) {
+      for (const user of [owner, member, quietMember, outsider]) {
         if (user) {
           await user.delete()
         }
@@ -1177,19 +1190,157 @@ test.group(
 
       const org = unwrapData<OrganizationOverviewDashboardResponse>(orgRes.body())
       assert.equal(org.organization.id, orgId)
-      assert.equal(org.organization.memberCount, 2)
+      assert.equal(org.organization.memberCount, 3)
       assert.equal(org.today.totalTokens, 700_000) // 600k owner + 100k member
       assert.equal(org.today.turnCount, 3)
       assert.equal(org.today.requestCount, 3)
       assert.equal(org.today.activeMemberCount, 2)
       assert.equal(org.today.activeProjectCount, 3) // toktaken, agent-runtime, billing-engine
       assert.equal(org.today.avgTurnDurationMs, 4000) // (6000 + 4000 + 2000) / 3
+      assert.equal(org.today.totalTurnDurationMs, 12000) // 6000 + 4000 + 2000
+      assert.equal(org.today.activeTurnDurationMemberCount, 2)
+      assert.equal(org.today.perCapitaAgentDurationMs, 6000) // 12000 / 2 active members
       assert.equal(org.yesterdaySameTime.totalTokens, 300_000)
+      assert.equal(org.yesterdaySameTime.perCapitaAgentDurationMs, 5000) // 5000 / 1 active member yesterday
+      assert.equal(org.comparison.perCapitaAgentDurationDeltaRate, 0.2) // (6000 - 5000) / 5000 = +20%
+      // Member has 100k tokens vs Owner's 600k tokens -> Member is rank 2 / 2 active members
+      assert.equal(org.viewerRanking.byTokens.rank, 2)
+      assert.equal(org.viewerRanking.byTokens.activeMemberCount, 2)
+      assert.equal(org.viewerRanking.byTokens.value, 100_000)
+      assert.equal(org.viewerRanking.byCost.rank, 2)
+      assert.equal(org.viewerRanking.byCost.activeMemberCount, 2)
+      assert.isAbove(org.viewerRanking.byCost.value, 0)
       assert.lengthOf(org.last7d.days, 7)
       assert.equal(org.last7d.days[6]?.totalTokens, 700_000)
       assert.equal(org.last7d.totals.totalTokens, 2_000_000)
       assert.isUndefined((org.today as unknown as Record<string, unknown>).activeDeviceCount)
       assert.isUndefined((org as unknown as Record<string, unknown>).registeredDeviceCount)
+
+      // Owner views the same organization overview -> rank 1 / 2 active members
+      const ownerOrgRes = await client
+        .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes })
+        .loginAs(owner)
+      ownerOrgRes.assertStatus(200)
+      const ownerOrg = unwrapData<OrganizationOverviewDashboardResponse>(ownerOrgRes.body())
+      assert.equal(ownerOrg.viewerRanking.byTokens.rank, 1)
+      assert.equal(ownerOrg.viewerRanking.byTokens.activeMemberCount, 2)
+      assert.equal(ownerOrg.viewerRanking.byTokens.value, 600_000)
+      assert.equal(ownerOrg.viewerRanking.byCost.rank, 1)
+      assert.closeTo(ownerOrg.viewerRanking.byCost.value, 1.809, 1e-4)
+
+      // Inactive member views the same organization overview -> rank null / 2 active members
+      const quietOrgRes = await client
+        .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+        .qs({ tzOffsetMinutes })
+        .loginAs(quietMember)
+      quietOrgRes.assertStatus(200)
+      const quietOrg = unwrapData<OrganizationOverviewDashboardResponse>(quietOrgRes.body())
+      assert.isNull(quietOrg.viewerRanking.byTokens.rank)
+      assert.equal(quietOrg.viewerRanking.byTokens.activeMemberCount, 2)
+      assert.equal(quietOrg.viewerRanking.byTokens.value, 0)
+      assert.isNull(quietOrg.viewerRanking.byCost.rank)
+      assert.equal(quietOrg.viewerRanking.byCost.activeMemberCount, 2)
+      assert.equal(quietOrg.viewerRanking.byCost.value, 0)
+
+      // 3. Zero-duration historical backfill turn is excluded from duration totals/averages/denominator
+      //    while outlier > 30m turn is capped at 1,800,000 ms (30 min) by PostgreSQL LEAST(...)
+      const deviceService = await app.container.make(DeviceService)
+      const dQuiet = await deviceService.createDevice(quietMember.id, {
+        name: 'Quiet Backfill Laptop',
+        kind: 'mac',
+      })
+      try {
+        // Quiet member uploads a historical turn with unreliable duration (durationMs = 0)
+        const rZero = await client
+          .post('/api/v1/ingest/turns')
+          .header('Authorization', `Bearer ${dQuiet.deviceKey}`)
+          .json({
+            sessionId: `ov-sq-${suffix}`,
+            turnId: `ov-tq-zero-${suffix}`,
+            harness: 'antigravity-cli',
+            projectKey: 'backfill-proj',
+            status: 'completed',
+            startedAt: todayT2Start,
+            endedAt: todayT2Start,
+            durationMs: 0,
+            requests: [
+              {
+                requestId: 'ov-req-q0',
+                sequence: 0,
+                provider: 'google',
+                model: 'gemini-4-neon',
+                type: 'main',
+                status: 'ok',
+                startedAt: todayT2Start,
+                durationMs: 0,
+                usage: {
+                  inputTokens: 30_000,
+                  outputTokens: 20_000,
+                  cacheReadTokens: 0,
+                  cacheWriteTokens: 0,
+                },
+              },
+            ],
+          } satisfies TelemetryTurnIngestInput)
+        rZero.assertStatus(201)
+
+        // Owner uploads an outlier 2-hour turn (7,200,000 ms) -> must be capped to 30m (1,800,000 ms)
+        const rOutlier = await client
+          .post('/api/v1/ingest/turns')
+          .header('Authorization', `Bearer ${ownerDevice1Key}`)
+          .json({
+            sessionId: `ov-s-out-${suffix}`,
+            turnId: `ov-t-out-${suffix}`,
+            harness: 'antigravity-cli',
+            projectKey: 'toktaken',
+            status: 'completed',
+            startedAt: todayT2Start,
+            endedAt: todayT2End,
+            durationMs: 7_200_000,
+            requests: [
+              {
+                requestId: 'ov-req-out',
+                sequence: 0,
+                provider: 'google',
+                model: 'gemini-4-neon',
+                type: 'main',
+                status: 'ok',
+                startedAt: todayT2Start,
+                durationMs: 5000,
+                usage: {
+                  inputTokens: 10_000,
+                  outputTokens: 5_000,
+                  cacheReadTokens: 0,
+                  cacheWriteTokens: 0,
+                },
+              },
+            ],
+          } satisfies TelemetryTurnIngestInput)
+        rOutlier.assertStatus(201)
+
+        const cappedRes = await client
+          .get(`/api/v1/analytics/overview/organizations/${orgId}`)
+          .qs({ tzOffsetMinutes })
+          .loginAs(quietMember)
+        cappedRes.assertStatus(200)
+        const capped = unwrapData<OrganizationOverviewDashboardResponse>(cappedRes.body())
+
+        // Tokens & active members include quietMember (3 active users, quietMember rank 3/3)
+        assert.equal(capped.today.activeMemberCount, 3)
+        assert.equal(capped.today.totalTokens, 765_000) // 700k + 50k + 15k
+        assert.equal(capped.viewerRanking.byTokens.rank, 3)
+        assert.equal(capped.viewerRanking.byTokens.activeMemberCount, 3)
+        // Duration stats exclude quietMember's durationMs=0 turn (denominator stays 2)
+        // and cap owner's 7,200,000 ms turn to 1,800,000 ms: total = 12,000 + 1,800,000 = 1,812,000
+        assert.equal(capped.today.activeTurnDurationMemberCount, 2)
+        assert.equal(capped.today.totalTurnDurationMs, 1_812_000)
+        assert.equal(capped.today.perCapitaAgentDurationMs, 906_000) // 1,812,000 / 2
+      } finally {
+        await db.from('telemetry_requests').where('device_id', dQuiet.device.id).delete()
+        await db.from('telemetry_turns').where('device_id', dQuiet.device.id).delete()
+        await db.from('devices').where('id', dQuiet.device.id).delete()
+      }
     })
   }
 )

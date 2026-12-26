@@ -4,6 +4,7 @@ import ModelPricingService from '#services/model_pricing_service'
 import {
   buildDimensionRankingItems,
   buildModelRankingItems,
+  computeOrganizationViewerRanking,
 } from '#services/overview_rankings_aggregator'
 
 function makeBreakdownRow(
@@ -116,5 +117,93 @@ test.group('overview_rankings_aggregator', () => {
     assert.equal(items[1]?.turnCount, 2)
     // claude-code (Opus + 1h cache write) costs strictly more than codex (gpt-4o-mini)
     assert.isAbove(items[1]!.estimatedCostUsd, items[0]!.estimatedCostUsd)
+  })
+
+  test('computes viewer rank independently by totalTokens vs estimatedCostUsd and handles inactive/tied viewers', ({
+    assert,
+  }) => {
+    const memberBreakdowns = [
+      makeBreakdownRow({ key: '101', totalTokens: 600_000, requestCount: 5 }),
+      makeBreakdownRow({ key: '102', totalTokens: 120_000, requestCount: 2 }),
+      makeBreakdownRow({ key: '103', totalTokens: 120_000, requestCount: 1 }),
+    ]
+    const memberModelBreakdowns = [
+      // User 101: huge tokens on cheap gpt-4o-mini -> rank #1 by tokens, #2 by cost
+      makeBreakdownRow({
+        key: '101',
+        secondaryKey: 'gpt-4o-mini',
+        inputTokens: 500_000,
+        outputTokens: 100_000,
+        totalTokens: 600_000,
+        requestCount: 5,
+      }),
+      // User 102: fewer tokens on expensive claude-opus-4-6 -> rank #2 (tied) by tokens, #1 by cost
+      makeBreakdownRow({
+        key: '102',
+        secondaryKey: 'claude-opus-4-6',
+        inputTokens: 100_000,
+        outputTokens: 20_000,
+        totalTokens: 120_000,
+        requestCount: 2,
+      }),
+      // User 103: tied on tokens with 102, cheapest model -> rank #2 (tied) by tokens, #3 by cost
+      makeBreakdownRow({
+        key: '103',
+        secondaryKey: 'gpt-5-nano',
+        inputTokens: 100_000,
+        outputTokens: 20_000,
+        totalTokens: 120_000,
+        requestCount: 1,
+      }),
+    ]
+
+    const rank101 = computeOrganizationViewerRanking({
+      viewerUserId: 101,
+      memberBreakdowns,
+      memberModelBreakdowns,
+      modelPricingService: pricing,
+      activeMemberCount: 3,
+    })
+    assert.equal(rank101.byTokens.rank, 1)
+    assert.equal(rank101.byTokens.activeMemberCount, 3)
+    assert.equal(rank101.byTokens.value, 600_000)
+    assert.equal(rank101.byCost.rank, 2)
+    assert.equal(rank101.byCost.activeMemberCount, 3)
+
+    const rank102 = computeOrganizationViewerRanking({
+      viewerUserId: 102,
+      memberBreakdowns,
+      memberModelBreakdowns,
+      modelPricingService: pricing,
+      activeMemberCount: 3,
+    })
+    assert.equal(rank102.byTokens.rank, 2)
+    assert.equal(rank102.byCost.rank, 1)
+
+    const rank103 = computeOrganizationViewerRanking({
+      viewerUserId: 103,
+      memberBreakdowns,
+      memberModelBreakdowns,
+      modelPricingService: pricing,
+      activeMemberCount: 3,
+    })
+    // Tied on tokens with user 102 -> competition rank #2, lowest cost -> #3
+    assert.equal(rank103.byTokens.rank, 2)
+    assert.equal(rank103.byCost.rank, 3)
+
+    // Inactive member 999 -> null rank, activeMemberCount still reflects active users
+    const rankInactive = computeOrganizationViewerRanking({
+      viewerUserId: 999,
+      memberBreakdowns,
+      memberModelBreakdowns,
+      modelPricingService: pricing,
+      activeMemberCount: 3,
+    })
+    assert.isNull(rankInactive.byTokens.rank)
+    assert.equal(rankInactive.byTokens.activeMemberCount, 3)
+    assert.equal(rankInactive.byTokens.value, 0)
+    assert.isNull(rankInactive.byCost.rank)
+    assert.equal(rankInactive.byCost.activeMemberCount, 3)
+    assert.equal(rankInactive.byCost.value, 0)
   })
 })

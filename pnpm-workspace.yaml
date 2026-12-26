@@ -8,3 +8,11 @@ allowBuilds:
   esbuild: true
   fsevents: true
   vue-demi: true
+
+packageExtensions:
+  '@adonisjs/lucid':
+    peerDependencies:
+      '@japa/runner': '*'
+    peerDependenciesMeta:
+      '@japa/runner':
+        optional: true

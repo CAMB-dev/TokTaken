@@ -110,13 +110,19 @@ describe('Antigravity transcript parser', () => {
     assert.equal(turn1.requests[0]?.durationMs, 8000)
     assert.equal(turn1.requests[0]?.usage.inputTokens, 11687)
     assert.equal(turn1.requests[1]?.stopReason, 'end_turn')
+    assert.equal(turn1.requests[1]?.durationMs, 0)
     assert.equal(turn1.requests[1]?.usage.cacheReadTokens, 11688)
+    // Historical transcript without SQLite completed_at or real-time Stop hook timestamp
+    // must NOT guess across turns into Turn 2's USER_INPUT; durationMs stays 0.
+    assert.equal(turn1.durationMs, 0)
+    assert.equal(turn1.endedAt, '2026-12-25T04:19:25.000Z')
 
     const turn2 = extracted.turns[1]!
     assert.equal(turn2.turnId, 'conv-123:t:8')
     assert.equal(turn2.status, 'cancelled')
     assert.equal(turn2.requests.length, 1)
     assert.equal(turn2.requests[0]?.reasoningEffort, 'xhigh')
+    assert.equal(turn2.durationMs, 0)
 
     // Incremental extraction after step 4 only returns turn 2.
     const incremental = extractTurnsFromSteps(steps, {
@@ -140,6 +146,55 @@ describe('Antigravity transcript parser', () => {
     assert.equal(continuation.turns[0]?.parentTurnId, 'conv-123:t:0')
     assert.equal(continuation.turns[0]?.requests.length, 1)
     assert.equal(continuation.turns[0]?.requests[0]?.requestId, 'conv-123:step:4')
+  })
+
+  it('uses SQLite completed_at for exact historical turn duration and Stop hook now for real-time latest turn', () => {
+    const steps = parseTranscriptContent(SAMPLE_TRANSCRIPT)
+
+    // 1. Historical backfill WITH SQLite completed_at on Turn 1's last step -> exact duration
+    const sqliteEnrichments = new Map([
+      [
+        4,
+        {
+          stepIndex: 4,
+          startedAtIso: '2026-12-25T04:19:25.000Z',
+          completedAtIso: '2026-12-25T04:19:32.000Z',
+          durationMs: 7000,
+          inputTokens: 2959,
+          outputTokens: 733,
+        },
+      ],
+    ])
+    const withSqlite = extractTurnsFromSteps(steps, {
+      conversationId: 'conv-sql',
+      harness: 'antigravity-cli',
+      sqliteEnrichments,
+    })
+    assert.equal(withSqlite.turns[0]?.durationMs, 20_000) // 04:19:12 -> 04:19:32
+    assert.equal(withSqlite.turns[0]?.endedAt, '2026-12-25T04:19:32.000Z')
+    assert.equal(withSqlite.turns[0]?.requests[1]?.durationMs, 7000)
+    // Turn 2 has no SQLite completed_at and no Stop hook timestamp -> durationMs = 0
+    assert.equal(withSqlite.turns[1]?.durationMs, 0)
+
+    // 2. Real-time Stop hook (latestEndedAtIso) applies ONLY to the latest turn within sane window
+    const singleTurnSteps = steps.slice(0, 4) // Turn 1 ends at 04:19:25
+    const realtime = extractTurnsFromSteps(singleTurnSteps, {
+      conversationId: 'conv-rt',
+      harness: 'antigravity-cli',
+      latestEndedAtIso: '2026-12-25T04:19:37.000Z',
+    })
+    assert.equal(realtime.turns[0]?.durationMs, 25_000) // 04:19:12 -> 04:19:37
+    assert.equal(realtime.turns[0]?.endedAt, '2026-12-25T04:19:37.000Z')
+    assert.equal(realtime.turns[0]?.requests[1]?.durationMs, 12_000) // 04:19:25 -> 04:19:37
+
+    // 3. Stale Stop hook timestamp (> 30m after last step) is ignored -> durationMs = 0
+    const staleRealtime = extractTurnsFromSteps(singleTurnSteps, {
+      conversationId: 'conv-stale',
+      harness: 'antigravity-cli',
+      latestEndedAtIso: '2026-12-25T06:00:00.000Z',
+    })
+    assert.equal(staleRealtime.turns[0]?.durationMs, 0)
+    assert.equal(staleRealtime.turns[0]?.endedAt, '2026-12-25T04:19:25.000Z')
   })
 })
 

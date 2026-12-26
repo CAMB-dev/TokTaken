@@ -48,6 +48,7 @@ import ModelPricingService, { type ModelUsageEntry } from '#services/model_prici
 import {
   buildDimensionRankingItems,
   buildModelRankingItems,
+  computeOrganizationViewerRanking,
 } from '#services/overview_rankings_aggregator'
 import {
   formatLocalTrendBucketLabel,
@@ -90,6 +91,8 @@ const MINUTE_MS = 60_000
 const DAY_MS = 24 * 60 * 60 * 1000
 const OVERVIEW_TREND_DAYS = 7
 const REALTIME_WINDOW_MINUTES = 30
+/** Per-turn cap (30 min) applied to organization overview runtime totals to resist idle/sleep outliers. */
+const MAX_OVERVIEW_TURN_DURATION_MS = 30 * 60 * 1000
 
 /**
  * Storage-agnostic analytical service for Personal and Organization Token Analytics.
@@ -197,31 +200,61 @@ export default class TelemetryAnalyticsService {
       prevSevenDayRange,
     } = resolveOverviewWindows(tzOffsetMinutes)
     const filters: TelemetryFilter = { ownerUserIds: memberUserIds }
+    const memberRankingLimit = Math.max(members.length, RANKING_PRIMARY_LIMIT)
+    const memberModelPairLimit = Math.max(members.length * 20, RANKING_MODEL_PAIR_LIMIT)
 
-    const [todaySummary, todayModels, yesterdaySummary, yesterdayModels, last7d] =
-      await Promise.all([
-        this.telemetryStore.querySummary({ timeRange: todayRange, filters }),
-        this.telemetryStore.queryBreakdown({
-          timeRange: todayRange,
-          dimension: 'model',
-          filters,
-          limit: COST_MODEL_BREAKDOWN_LIMIT,
-        }),
-        this.telemetryStore.querySummary({ timeRange: yesterdayRange, filters }),
-        this.telemetryStore.queryBreakdown({
-          timeRange: yesterdayRange,
-          dimension: 'model',
-          filters,
-          limit: COST_MODEL_BREAKDOWN_LIMIT,
-        }),
-        this.buildSevenDayTrend(
-          filters,
-          tzOffsetMinutes,
-          sevenDayStartMs,
-          sevenDayRange,
-          prevSevenDayRange
-        ),
-      ])
+    const [
+      todaySummary,
+      todayModels,
+      todayMemberBreakdowns,
+      todayMemberModelBreakdowns,
+      yesterdaySummary,
+      yesterdayModels,
+      last7d,
+    ] = await Promise.all([
+      this.telemetryStore.querySummary({
+        timeRange: todayRange,
+        filters,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: todayRange,
+        dimension: 'model',
+        filters,
+        limit: COST_MODEL_BREAKDOWN_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: todayRange,
+        dimension: 'ownerUserId',
+        filters,
+        limit: memberRankingLimit,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: todayRange,
+        dimension: 'ownerUserId',
+        secondaryDimension: 'model',
+        filters,
+        limit: memberModelPairLimit,
+      }),
+      this.telemetryStore.querySummary({
+        timeRange: yesterdayRange,
+        filters,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: yesterdayRange,
+        dimension: 'model',
+        filters,
+        limit: COST_MODEL_BREAKDOWN_LIMIT,
+      }),
+      this.buildSevenDayTrend(
+        filters,
+        tzOffsetMinutes,
+        sevenDayStartMs,
+        sevenDayRange,
+        prevSevenDayRange
+      ),
+    ])
 
     const { todayBase, yesterdaySameTime, comparison } = this.buildOverviewComparison(
       todaySummary,
@@ -229,6 +262,37 @@ export default class TelemetryAnalyticsService {
       yesterdaySummary,
       yesterdayModels
     )
+
+    const activeMemberCount = todaySummary.activeUserCount ?? 0
+    const totalTurnDurationMs = todaySummary.totalTurnDurationMs ?? 0
+    const activeTurnDurationMemberCount =
+      todaySummary.activeTurnDurationUserCount ?? activeMemberCount
+    const perCapitaAgentDurationMs =
+      activeTurnDurationMemberCount > 0
+        ? Math.round(totalTurnDurationMs / activeTurnDurationMemberCount)
+        : null
+
+    const yesterdayActiveMemberCount = yesterdaySummary.activeUserCount ?? 0
+    const yesterdayTotalTurnDurationMs = yesterdaySummary.totalTurnDurationMs ?? 0
+    const yesterdayTurnDurationMemberCount =
+      yesterdaySummary.activeTurnDurationUserCount ?? yesterdayActiveMemberCount
+    const yesterdayPerCapitaAgentDurationMs =
+      yesterdayTurnDurationMemberCount > 0
+        ? Math.round(yesterdayTotalTurnDurationMs / yesterdayTurnDurationMemberCount)
+        : null
+
+    const perCapitaAgentDurationDeltaRate =
+      perCapitaAgentDurationMs !== null && yesterdayPerCapitaAgentDurationMs !== null
+        ? computeDeltaRate(perCapitaAgentDurationMs, yesterdayPerCapitaAgentDurationMs)
+        : null
+
+    const viewerRanking = computeOrganizationViewerRanking({
+      viewerUserId: userId,
+      memberBreakdowns: todayMemberBreakdowns,
+      memberModelBreakdowns: todayMemberModelBreakdowns,
+      modelPricingService: this.modelPricingService,
+      activeMemberCount,
+    })
 
     return {
       organization: {
@@ -245,10 +309,20 @@ export default class TelemetryAnalyticsService {
       yesterdayRange,
       today: {
         ...todayBase,
-        activeMemberCount: todaySummary.activeUserCount ?? 0,
+        activeMemberCount,
+        totalTurnDurationMs,
+        activeTurnDurationMemberCount,
+        perCapitaAgentDurationMs,
       },
-      yesterdaySameTime,
-      comparison,
+      yesterdaySameTime: {
+        ...yesterdaySameTime,
+        perCapitaAgentDurationMs: yesterdayPerCapitaAgentDurationMs,
+      },
+      comparison: {
+        ...comparison,
+        perCapitaAgentDurationDeltaRate,
+      },
+      viewerRanking,
       last7d,
     }
   }

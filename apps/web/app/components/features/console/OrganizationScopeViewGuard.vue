@@ -35,10 +35,7 @@ const isWaitingForScope = computed(
 <template>
   <template v-if="isWaitingForScope">
     <AnalyticsSkeleton v-if="props.loadingVariant === 'analytics'" />
-    <div v-else class="space-y-5">
-      <OverviewKpiSkeleton />
-      <OverviewChartsSkeleton />
-    </div>
+    <OverviewKpiSkeleton v-else />
   </template>
 
   <slot

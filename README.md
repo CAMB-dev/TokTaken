@@ -12,6 +12,11 @@ This repository is a `pnpm` + `Turborepo` monorepo with strict frontend/backend 
 
 See [AGENTS.md](./AGENTS.md) for full architectural guidelines, component decomposition rules, backend layering standards, and telemetry storage pluggability rules.
 
+### Documentation
+
+- [`docs/design-system.md`](./docs/design-system.md) — Frontend Material Design 3 visual language, layout, and component guidelines.
+- [`docs/telemetry-duration.md`](./docs/telemetry-duration.md) — Turn/request runtime duration collection, `durationMs = 0` exclusion semantics, and single-turn capping rules.
+
 ## Quick Start
 
 ```bash

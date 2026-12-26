@@ -18,13 +18,7 @@ useHead({
 </script>
 
 <template>
-  <OrganizationScopeViewGuard
-    v-slot="{ organizationId, organizationSlug }"
-    loading-variant="overview"
-  >
-    <ConsoleOrganizationHomeView
-      :organization-id="organizationId"
-      :organization-slug="organizationSlug"
-    />
+  <OrganizationScopeViewGuard v-slot="{ organizationId }" loading-variant="overview">
+    <ConsoleOrganizationHomeView :organization-id="organizationId" />
   </OrganizationScopeViewGuard>
 </template>
