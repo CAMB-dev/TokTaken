@@ -21,9 +21,9 @@ const emit = defineEmits<{
       <GoogleIcon name="add" :size="24" />
     </span>
     <span class="space-y-1">
-      <span class="ds-title-m block text-foreground">注册设备</span>
+      <span class="ds-title-m block text-foreground">接入新设备</span>
       <span class="ds-micro block max-w-[26ch] text-(--md-sys-color-outline)">
-        在「{{ scopeLabel }}」下添加设备并获取专属上报密钥
+        在「{{ scopeLabel }}」下通过命令行授权并配置上报插件
       </span>
     </span>
   </button>

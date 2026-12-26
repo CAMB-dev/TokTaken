@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type {
-  CreateDeviceResponse,
   DeviceSummary,
   RotateDeviceKeyResponse,
 } from '@toktaken/shared'
@@ -23,13 +22,14 @@ const filteredDevices = computed(() => {
   return devices.value.filter((device) => device.status === statusFilter.value)
 })
 
+const connectOpen = ref(false)
 const formOpen = ref(false)
 const editingDevice = ref<DeviceSummary | null>(null)
 const revealOpen = ref(false)
 const revealedKey = ref<{ deviceName: string; deviceKey: string; mode: 'created' | 'rotated' }>({
   deviceName: '',
   deviceKey: '',
-  mode: 'created',
+  mode: 'rotated',
 })
 const confirmOpen = ref(false)
 const confirmTarget = ref<DeviceSummary | null>(null)
@@ -40,8 +40,7 @@ const errorMessage = computed(() =>
 )
 
 function openCreate() {
-  editingDevice.value = null
-  formOpen.value = true
+  connectOpen.value = true
 }
 
 function openEdit(device: DeviceSummary) {
@@ -53,11 +52,6 @@ function openConfirm(device: DeviceSummary, action: DeviceConfirmAction) {
   confirmTarget.value = device
   confirmAction.value = action
   confirmOpen.value = true
-}
-
-function handleCreated(result: CreateDeviceResponse) {
-  revealedKey.value = { deviceName: result.device.name, deviceKey: result.deviceKey, mode: 'created' }
-  revealOpen.value = true
 }
 
 function handleRotated(result: RotateDeviceKeyResponse) {
@@ -112,12 +106,15 @@ function handleRotated(result: RotateDeviceKeyResponse) {
       @delete="(target) => openConfirm(target, 'delete')"
     />
 
+    <DeviceConnectDialog
+      v-model:open="connectOpen"
+      @closed="refetch()"
+    />
     <DeviceFormDialog
       v-model:open="formOpen"
       :device="editingDevice"
       :organization-id="null"
       :scope-label="PERSONAL_SCOPE_LABEL"
-      @created="handleCreated"
     />
     <DeviceKeyRevealDialog
       v-model:open="revealOpen"

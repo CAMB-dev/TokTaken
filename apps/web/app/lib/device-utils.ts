@@ -57,6 +57,11 @@ export function buildDeviceEnvSnippet(deviceKey: string, apiBaseUrl: string): st
   ].join('\n')
 }
 
+export function buildDeviceSetupCommand(apiBaseUrl: string): string {
+  const normalizedBase = apiBaseUrl.replace(/\/+$/, '')
+  return `npx @toktaken/harness-cli setup --api-url ${normalizedBase}`
+}
+
 const DEVICE_ERROR_MESSAGES: Record<string, string> = {
   E_DEVICE_NOT_FOUND: '未找到该设备，可能已被删除',
   E_DEVICE_ACCESS_DENIED: '你没有权限操作该设备',
