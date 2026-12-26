@@ -49,6 +49,10 @@ export const queryKeys = {
     all: ['devices'] as const,
     list: (scopeKey?: string) => [...queryKeys.devices.all, 'list', scopeKey ?? 'default'] as const,
   },
+  deviceAuth: {
+    all: ['device-auth'] as const,
+    preview: (token: string) => [...queryKeys.deviceAuth.all, 'preview', token] as const,
+  },
   organizations: {
     all: ['organizations'] as const,
     list: () => [...queryKeys.organizations.all, 'list'] as const,

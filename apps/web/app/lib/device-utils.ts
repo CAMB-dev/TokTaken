@@ -61,6 +61,11 @@ const DEVICE_ERROR_MESSAGES: Record<string, string> = {
   E_DEVICE_NOT_FOUND: '未找到该设备，可能已被删除',
   E_DEVICE_ACCESS_DENIED: '你没有权限操作该设备',
   E_DEVICE_ALREADY_REVOKED: '该设备已处于吊销状态，无法执行此操作',
+  E_DEVICE_AUTH_SESSION_NOT_FOUND: '授权链接无效或不存在，请在终端重新发起授权',
+  E_DEVICE_AUTH_SESSION_EXPIRED: '该授权请求已过期，请回到终端重新生成授权链接',
+  E_DEVICE_AUTH_SESSION_DENIED: '该授权请求已被拒绝',
+  E_DEVICE_AUTH_SESSION_ALREADY_APPROVED: '该授权请求已被确认，如需重新绑定请在终端重新发起',
+  E_DEVICE_AUTH_SESSION_ALREADY_EXCHANGED: '该授权凭证已被终端使用',
   E_ORGANIZATION_ACCESS_DENIED: '只有组织创建人或管理员可以管理组织设备',
   E_VALIDATION_ERROR: '请检查表单内容是否填写正确',
 }

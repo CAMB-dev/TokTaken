@@ -1,0 +1,34 @@
+{
+  "name": "@toktaken/harness-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "toktaken": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/bin.js",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/**/*.test.js",
+    "clean": "rm -rf dist dist-test"
+  },
+  "dependencies": {
+    "@toktaken/harness-antigravity": "workspace:*",
+    "@toktaken/harness-claude-code": "workspace:*",
+    "@toktaken/harness-core": "workspace:*",
+    "@toktaken/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "~26.6.11",
+    "typescript": "^6.0.3"
+  }
+}

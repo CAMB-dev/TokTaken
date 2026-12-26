@@ -89,6 +89,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 | 输出 Token | `psychology` | 加载失败 / 加载中 | `cloud_off` / `progress_activity` |
 | 请求 / 平均延迟 | `speed` / `timer` | 邀请过期 / 撤销 / 无效 | `schedule` / `cancel` / `link_off` |
 | 过去一年活跃度热力图 | `calendar_month` | 编辑 / 密钥 / 吊销 / 删除 | `edit` / `key` / `block` / `delete` |
+| 设备授权成功 | `check_circle` | 确认复制 | `check` |
 
 设备类型：`desktop_windows`、`laptop_mac`、`dns`、`deployed_code`、`memory`。
 
@@ -122,7 +123,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 | `/organizations` | 组织列表（组织、我的角色、成员数、创建时间、操作，不设切换视图入口，单元格水平内边距 24px 保持宽松列间距）与空态引导，页头与空态均可创建组织 |
 | `/organizations/:id` | 成员表 + 邀请链接；页头提供「进入组织视图」深链接直达 `/org/:slug`，转让与退出收进更多菜单 |
 | `/devices` | 当前 UI 仅管理个人设备（后端与共享类型保留组织级设备能力，前端暂不开放组织设备列表）；不设顶部页头，整页采用 4 列卡片网格（`@min-[1100px]/page` 下 4 列，700–1099px 为 2 列，窄屏 1 列；一设备一卡，展示设备类型、密钥前缀、备注、状态徽标、最近上报时间及编辑/轮换密钥/吊销/删除操作菜单）；末尾配虚线缺省「注册设备」大卡片，当设备数量达到 8 台及以上时自动将该入口卡片置顶至网格首位；存在已吊销设备时顶部显示状态筛选药丸；创建或轮换密钥后通过一次性密钥弹窗提供复制密钥与环境变量片段 |
-| `/login`、`/auth/callback/*`、`/invites/*` | 居中单卡，最大宽度 448px，不渲染外壳 |
+| `/login`、`/auth/callback/*`、`/invites/*`、`/authorize/device/*` | 居中单卡，最大宽度 448px，不渲染外壳（设备授权页支持填写设备名称与类型后生成一次性授权凭证） |
 
 `/` 按登录状态切换布局，两种状态的内容不混用。
 

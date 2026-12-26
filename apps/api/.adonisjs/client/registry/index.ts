@@ -50,6 +50,36 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"]],
     types: placeholder as Registry['account.profile']['types'],
   },
+  'deviceAuth.sessions.store': {
+    methods: ["POST"],
+    pattern: '/api/v1/device-auth/sessions',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"sessions"]],
+    types: placeholder as Registry['deviceAuth.sessions.store']['types'],
+  },
+  'deviceAuth.sessions.show': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/device-auth/sessions/:token',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"sessions"],[1,"token"]],
+    types: placeholder as Registry['deviceAuth.sessions.show']['types'],
+  },
+  'deviceAuth.sessions.approve': {
+    methods: ["POST"],
+    pattern: '/api/v1/device-auth/sessions/:token/approve',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"sessions"],[1,"token"],[0,"approve"]],
+    types: placeholder as Registry['deviceAuth.sessions.approve']['types'],
+  },
+  'deviceAuth.sessions.deny': {
+    methods: ["POST"],
+    pattern: '/api/v1/device-auth/sessions/:token/deny',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"sessions"],[1,"token"],[0,"deny"]],
+    types: placeholder as Registry['deviceAuth.sessions.deny']['types'],
+  },
+  'deviceAuth.exchange': {
+    methods: ["POST"],
+    pattern: '/api/v1/device-auth/exchange',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"exchange"]],
+    types: placeholder as Registry['deviceAuth.exchange']['types'],
+  },
   'devices.index': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/devices',

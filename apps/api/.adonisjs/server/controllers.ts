@@ -5,6 +5,7 @@
 
 export const controllers = {
   Auth: () => import('#controllers/auth_controller'),
+  DeviceAuth: () => import('#controllers/device_auth_controller'),
   Devices: () => import('#controllers/devices_controller'),
   Health: () => import('#controllers/health_controller'),
   Invitations: () => import('#controllers/invitations_controller'),

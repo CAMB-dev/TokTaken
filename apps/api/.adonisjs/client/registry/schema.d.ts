@@ -99,6 +99,71 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['show']>>>
     }
   }
+  'deviceAuth.sessions.store': {
+    methods: ["POST"]
+    pattern: '/api/v1/device-auth/sessions'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device_auth').createDeviceAuthSessionValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/device_auth').createDeviceAuthSessionValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['store']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['store']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'deviceAuth.sessions.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/device-auth/sessions/:token'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/device_auth').deviceAuthTokenParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'deviceAuth.sessions.approve': {
+    methods: ["POST"]
+    pattern: '/api/v1/device-auth/sessions/:token/approve'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device_auth').deviceAuthTokenParamValidator)>|InferInput<(typeof import('#validators/device_auth').approveDeviceAuthSessionValidator)>>
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device_auth').deviceAuthTokenParamValidator)>|InferInput<(typeof import('#validators/device_auth').approveDeviceAuthSessionValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['approve']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['approve']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['approve']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'deviceAuth.sessions.deny': {
+    methods: ["POST"]
+    pattern: '/api/v1/device-auth/sessions/:token/deny'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device_auth').deviceAuthTokenParamValidator)>>
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/device_auth').deviceAuthTokenParamValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['deny']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['deny']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['deny']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'deviceAuth.exchange': {
+    methods: ["POST"]
+    pattern: '/api/v1/device-auth/exchange'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device_auth').exchangeDeviceAuthCodeValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/device_auth').exchangeDeviceAuthCodeValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['exchange']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['exchange']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['exchange']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'devices.index': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/devices'

@@ -17,6 +17,15 @@ export interface ApiDefinition {
   account: {
     profile: typeof routes['account.profile']
   }
+  deviceAuth: {
+    sessions: {
+      store: typeof routes['deviceAuth.sessions.store']
+      show: typeof routes['deviceAuth.sessions.show']
+      approve: typeof routes['deviceAuth.sessions.approve']
+      deny: typeof routes['deviceAuth.sessions.deny']
+    }
+    exchange: typeof routes['deviceAuth.exchange']
+  }
   devices: {
     index: typeof routes['devices.index']
     store: typeof routes['devices.store']

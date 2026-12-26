@@ -52,6 +52,23 @@ router
 
     router
       .group(() => {
+        router.post('sessions', [controllers.DeviceAuth, 'store']).as('sessions.store')
+        router.get('sessions/:token', [controllers.DeviceAuth, 'show']).as('sessions.show')
+        router
+          .post('sessions/:token/approve', [controllers.DeviceAuth, 'approve'])
+          .as('sessions.approve')
+          .use(middleware.auth({ guards: ['web'] }))
+        router
+          .post('sessions/:token/deny', [controllers.DeviceAuth, 'deny'])
+          .as('sessions.deny')
+          .use(middleware.auth({ guards: ['web'] }))
+        router.post('exchange', [controllers.DeviceAuth, 'exchange']).as('exchange')
+      })
+      .prefix('device-auth')
+      .as('deviceAuth')
+
+    router
+      .group(() => {
         router.get('/', [controllers.Devices, 'index']).as('index')
         router.post('/', [controllers.Devices, 'store']).as('store')
         router.get(':id', [controllers.Devices, 'show']).as('show')

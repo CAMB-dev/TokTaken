@@ -1,0 +1,173 @@
+import type {
+  ApiErrorResponse,
+  ApiSuccessResponse,
+  TelemetryTurnIngestInput,
+  TelemetryTurnIngestResponse,
+} from '@toktaken/shared'
+
+export interface HealthCheckResult {
+  ok: boolean
+  status?: number
+  service?: string
+  telemetryDriver?: string
+  error?: string
+}
+
+export class IngestHttpError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly retryable: boolean
+  readonly authFailure: boolean
+
+  constructor(options: {
+    message: string
+    status: number
+    code?: string
+    retryable: boolean
+    authFailure?: boolean
+  }) {
+    super(options.message)
+    this.name = 'IngestHttpError'
+    this.status = options.status
+    this.code = options.code ?? `HTTP_${options.status}`
+    this.retryable = options.retryable
+    this.authFailure = Boolean(options.authFailure)
+  }
+}
+
+export interface TokTakenIngestClientOptions {
+  apiUrl: string
+  deviceKey: string | null
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}
+
+export class TokTakenIngestClient {
+  private readonly apiUrl: string
+  private readonly deviceKey: string | null
+  private readonly timeoutMs: number
+  private readonly fetchImpl: typeof fetch
+
+  constructor(options: TokTakenIngestClientOptions) {
+    this.apiUrl = options.apiUrl.replace(/\/+$/, '')
+    this.deviceKey = options.deviceKey
+    this.timeoutMs = options.timeoutMs ?? 5_000
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+  }
+
+  async ingestTurn(payload: TelemetryTurnIngestInput): Promise<TelemetryTurnIngestResponse> {
+    if (!this.deviceKey) {
+      throw new IngestHttpError({
+        message: 'TOKTAKEN_DEVICE_KEY is not configured.',
+        status: 401,
+        code: 'E_MISSING_DEVICE_KEY',
+        retryable: true,
+        authFailure: true,
+      })
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+
+    try {
+      const response = await this.fetchImpl(`${this.apiUrl}/api/v1/ingest/turns`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.deviceKey}`,
+          'user-agent': 'toktaken-harness-reporter/0.1.0',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+
+      const text = await response.text()
+      const parsed = safeJsonParse(text)
+
+      if (!response.ok) {
+        const apiErr = (parsed as ApiErrorResponse | null)?.error
+        const status = response.status
+        const authFailure = status === 401 || status === 403
+        // 408/429/5xx are transient; 401/403 stay deferred until user fixes device key;
+        // 400/422 indicate an invalid payload that cannot succeed on retry.
+        const retryable = status >= 500 || status === 408 || status === 429 || authFailure
+        throw new IngestHttpError({
+          message: apiErr?.message || `HTTP ${status} from TokTaken ingest endpoint`,
+          status,
+          code: apiErr?.code ?? `HTTP_${status}`,
+          retryable,
+          authFailure,
+        })
+      }
+
+      const success = parsed as ApiSuccessResponse<TelemetryTurnIngestResponse> | null
+      if (!success?.data) {
+        throw new IngestHttpError({
+          message: 'Unexpected empty response body from TokTaken ingest endpoint.',
+          status: response.status,
+          code: 'E_INVALID_RESPONSE',
+          retryable: true,
+        })
+      }
+
+      return success.data
+    } catch (error) {
+      if (error instanceof IngestHttpError) {
+        throw error
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new IngestHttpError({
+        message: `Network error posting telemetry: ${message}`,
+        status: 0,
+        code: 'E_NETWORK_ERROR',
+        retryable: true,
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async checkHealth(): Promise<HealthCheckResult> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    try {
+      const response = await this.fetchImpl(`${this.apiUrl}/api/v1/health`, {
+        method: 'GET',
+        signal: controller.signal,
+      })
+      const parsed = safeJsonParse(await response.text()) as {
+        data?: { service?: string; telemetryDriver?: string }
+      } | null
+      if (!response.ok) {
+        return {
+          ok: false,
+          status: response.status,
+          error: `Health endpoint returned HTTP ${response.status}`,
+        }
+      }
+      return {
+        ok: true,
+        status: response.status,
+        ...(parsed?.data?.service ? { service: parsed.data.service } : {}),
+        ...(parsed?.data?.telemetryDriver
+          ? { telemetryDriver: parsed.data.telemetryDriver }
+          : {}),
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
+
+function safeJsonParse(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}

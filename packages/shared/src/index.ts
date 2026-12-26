@@ -1,6 +1,7 @@
 export * from './api/envelope.js'
 export * from './auth/auth.js'
 export * from './device/device.js'
+export * from './device/device_auth.js'
 export * from './organization/organization.js'
 export * from './scope/scope.js'
 export * from './telemetry/query.js'

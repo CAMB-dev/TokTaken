@@ -1,0 +1,388 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import type {
+  CacheWriteTier,
+  TelemetryRequestInput,
+  TelemetryTurnIngestInput,
+} from '@toktaken/shared'
+
+const EFFORT_SUFFIXES = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+export interface NormalizedModelInfo {
+  model: string
+  provider?: string
+  reasoningEffort?: string
+}
+
+/**
+ * Splits trailing reasoning effort suffixes (e.g. "gemini-4-neon-high" -> model "gemini-4-neon", effort "high")
+ * and infers canonical provider name when not explicitly provided.
+ */
+export function normalizeModelIdentifier(
+  rawModel: string,
+  explicitProvider?: string,
+  explicitEffort?: string
+): NormalizedModelInfo {
+  let cleaned = rawModel.trim()
+  if (!cleaned) {
+    cleaned = 'unknown'
+  }
+
+  let provider = explicitProvider?.trim().toLowerCase() || undefined
+  const slashIndex = cleaned.indexOf('/')
+  if (slashIndex > 0) {
+    const prefix = cleaned.slice(0, slashIndex).trim().toLowerCase()
+    const rest = cleaned.slice(slashIndex + 1).trim()
+    if (rest) {
+      if (!provider && isKnownProviderPrefix(prefix)) {
+        provider = normalizeProviderAlias(prefix)
+      }
+      cleaned = rest
+    }
+  }
+
+  let reasoningEffort = explicitEffort?.trim().toLowerCase() || undefined
+
+  const parenMatch = /^(.*?)\s*\((none|low|medium|high|xhigh|max)\)$/i.exec(cleaned)
+  if (parenMatch?.[1] && parenMatch[2]) {
+    cleaned = parenMatch[1].trim()
+    if (!reasoningEffort) {
+      reasoningEffort = parenMatch[2].toLowerCase()
+    }
+  } else {
+    const dashIndex = cleaned.lastIndexOf('-')
+    if (dashIndex > 0) {
+      const candidate = cleaned.slice(dashIndex + 1).toLowerCase()
+      const base = cleaned.slice(0, dashIndex)
+      if (EFFORT_SUFFIXES.has(candidate) && base.length >= 3) {
+        cleaned = base
+        if (!reasoningEffort) {
+          reasoningEffort = candidate
+        }
+      }
+    }
+  }
+
+  if (!provider) {
+    provider = inferProviderFromModel(cleaned)
+  }
+
+  return {
+    model: truncateString(cleaned, 128),
+    ...(provider ? { provider: truncateString(provider, 64) } : {}),
+    ...(reasoningEffort ? { reasoningEffort: truncateString(reasoningEffort, 32) } : {}),
+  }
+}
+
+export function inferProviderFromModel(model: string): string | undefined {
+  const lower = model.trim().toLowerCase()
+  if (!lower) return undefined
+  if (lower.startsWith('gemini') || lower.startsWith('gemma')) return 'google'
+  if (lower.startsWith('claude')) return 'anthropic'
+  if (
+    lower.startsWith('gpt-') ||
+    lower.startsWith('o1') ||
+    lower.startsWith('o3') ||
+    lower.startsWith('o4') ||
+    lower.startsWith('codex')
+  ) {
+    return 'openai'
+  }
+  if (lower.startsWith('deepseek')) return 'deepseek'
+  if (lower.startsWith('qwen')) return 'alibaba'
+  if (lower.startsWith('kimi') || lower.startsWith('moonshot')) return 'moonshot'
+  if (lower.startsWith('glm')) return 'zhipu'
+  if (lower.startsWith('minimax')) return 'minimax'
+  return undefined
+}
+
+function isKnownProviderPrefix(prefix: string): boolean {
+  return [
+    'google',
+    'vertex',
+    'anthropic',
+    'openai',
+    'deepseek',
+    'openrouter',
+    'bedrock',
+    'azure',
+    'xai',
+    'mistral',
+    'moonshot',
+    'qwen',
+  ].includes(prefix)
+}
+
+function normalizeProviderAlias(prefix: string): string {
+  if (prefix === 'vertex') return 'google'
+  return prefix
+}
+
+/**
+ * Resolves a human-friendly, stable projectKey from a workspace path or cwd.
+ * Prefers the git repository root folder name (or origin repo slug) and falls back to directory basename.
+ */
+export function resolveProjectKey(workspacePaths?: readonly string[], cwd?: string): string | undefined {
+  const candidates = [...(workspacePaths ?? []), ...(cwd ? [cwd] : [])]
+    .map((entry) => normalizeFsPath(entry))
+    .filter((entry): entry is string => Boolean(entry))
+
+  for (const candidate of candidates) {
+    const gitRoot = findGitRoot(candidate)
+    if (gitRoot) {
+      const remoteRepo = readGitOriginRepoSlug(gitRoot)
+      if (remoteRepo) {
+        return truncateString(remoteRepo, 128)
+      }
+      const rootName = path.basename(gitRoot)
+      if (rootName && rootName !== '/' && rootName !== '.') {
+        return truncateString(rootName, 128)
+      }
+    }
+  }
+
+  for (const candidate of candidates) {
+    const base = path.basename(candidate)
+    if (base && base !== '/' && base !== '.' && base !== 'tmp') {
+      return truncateString(base, 128)
+    }
+  }
+
+  const first = candidates[0]
+  if (!first) return undefined
+  const fallback = path.basename(first)
+  return fallback && fallback !== '/' ? truncateString(fallback, 128) : undefined
+}
+
+function normalizeFsPath(raw: string | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('file://')) {
+    try {
+      return decodeURIComponent(new URL(trimmed).pathname)
+    } catch {
+      return null
+    }
+  }
+  return path.resolve(trimmed)
+}
+
+function findGitRoot(startDir: string): string | null {
+  let current = startDir
+  for (let depth = 0; depth < 12; depth += 1) {
+    if (existsSync(path.join(current, '.git'))) {
+      return current
+    }
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return null
+}
+
+function readGitOriginRepoSlug(gitRoot: string): string | null {
+  try {
+    const gitMarker = path.join(gitRoot, '.git')
+    let gitDir = gitMarker
+    if (existsSync(gitMarker)) {
+      try {
+        const content = readFileSync(gitMarker, 'utf8')
+        const match = /^gitdir:\s*(.+)$/m.exec(content)
+        if (match?.[1]) {
+          gitDir = path.resolve(gitRoot, match[1].trim())
+        }
+      } catch {
+        // `.git` is a directory, not a file.
+      }
+    }
+    const configPath = path.join(gitDir, 'config')
+    if (!existsSync(configPath)) return null
+    const raw = readFileSync(configPath, 'utf8')
+    const originSection = /\[remote "origin"\]([\s\S]*?)(?:\n\[|$)/.exec(raw)
+    const urlMatch = originSection?.[1] ? /^\s*url\s*=\s*(.+)$/m.exec(originSection[1]) : null
+    const remoteUrl = urlMatch?.[1]?.trim()
+    if (!remoteUrl) return null
+
+    const normalized = remoteUrl.replace(/\.git$/i, '').replace(/\/+$/, '')
+    const sshMatch = /^[^@]+@[^:]+:(.+)$/.exec(normalized)
+    if (sshMatch?.[1]) {
+      return sshMatch[1].replace(/^\/+/, '')
+    }
+    try {
+      const parsed = new URL(normalized)
+      const slug = parsed.pathname.replace(/^\/+/, '')
+      return slug || null
+    } catch {
+      return null
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Ensures a turn payload strictly obeys TokTaken's `ingestTurnValidator` and
+ * `TelemetryIngestService` invariants (non-negative integers, reasoningTokens <= outputTokens,
+ * valid ISO-8601 timestamps, field length bounds, deduplicated requestIds).
+ */
+export function sanitizeTurnPayload(input: TelemetryTurnIngestInput): TelemetryTurnIngestInput {
+  const sessionId = truncateString(input.sessionId.trim() || 'unknown-session', 128)
+  const turnId = truncateString(input.turnId.trim() || `${sessionId}:turn`, 128)
+  const harness = truncateString(input.harness.trim() || 'unknown', 64)
+
+  const endedAt = toValidIsoTimestamp(input.endedAt) ?? new Date().toISOString()
+  const startedAt = input.startedAt ? toValidIsoTimestamp(input.startedAt) : undefined
+  const durationMs = toNonNegativeInt(input.durationMs)
+
+  const seenRequestIds = new Set<string>()
+  const requests: TelemetryRequestInput[] = []
+
+  for (const [index, rawReq] of input.requests.slice(0, 500).entries()) {
+    const sequence = rawReq.sequence !== undefined ? toNonNegativeInt(rawReq.sequence) : index
+    let requestId = rawReq.requestId?.trim()
+      ? truncateString(rawReq.requestId.trim(), 128)
+      : truncateString(`${turnId}:${sequence}`, 128)
+    while (seenRequestIds.has(requestId)) {
+      requestId = truncateString(`${requestId}:${index}`, 128)
+    }
+    seenRequestIds.add(requestId)
+
+    const inputTokens = toNonNegativeInt(rawReq.usage.inputTokens)
+    const outputTokens = toNonNegativeInt(rawReq.usage.outputTokens)
+    const cacheReadTokens =
+      rawReq.usage.cacheReadTokens !== undefined
+        ? toNonNegativeInt(rawReq.usage.cacheReadTokens)
+        : undefined
+    const rawReasoning =
+      rawReq.usage.reasoningTokens !== undefined
+        ? toNonNegativeInt(rawReq.usage.reasoningTokens)
+        : undefined
+    const reasoningTokens =
+      rawReasoning !== undefined ? Math.min(rawReasoning, outputTokens) : undefined
+
+    const cacheWriteTiers = sanitizeCacheWriteTiers(rawReq.usage.cacheWriteTiers)
+    const tierSum = (cacheWriteTiers ?? []).reduce((sum, item) => sum + item.tokens, 0)
+    const rawCacheWrite =
+      rawReq.usage.cacheWriteTokens !== undefined
+        ? toNonNegativeInt(rawReq.usage.cacheWriteTokens)
+        : undefined
+    const cacheWriteTokens =
+      rawCacheWrite !== undefined ? Math.max(rawCacheWrite, tierSum) : undefined
+
+    const reqStartedAt = rawReq.startedAt ? toValidIsoTimestamp(rawReq.startedAt) : undefined
+    const ttftMs =
+      rawReq.ttftMs === null
+        ? null
+        : rawReq.ttftMs !== undefined
+          ? toNonNegativeInt(rawReq.ttftMs)
+          : undefined
+
+    const reqTags = sanitizeTags(rawReq.tags)
+    const normalizedReq: TelemetryRequestInput = {
+      requestId,
+      sequence,
+      model: truncateString(rawReq.model.trim() || 'unknown', 128),
+      type: rawReq.type,
+      durationMs: toNonNegativeInt(rawReq.durationMs),
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+        ...(cacheWriteTiers && cacheWriteTiers.length > 0 ? { cacheWriteTiers } : {}),
+        ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+      },
+      ...(rawReq.provider?.trim() ? { provider: truncateString(rawReq.provider.trim(), 64) } : {}),
+      ...(rawReq.subagentRole?.trim()
+        ? { subagentRole: truncateString(rawReq.subagentRole.trim(), 64) }
+        : {}),
+      ...(rawReq.reasoningEffort?.trim()
+        ? { reasoningEffort: truncateString(rawReq.reasoningEffort.trim().toLowerCase(), 32) }
+        : {}),
+      ...(rawReq.status ? { status: rawReq.status } : {}),
+      ...(rawReq.errorCode?.trim()
+        ? { errorCode: truncateString(rawReq.errorCode.trim(), 64) }
+        : {}),
+      ...(rawReq.httpStatus !== undefined &&
+      Number.isInteger(rawReq.httpStatus) &&
+      rawReq.httpStatus >= 100 &&
+      rawReq.httpStatus <= 599
+        ? { httpStatus: rawReq.httpStatus }
+        : {}),
+      ...(rawReq.stopReason ? { stopReason: rawReq.stopReason } : {}),
+      ...(rawReq.streaming !== undefined ? { streaming: rawReq.streaming } : {}),
+      ...(reqStartedAt ? { startedAt: reqStartedAt } : {}),
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      ...(reqTags ? { tags: reqTags } : {}),
+    }
+
+    requests.push(normalizedReq)
+  }
+
+  const turnTags = sanitizeTags(input.tags)
+  return {
+    sessionId,
+    turnId,
+    harness,
+    endedAt,
+    durationMs,
+    requests,
+    ...(input.parentTurnId?.trim()
+      ? { parentTurnId: truncateString(input.parentTurnId.trim(), 128) }
+      : {}),
+    ...(input.harnessVersion?.trim()
+      ? { harnessVersion: truncateString(input.harnessVersion.trim(), 64) }
+      : {}),
+    ...(input.projectKey?.trim()
+      ? { projectKey: truncateString(input.projectKey.trim(), 128) }
+      : {}),
+    ...(input.status ? { status: input.status } : {}),
+    ...(startedAt ? { startedAt } : {}),
+    ...(turnTags ? { tags: turnTags } : {}),
+  }
+}
+
+function sanitizeCacheWriteTiers(tiers?: readonly CacheWriteTier[]): CacheWriteTier[] | undefined {
+  if (!tiers || tiers.length === 0) return undefined
+  const byTtl = new Map<number, number>()
+  for (const tier of tiers) {
+    const ttlSeconds = Math.round(tier.ttlSeconds)
+    const tokens = toNonNegativeInt(tier.tokens)
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds < 1 || tokens <= 0) continue
+    byTtl.set(ttlSeconds, (byTtl.get(ttlSeconds) ?? 0) + tokens)
+  }
+  const result = Array.from(byTtl.entries())
+    .slice(0, 16)
+    .map(([ttlSeconds, tokens]) => ({ ttlSeconds, tokens }))
+  return result.length > 0 ? result : undefined
+}
+
+function sanitizeTags(tags?: Record<string, string>): Record<string, string> | undefined {
+  if (!tags) return undefined
+  const cleaned: Record<string, string> = {}
+  for (const [key, value] of Object.entries(tags)) {
+    const trimmedKey = key.trim()
+    if (!trimmedKey || typeof value !== 'string') continue
+    cleaned[truncateString(trimmedKey, 64)] = truncateString(value, 256)
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined
+}
+
+export function toNonNegativeInt(value: number | undefined | null): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0
+  }
+  return Math.round(value)
+}
+
+export function toValidIsoTimestamp(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const parsed = Date.parse(raw)
+  if (Number.isNaN(parsed)) return undefined
+  return new Date(parsed).toISOString()
+}
+
+export function truncateString(value: string, maxLength: number): string {
+  return value.length <= maxLength ? value : value.slice(0, maxLength)
+}

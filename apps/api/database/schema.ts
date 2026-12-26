@@ -32,6 +32,49 @@ export class AuthAccessTokenSchema extends BaseModel {
   declare updatedAt: DateTime | null
 }
 
+export class DeviceAuthSessionSchema extends BaseModel {
+  static $columns = ['approvedAt', 'approvedByUserId', 'authorizationCodeHash', 'clientName', 'codeChallenge', 'codeExpiresAt', 'createdAt', 'deniedAt', 'deviceId', 'encryptedDeviceKey', 'exchangeAttempts', 'exchangedAt', 'expiresAt', 'id', 'sessionToken', 'status', 'suggestedKind', 'suggestedName', 'updatedAt'] as const
+  $columns = DeviceAuthSessionSchema.$columns
+  @column.dateTime()
+  declare approvedAt: DateTime | null
+  @column()
+  declare approvedByUserId: number | null
+  @column()
+  declare authorizationCodeHash: string | null
+  @column()
+  declare clientName: string | null
+  @column()
+  declare codeChallenge: string
+  @column.dateTime()
+  declare codeExpiresAt: DateTime | null
+  @column.dateTime({ autoCreate: true })
+  declare createdAt: DateTime
+  @column.dateTime()
+  declare deniedAt: DateTime | null
+  @column()
+  declare deviceId: string | null
+  @column()
+  declare encryptedDeviceKey: string | null
+  @column()
+  declare exchangeAttempts: number
+  @column.dateTime()
+  declare exchangedAt: DateTime | null
+  @column.dateTime()
+  declare expiresAt: DateTime
+  @column({ isPrimary: true })
+  declare id: string
+  @column()
+  declare sessionToken: string
+  @column()
+  declare status: string
+  @column()
+  declare suggestedKind: string
+  @column()
+  declare suggestedName: string | null
+  @column.dateTime({ autoCreate: true, autoUpdate: true })
+  declare updatedAt: DateTime
+}
+
 export class DeviceSchema extends BaseModel {
   static $columns = ['createdAt', 'description', 'id', 'keyHash', 'keyPrefix', 'keyRotatedAt', 'kind', 'lastSeenAt', 'lastSeenIp', 'name', 'organizationId', 'ownerUserId', 'revokedAt', 'status', 'updatedAt'] as const
   $columns = DeviceSchema.$columns

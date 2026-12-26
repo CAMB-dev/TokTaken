@@ -11,6 +11,11 @@ export type ScannedRoutes = {
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'deviceAuth.sessions.store': { paramsTuple?: []; params?: {} }
+    'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.sessions.approve': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.sessions.deny': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.exchange': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.store': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
@@ -49,6 +54,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.index': { paramsTuple?: []; params?: {} }
@@ -74,6 +80,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.index': { paramsTuple?: []; params?: {} }
@@ -96,6 +103,10 @@ export type ScannedRoutes = {
   POST: {
     'auth.logout': { paramsTuple?: []; params?: {} }
     'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
+    'deviceAuth.sessions.store': { paramsTuple?: []; params?: {} }
+    'deviceAuth.sessions.approve': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.sessions.deny': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.exchange': { paramsTuple?: []; params?: {} }
     'devices.store': { paramsTuple?: []; params?: {} }
     'devices.rotateKey': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'devices.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
