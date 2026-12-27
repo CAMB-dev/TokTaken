@@ -84,7 +84,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           :key="tab.key"
           type="button"
           role="tab"
-          class="ds-mtc__tab min-w-[128px] px-4 pt-4 pb-3.5"
+          class="ds-mtc__tab min-w-0 px-4 pt-4 pb-3.5"
           :class="{ 'is-active': tab.key === activeTab }"
           :aria-selected="tab.key === activeTab"
           :tabindex="tab.key === activeTab ? 0 : -1"
