@@ -115,16 +115,25 @@ function handleToggleVisibility() {
         </div>
       </div>
 
-      <div class="mt-5 flex items-center justify-between gap-3">
-        <NuxtLink
-          v-if="isPublic && publicPath"
-          :to="publicPath"
-          class="ds-btn ds-btn--text"
-          @click="open = false"
-        >
-          <GoogleIcon name="open_in_new" :size="18" />
-          <span>查看公开主页</span>
-        </NuxtLink>
+      <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <div v-if="isPublic && publicPath" class="flex flex-wrap items-center gap-1">
+          <NuxtLink
+            :to="`${publicPath}?poster=1`"
+            class="ds-btn ds-btn--tonal ds-btn--sm"
+            @click="open = false"
+          >
+            <GoogleIcon name="qr_code_2" :size="17" />
+            <span>生成 2:3 分享图</span>
+          </NuxtLink>
+          <NuxtLink
+            :to="publicPath"
+            class="ds-btn ds-btn--text ds-btn--sm"
+            @click="open = false"
+          >
+            <GoogleIcon name="open_in_new" :size="17" />
+            <span>查看主页</span>
+          </NuxtLink>
+        </div>
         <span v-else />
 
         <button type="button" class="ds-btn ds-btn--filled" @click="open = false">完成</button>

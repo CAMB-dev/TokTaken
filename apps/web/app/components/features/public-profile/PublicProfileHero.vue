@@ -21,6 +21,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:range': [range: PublicProfileRange]
+  openPoster: []
 }>()
 
 const { copy, copied } = useClipboard({ copiedDuring: 2000 })
@@ -155,11 +156,20 @@ function handleShareLink() {
 
       <button
         type="button"
+        class="inline-flex h-9 items-center gap-1.5 rounded-full border border-transparent bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-92"
+        @click="emit('openPoster')"
+      >
+        <GoogleIcon name="qr_code_2" :size="16" />
+        <span>生成分享图</span>
+      </button>
+
+      <button
+        type="button"
         class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/80 bg-card px-4 text-[13px] font-normal text-foreground transition-colors hover:bg-(--md-sys-color-surface-container-high)"
         @click="handleShareLink"
       >
         <GoogleIcon :name="copied ? 'check' : 'share'" :size="16" />
-        <span>{{ copied ? '已复制链接' : '分享主页' }}</span>
+        <span>{{ copied ? '已复制链接' : '复制链接' }}</span>
       </button>
     </div>
 

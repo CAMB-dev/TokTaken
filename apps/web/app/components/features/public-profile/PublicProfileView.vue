@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PublicProfileRange } from '@toktaken/shared'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { usePublicProfileQuery } from '~/composables/queries/usePublicProfileQuery'
 import { usePublicProfileDialog } from '~/composables/shared/usePublicProfileDialog'
@@ -9,7 +9,10 @@ const props = defineProps<{
   slug: string
 }>()
 
+const route = useRoute()
+const router = useRouter()
 const range = ref<PublicProfileRange>('last_30d')
+const posterDialogOpen = ref(false)
 
 const { isAuthenticated, user } = useAuthSessionQuery()
 const { isOpen: settingsDialogOpen, openPublicProfileDialog } = usePublicProfileDialog()
@@ -29,6 +32,20 @@ const isOwner = computed(() => {
   return Boolean(isAuthenticated.value && userSlug && userSlug === pageSlug)
 })
 
+const isFromPoster = computed(() => route.query.from === 'poster' || route.query.from === 'share')
+
+watch(
+  [() => route.query.poster, profileData],
+  ([posterQuery, data]) => {
+    if (posterQuery === '1' && data) {
+      posterDialogOpen.value = true
+      const { poster: _removed, ...restQuery } = route.query
+      router.replace({ query: restQuery })
+    }
+  },
+  { immediate: true }
+)
+
 const rangeLabel = computed(() => {
   if (range.value === 'last_7d') return '近 7 天'
   if (range.value === 'this_year') return '今年'
@@ -47,6 +64,7 @@ useHead(() => ({
     <PublicProfileHeader
       :is-authenticated="isAuthenticated"
       :is-owner="isOwner"
+      :referral-slug="profileData?.profile.personalSlug ?? slug"
       @open-settings="openPublicProfileDialog()"
     />
 
@@ -74,6 +92,14 @@ useHead(() => ({
           :heatmap-summary="profileData.heatmap.summary"
           :top-model="profileData.topModel"
           :is-fetching="isFetching"
+          @open-poster="posterDialogOpen = true"
+        />
+
+        <PublicProfileSignupCta
+          v-if="!isAuthenticated && isFromPoster"
+          variant="banner"
+          :display-name="profileData.profile.displayName"
+          :slug="profileData.profile.personalSlug"
         />
 
         <PublicProfileKpiGrid
@@ -100,10 +126,25 @@ useHead(() => ({
           :harnesses="profileData.harnesses"
           :reasoning-efforts="profileData.reasoningEfforts"
         />
+
+        <PublicProfileSignupCta
+          v-if="!isAuthenticated"
+          variant="card"
+          :display-name="profileData.profile.displayName"
+          :slug="profileData.profile.personalSlug"
+        />
       </div>
     </main>
 
     <PublicProfileFooter v-if="profileData" />
+
+    <PublicProfilePosterDialog
+      v-if="profileData"
+      v-model:open="posterDialogOpen"
+      v-model:range="range"
+      :data="profileData"
+      :is-fetching="isFetching"
+    />
 
     <PublicProfileShareDialog v-if="isOwner" v-model:open="settingsDialogOpen" />
   </div>

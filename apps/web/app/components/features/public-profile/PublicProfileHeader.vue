@@ -4,10 +4,12 @@ withDefaults(
     isAuthenticated: boolean
     isOwner?: boolean
     activeSection?: 'profile' | 'leaderboard'
+    referralSlug?: string | null
   }>(),
   {
     isOwner: false,
     activeSection: 'profile',
+    referralSlug: null,
   }
 )
 
@@ -55,8 +57,16 @@ const emit = defineEmits<{
         <NuxtLink v-if="isAuthenticated" to="/" class="ds-btn ds-btn--tonal ds-btn--sm">
           <span>进入控制台</span>
         </NuxtLink>
-        <NuxtLink v-else to="/login" class="ds-btn ds-btn--tonal ds-btn--sm">
-          <span>登录</span>
+        <NuxtLink
+          v-else
+          :to="
+            referralSlug
+              ? { path: '/login', query: { from: 'share', ref: referralSlug, next: '/' } }
+              : '/login'
+          "
+          class="ds-btn ds-btn--filled ds-btn--sm"
+        >
+          <span>免费注册</span>
         </NuxtLink>
       </div>
     </div>
