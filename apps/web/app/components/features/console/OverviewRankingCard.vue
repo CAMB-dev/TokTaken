@@ -20,6 +20,8 @@ const props = defineProps<{
   isError: boolean
   emptyText: string
   uppercaseTopLabel?: boolean
+  footerActionLabel?: string
+  footerActionTo?: string
 }>()
 
 const emit = defineEmits<{
@@ -95,6 +97,15 @@ const rows = computed(() => buildOverviewRankingRows(props.items, props.totals, 
         trigger-variant="plain"
         @update:model-value="emit('update:range', $event)"
       />
+
+      <NuxtLink
+        v-if="footerActionLabel && footerActionTo"
+        :to="footerActionTo"
+        class="ds-btn ds-btn--text ds-btn--sm"
+      >
+        <span>{{ footerActionLabel }}</span>
+        <GoogleIcon name="chevron_right" :size="18" />
+      </NuxtLink>
     </footer>
   </section>
 </template>

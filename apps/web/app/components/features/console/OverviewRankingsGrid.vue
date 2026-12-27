@@ -48,12 +48,16 @@ const thirdCard = computed(() =>
         icon: 'groups',
         items: thirdQuery.rankings.value?.members ?? [],
         emptyText: `${thirdRangeLabel.value}暂无成员用量数据`,
+        footerActionLabel: undefined,
+        footerActionTo: undefined,
       }
     : {
         title: '设备排行',
         icon: 'devices',
         items: thirdQuery.rankings.value?.devices ?? [],
         emptyText: `${thirdRangeLabel.value}暂无设备用量数据`,
+        footerActionLabel: '管理设备',
+        footerActionTo: '/devices',
       }
 )
 </script>
@@ -101,6 +105,8 @@ const thirdCard = computed(() =>
       :is-fetching="thirdQuery.isFetching.value"
       :is-error="thirdQuery.isLoadFailed.value"
       :empty-text="thirdCard.emptyText"
+      :footer-action-label="thirdCard.footerActionLabel"
+      :footer-action-to="thirdCard.footerActionTo"
       @retry="thirdQuery.refetch()"
     />
   </div>
