@@ -36,10 +36,6 @@ const {
 const cutoffTime = computed(() =>
   overview.value ? formatLocalTimeHHmm(overview.value.generatedAt) : ''
 )
-
-const analyticsTo = computed(() =>
-  overview.value ? `/org/${overview.value.organization.slug}/analytics` : undefined
-)
 </script>
 
 <template>
@@ -67,7 +63,6 @@ const analyticsTo = computed(() =>
           :is-loading="isTrendLoading"
           :is-fetching="isTrendFetching"
           :is-error="isTrendError"
-          :analytics-to="analyticsTo"
           @retry="refetchTrend()"
         />
         <OverviewRealtimeCard

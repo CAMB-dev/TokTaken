@@ -3,15 +3,6 @@ import { computed } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
 
-const props = withDefaults(
-  defineProps<{
-    loadingVariant?: 'overview' | 'analytics'
-  }>(),
-  {
-    loadingVariant: 'overview',
-  }
-)
-
 const { isPending, isFetching } = useAuthSessionQuery()
 const { routeOrganizationSlug, routeOrganizationScope } = useWorkspaceScope()
 
@@ -34,8 +25,7 @@ const isWaitingForScope = computed(
 
 <template>
   <template v-if="isWaitingForScope">
-    <AnalyticsSkeleton v-if="props.loadingVariant === 'analytics'" />
-    <OverviewKpiSkeleton v-else />
+    <OverviewKpiSkeleton />
   </template>
 
   <slot

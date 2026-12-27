@@ -38,14 +38,6 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
 /** 不在主导航列表内、但仍支持顶栏快捷搜索的页面入口 */
 export const CONSOLE_QUICK_SEARCH_ITEMS: ConsoleNavItem[] = [
   {
-    id: 'telemetry',
-    label: 'Token 统计',
-    to: '/analytics',
-    icon: 'insights',
-    tone: 'purple',
-    keywords: 'token 分析 缓存 趋势 模型 延迟 analytics telemetry',
-  },
-  {
     id: 'organizations',
     label: '组织',
     to: '/organizations',

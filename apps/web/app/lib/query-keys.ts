@@ -1,11 +1,9 @@
 import type {
-  OrganizationAnalyticsQueryParams,
   OrganizationLeaderboardQueryParams,
   OverviewHeatmapQueryParams,
   OverviewQueryParams,
   OverviewRankingsQueryParams,
   OverviewTrendQueryParams,
-  PersonalAnalyticsQueryParams,
   PersonalModelsToolsQueryParams,
   PublicLeaderboardQueryParams,
   PublicProfileQueryParams,
@@ -44,10 +42,6 @@ export const queryKeys = {
       [...queryKeys.analytics.all, 'heatmap', 'organization', organizationId, params] as const,
     personalModelsTools: (params: PersonalModelsToolsQueryParams) =>
       [...queryKeys.analytics.all, 'models-tools', 'personal', params] as const,
-    personal: (params: PersonalAnalyticsQueryParams) =>
-      [...queryKeys.analytics.all, 'personal', params] as const,
-    organization: (organizationId: number, params: OrganizationAnalyticsQueryParams) =>
-      [...queryKeys.analytics.all, 'organization', organizationId, params] as const,
   },
   auth: {
     all: ['auth'] as const,

@@ -4,7 +4,6 @@ import { computed, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
 import {
-  buildScopeAnalyticsPath,
   buildScopeOrgRankingsPath,
   buildScopeOverviewPath,
   parseScopeFromPath,
@@ -120,7 +119,6 @@ export function useWorkspaceScope() {
   })
 
   const scopeOverviewPath = computed(() => buildScopeOverviewPath(activeScope.value))
-  const scopeAnalyticsPath = computed(() => buildScopeAnalyticsPath(activeScope.value))
   const scopeOrgRankingsPath = computed(() => buildScopeOrgRankingsPath(activeScope.value))
 
   function syncScopeCache(scope: AnalyticsScopeRef) {
@@ -167,7 +165,6 @@ export function useWorkspaceScope() {
     isOrganizationScope,
     activeScopeLabel,
     scopeOverviewPath,
-    scopeAnalyticsPath,
     scopeOrgRankingsPath,
     routeOrganizationSlug,
     routeOrganizationScope,

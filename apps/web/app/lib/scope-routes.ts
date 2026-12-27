@@ -45,13 +45,7 @@ function safeDecodeSegment(segment: string): string {
 }
 
 export function parseScopeFromPath(path: string): ParsedRouteScope {
-  if (
-    path === '/' ||
-    path === '/analytics' ||
-    path.startsWith('/analytics/') ||
-    path === '/models' ||
-    path.startsWith('/models/')
-  ) {
+  if (path === '/' || path === '/models' || path.startsWith('/models/')) {
     return { mode: 'personal' }
   }
 
@@ -77,13 +71,6 @@ export function buildScopeOverviewPath(scope: AnalyticsScopeRef | null): string 
   return '/'
 }
 
-export function buildScopeAnalyticsPath(scope: AnalyticsScopeRef | null): string {
-  if (scope?.type === 'organization') {
-    return `/org/${encodeURIComponent(scope.slug)}/analytics`
-  }
-  return '/analytics'
-}
-
 export function buildScopeOrgRankingsPath(scope: AnalyticsScopeRef | null): string | null {
   if (scope?.type === 'organization') {
     return `/org/${encodeURIComponent(scope.slug)}/rankings`
@@ -97,12 +84,6 @@ export function isScopeOverviewRoute(path: string): boolean {
   return Boolean(orgMatch?.[1] && !orgMatch[2])
 }
 
-export function isScopeAnalyticsRoute(path: string): boolean {
-  if (path === '/analytics' || path.startsWith('/analytics/')) return true
-  const orgMatch = ORG_PATH_PATTERN.exec(path)
-  return Boolean(orgMatch?.[1] && (orgMatch[2] === 'analytics' || orgMatch[2]?.startsWith('analytics/')))
-}
-
 export function isScopeOrgRankingsRoute(path: string): boolean {
   const orgMatch = ORG_PATH_PATTERN.exec(path)
   return Boolean(orgMatch?.[1] && (orgMatch[2] === 'rankings' || orgMatch[2]?.startsWith('rankings/')))
@@ -113,17 +94,6 @@ export function resolveScopeSwitchTarget(
   currentQuery: LocationQuery,
   targetScope: AnalyticsScopeRef
 ): { path: string; query?: LocationQueryRaw } {
-  if (isScopeAnalyticsRoute(currentPath)) {
-    const nextQuery: LocationQueryRaw = { ...currentQuery }
-    if (targetScope.type === 'organization') {
-      delete nextQuery.deviceId
-    }
-    return {
-      path: buildScopeAnalyticsPath(targetScope),
-      query: nextQuery,
-    }
-  }
-
   if (isScopeOrgRankingsRoute(currentPath) && targetScope.type === 'organization') {
     const orgRankingsPath = buildScopeOrgRankingsPath(targetScope)
     if (orgRankingsPath) {
