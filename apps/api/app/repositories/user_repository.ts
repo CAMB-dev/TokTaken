@@ -12,6 +12,12 @@ import UserIdentity from '#models/user_identity'
  * Services MUST access Lucid models through repositories rather than querying models directly.
  */
 export default class UserRepository {
+  async findById(userId: number): Promise<User | null> {
+    if (!Number.isSafeInteger(userId) || userId < 1) return null
+
+    return User.query().where('id', userId).first()
+  }
+
   async findByIdWithIdentities(userId: number): Promise<User | null> {
     return User.query()
       .where('id', userId)

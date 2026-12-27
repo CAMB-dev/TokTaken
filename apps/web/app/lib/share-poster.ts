@@ -75,11 +75,31 @@ function readPosterPalette(): PosterPalette {
   }
 }
 
-export function buildPublicProfileShareUrl(slug: string, origin?: string): string {
-  const safeOrigin =
+export interface SharePosterOptions {
+  origin?: string
+  isPublic?: boolean
+}
+
+function resolvePosterOrigin(origin?: string): string {
+  return (
     origin?.replace(/\/+$/, '') ||
     (typeof window !== 'undefined' ? window.location.origin : 'https://toktaken.app')
-  return `${safeOrigin}/u/${encodeURIComponent(slug)}?from=poster`
+  )
+}
+
+export function buildPublicProfileShareUrl(slug: string, origin?: string): string {
+  return `${resolvePosterOrigin(origin)}/u/${encodeURIComponent(slug)}?from=poster`
+}
+
+export function buildSharePosterTargetUrl(
+  slug: string,
+  isPublic: boolean,
+  origin?: string
+): string {
+  if (isPublic) {
+    return buildPublicProfileShareUrl(slug, origin)
+  }
+  return `${resolvePosterOrigin(origin)}/`
 }
 
 export function formatPosterRangeBadge(range: PublicProfileRange): string {
@@ -226,18 +246,20 @@ function formatMemberSince(iso: string): string | null {
 /**
  * Renders a crisp 1080×1620 (2:3 vertical) shareable developer data poster onto an offscreen
  * HTML5 Canvas, including scalloped user identity, privacy-safe telemetry highlights, mini
- * activity heatmap, and a scannable vector QR code linking directly to `/u/:slug?from=poster`.
+ * activity heatmap, and a scannable vector QR code linking to `/u/:slug?from=poster` when
+ * public or the platform homepage `/` when private.
  */
 export async function renderPublicProfilePosterBlob(
   data: PublicProfileResponse,
-  options?: { origin?: string }
+  options?: SharePosterOptions
 ): Promise<{ blob: Blob; dataUrl: string; shareUrl: string }> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready
   }
 
   const p = readPosterPalette()
-  const shareUrl = buildPublicProfileShareUrl(data.profile.personalSlug, options?.origin)
+  const isPublic = options?.isPublic ?? true
+  const shareUrl = buildSharePosterTargetUrl(data.profile.personalSlug, isPublic, options?.origin)
   const avatarImg = data.profile.avatarUrl ? await loadCorsImage(data.profile.avatarUrl) : null
 
   const canvas = document.createElement('canvas')
@@ -587,11 +609,19 @@ export async function renderPublicProfilePosterBlob(
 
   ctx.fillStyle = p.primary
   ctx.font = `500 22px ${p.fontFamily}`
-  ctx.fillText('长按或扫码直达详情页', textX, qrCardY + 72)
+  ctx.fillText(isPublic ? '扫码查看完整公开数据' : '扫码访问 TokTaken 官网', textX, qrCardY + 72)
 
   ctx.fillStyle = p.ink
   ctx.font = `500 32px ${p.fontFamily}`
-  ctx.fillText(truncateText(ctx, '查看完整 AI 用量主页', textMaxW), textX, qrCardY + 122)
+  ctx.fillText(
+    truncateText(
+      ctx,
+      isPublic ? '查看完整 AI 用量主页' : '记录你的 AI Token 用量与模型偏好',
+      textMaxW
+    ),
+    textX,
+    qrCardY + 122
+  )
 
   ctx.fillStyle = p.inkMuted
   ctx.font = `400 22px ${p.fontFamily}`
@@ -601,12 +631,19 @@ export async function renderPublicProfilePosterBlob(
     qrCardY + 168
   )
   ctx.fillText(
-    truncateText(ctx, '免费注册，1 分钟生成同款 2:3 分享图', textMaxW),
+    truncateText(
+      ctx,
+      isPublic ? '免费注册，1 分钟生成同款分享图' : '免费接入设备，1 分钟生成专属分享图',
+      textMaxW
+    ),
     textX,
     qrCardY + 202
   )
 
-  const displayHost = shareUrl.replace(/^https?:\/\//, '').replace(/\?.*$/, '')
+  const displayHost = shareUrl
+    .replace(/^https?:\/\//, '')
+    .replace(/\?.*$/, '')
+    .replace(/\/+$/, '')
   ctx.fillStyle = p.inkMuted
   ctx.font = `400 18px ${p.fontFamily}`
   ctx.fillText(truncateText(ctx, displayHost, textMaxW), textX, qrCardY + 244)

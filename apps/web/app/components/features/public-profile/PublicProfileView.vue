@@ -155,5 +155,6 @@ useHead(() => ({
       v-model:open="settingsDialogOpen"
       v-model:active-tab="settingsActiveTab"
     />
+    <OwnSharePosterDialog v-if="isOwner" />
   </div>
 </template>

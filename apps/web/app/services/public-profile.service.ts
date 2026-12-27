@@ -8,7 +8,7 @@ import type {
 import { useApiClient } from '~/lib/api-client'
 
 /**
- * Pure HTTP transport adapter for unauthenticated public profile & leaderboard endpoints.
+ * Pure HTTP transport adapter for public profile, own share preview, and leaderboard endpoints.
  * UI components MUST NOT call services directly; consume via query composables.
  */
 export const publicProfileService = {
@@ -19,6 +19,22 @@ export const publicProfileService = {
     const client = useApiClient()
     const response = await client<ApiSuccessResponse<PublicProfileResponse>>(
       `/api/v1/public/profiles/${encodeURIComponent(slug)}`,
+      {
+        query: {
+          range: params.range,
+          tzOffsetMinutes: params.tzOffsetMinutes,
+        },
+      }
+    )
+    return response.data
+  },
+
+  async fetchOwnSharePreview(
+    params: PublicProfileQueryParams = {}
+  ): Promise<PublicProfileResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<PublicProfileResponse>>(
+      '/api/v1/account/profile/share-preview',
       {
         query: {
           range: params.range,

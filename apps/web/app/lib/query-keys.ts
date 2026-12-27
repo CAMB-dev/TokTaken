@@ -72,6 +72,8 @@ export const queryKeys = {
     all: ['public-profile'] as const,
     detail: (slug: string, params: PublicProfileQueryParams) =>
       [...queryKeys.publicProfile.all, slug, params] as const,
+    ownPreview: (params: PublicProfileQueryParams) =>
+      [...queryKeys.publicProfile.all, 'own-preview', params] as const,
   },
   publicLeaderboard: {
     all: ['public-leaderboard'] as const,

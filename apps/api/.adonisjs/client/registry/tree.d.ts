@@ -17,6 +17,7 @@ export interface ApiDefinition {
   account: {
     profile: typeof routes['account.profile'] & {
       visibility: typeof routes['account.profile.visibility']
+      sharePreview: typeof routes['account.profile.sharePreview']
     }
   }
   public: {

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useClipboard } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useUpdateProfileVisibilityMutation } from '~/composables/mutations/useUpdateProfileVisibilityMutation'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
+import { useOwnPosterDialog } from '~/composables/shared/useOwnPosterDialog'
 
 const emit = defineEmits<{
   close: []
@@ -10,6 +11,7 @@ const emit = defineEmits<{
 
 const { user } = useAuthSessionQuery()
 const { mutate: updateVisibility, isPending } = useUpdateProfileVisibilityMutation()
+const { openOwnPosterDialog } = useOwnPosterDialog()
 const { copy, copied } = useClipboard({ copiedDuring: 2000 })
 const errorText = ref<string | null>(null)
 
@@ -29,6 +31,13 @@ function handleToggleVisibility() {
     { isPublic: !isPublic.value },
     { onError: () => { errorText.value = '更新公开状态失败，请稍后重试。' } }
   )
+}
+
+function handleOpenPoster() {
+  emit('close')
+  nextTick(() => {
+    openOwnPosterDialog()
+  })
 }
 </script>
 
@@ -71,10 +80,17 @@ function handleToggleVisibility() {
 
     <p v-if="errorText" class="ds-micro text-destructive" role="alert">{{ errorText }}</p>
 
-    <div v-if="publicPath" class="space-y-3 rounded-[16px] border border-border/80 bg-card p-4">
+    <div v-if="isPublic && publicPath" class="space-y-3 rounded-[16px] border border-border/80 bg-card p-4">
       <div class="flex items-center justify-between gap-2">
         <span class="ds-micro text-muted-foreground">专属公开链接</span>
-        <span v-if="!isPublic" class="ds-micro text-muted-foreground">开启后生效</span>
+        <NuxtLink
+          :to="publicPath"
+          class="ds-btn ds-btn--text ds-btn--sm -my-1 -mr-2"
+          @click="emit('close')"
+        >
+          <GoogleIcon name="open_in_new" :size="16" />
+          <span>查看主页</span>
+        </NuxtLink>
       </div>
       <div class="flex items-center gap-2">
         <div
@@ -92,25 +108,29 @@ function handleToggleVisibility() {
           <span>{{ copied ? '已复制' : '复制' }}</span>
         </button>
       </div>
+    </div>
 
-      <div v-if="isPublic" class="flex flex-wrap items-center gap-2 pt-0.5">
-        <NuxtLink
-          :to="`${publicPath}?poster=1`"
-          class="ds-btn ds-btn--tonal ds-btn--sm"
-          @click="emit('close')"
-        >
-          <GoogleIcon name="qr_code_2" :size="17" />
-          <span>生成 2:3 分享图</span>
-        </NuxtLink>
-        <NuxtLink
-          :to="publicPath"
-          class="ds-btn ds-btn--text ds-btn--sm"
-          @click="emit('close')"
-        >
-          <GoogleIcon name="open_in_new" :size="17" />
-          <span>查看主页</span>
-        </NuxtLink>
+    <div
+      class="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/80 bg-card p-4"
+    >
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <p class="ds-title-s text-foreground">2:3 分享图</p>
+        <p class="ds-micro text-muted-foreground">
+          {{
+            isPublic
+              ? '生成包含个人数据与公开主页二维码的 2:3 竖版卡片。'
+              : '不公开主页也能生成 2:3 竖版分享卡片，二维码将直接指向平台首页。'
+          }}
+        </p>
       </div>
+      <button
+        type="button"
+        class="ds-btn ds-btn--tonal ds-btn--sm shrink-0"
+        @click="handleOpenPoster"
+      >
+        <GoogleIcon name="qr_code_2" :size="17" />
+        <span>生成分享图</span>
+      </button>
     </div>
 
     <div class="grid gap-3 sm:grid-cols-2">

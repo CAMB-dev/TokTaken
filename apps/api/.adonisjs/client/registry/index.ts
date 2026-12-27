@@ -56,6 +56,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"],[0,"visibility"]],
     types: placeholder as Registry['account.profile.visibility']['types'],
   },
+  'account.profile.sharePreview': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/account/profile/share-preview',
+    tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"],[0,"share-preview"]],
+    types: placeholder as Registry['account.profile.sharePreview']['types'],
+  },
   'public.leaderboard': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/public/leaderboard',

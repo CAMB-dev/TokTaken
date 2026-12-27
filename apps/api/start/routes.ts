@@ -48,6 +48,9 @@ router
         router
           .patch('profile/visibility', [controllers.Profile, 'updateVisibility'])
           .as('profile.visibility')
+        router
+          .get('profile/share-preview', [controllers.Profile, 'sharePreview'])
+          .as('profile.sharePreview')
       })
       .prefix('account')
       .as('account')

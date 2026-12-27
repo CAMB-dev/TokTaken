@@ -288,4 +288,66 @@ test.group('PublicProfileService (unit)', () => {
     const disabled = await service.updateVisibility(42, false)
     assert.deepEqual(disabled, { isPublic: false, personalSlug: expectedShortId })
   })
+
+  test('getOwnSharePreview returns privacy-safe stats even when user is private while getPublicProfile stays 404', async ({
+    assert,
+  }) => {
+    const privateUser = makeUser({ id: 42, isPublic: false, personalSlug: 'legacy-private-slug' })
+    const expectedShortId = idCodec.encode(42)
+    const repo = {
+      findById: async (userId: number) => (userId === 42 ? privateUser : null),
+      findPublicById: async () => null,
+      updateVisibility: async (_userId: number, isPublic: boolean) => makeUser({ isPublic }),
+    } as unknown as UserRepository
+
+    const store = new StubTelemetryStore({
+      summary: () => ({
+        totalTokens: 250_000,
+        inputTokens: 50_000,
+        outputTokens: 60_000,
+        reasoningTokens: 20_000,
+        cacheReadTokens: 120_000,
+        cacheWriteTokens: 20_000,
+        eventCount: 24,
+        requestCount: 24,
+        turnCount: 8,
+        errorCount: 1,
+        totalCostUsd: 3.21,
+        avgLatencyMs: 1800,
+        avgTtftMs: 400,
+        totalTurnDurationMs: 420_000,
+        avgTurnDurationMs: 52_500,
+        outputTokensPerSec: 88.2,
+      }),
+    })
+
+    const service = new PublicProfileService(repo, store, idCodec)
+
+    await assert.rejects(
+      () => service.getPublicProfile(expectedShortId),
+      PublicProfileNotFoundException
+    )
+    await assert.rejects(() => service.getOwnSharePreview(999), PublicProfileNotFoundException)
+
+    const preview = await service.getOwnSharePreview(42, {
+      range: 'last_30d',
+      tzOffsetMinutes: 480,
+    })
+
+    assert.equal(store.lastSummaryQuery?.maxTurnDurationMs, 30 * 60 * 1000)
+    assert.deepEqual(store.lastSummaryQuery?.filters, { ownerUserIds: [42] })
+    assert.equal(preview.range, 'last_30d')
+    assert.equal(preview.profile.displayName, 'Mo Han')
+    assert.equal(preview.profile.personalSlug, expectedShortId)
+    assert.equal(preview.summary.totalTokens, 250_000)
+    assert.equal(preview.summary.turnCount, 8)
+    assert.equal(preview.heatmap.days.length, 365)
+
+    const serialized = JSON.stringify(preview)
+    assert.notInclude(serialized, 'secret@example.com')
+    assert.notInclude(serialized, '+8613800000000')
+    assert.notInclude(serialized, 'legacy-private-slug')
+    assert.notInclude(serialized, 'estimatedCostUsd')
+    assert.notInclude(serialized, 'errorCount')
+  })
 })

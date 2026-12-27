@@ -2,7 +2,10 @@ import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import AuthSessionService from '#services/auth_session_service'
 import PublicProfileService from '#services/public_profile_service'
-import { updateProfileVisibilityValidator } from '#validators/public_profile'
+import {
+  publicProfileQueryValidator,
+  updateProfileVisibilityValidator,
+} from '#validators/public_profile'
 
 @inject()
 export default class ProfileController {
@@ -27,5 +30,14 @@ export default class ProfileController {
       payload.isPublic
     )
     return serialize(result)
+  }
+
+  async sharePreview({ auth, request, serialize }: HttpContext) {
+    const query = await publicProfileQueryValidator.validate(request.qs())
+    const preview = await this.publicProfileService.getOwnSharePreview(
+      auth.getUserOrFail().id,
+      query
+    )
+    return serialize(preview)
   }
 }

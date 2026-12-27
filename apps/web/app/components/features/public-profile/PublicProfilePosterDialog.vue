@@ -2,15 +2,24 @@
 import type { PublicProfileRange, PublicProfileResponse } from '@toktaken/shared'
 import { useClipboard } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
-import { buildPublicProfileShareUrl, renderPublicProfilePosterBlob } from '~/lib/share-poster'
+import { buildSharePosterTargetUrl, renderPublicProfilePosterBlob } from '~/lib/share-poster'
 
 const open = defineModel<boolean>('open', { required: true })
 const range = defineModel<PublicProfileRange>('range', { required: true })
 
-const props = defineProps<{
-  data: PublicProfileResponse | null
-  isFetching?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    data: PublicProfileResponse | null
+    isPublic?: boolean
+    isFetching?: boolean
+    loadError?: string | null
+  }>(),
+  {
+    isPublic: true,
+    isFetching: false,
+    loadError: null,
+  }
+)
 
 const RANGE_OPTIONS: ReadonlyArray<{ value: PublicProfileRange; label: string }> = [
   { value: 'last_7d', label: '近 7 天' },
@@ -28,8 +37,9 @@ const imageCopyUnsupported = ref(false)
 const { copy: copyLink, copied: linkCopied } = useClipboard({ copiedDuring: 2000 })
 
 const shareUrl = computed(() =>
-  props.data ? buildPublicProfileShareUrl(props.data.profile.personalSlug) : ''
+  props.data ? buildSharePosterTargetUrl(props.data.profile.personalSlug, props.isPublic) : ''
 )
+const displayError = computed(() => props.loadError || renderError.value)
 
 let renderToken = 0
 
@@ -41,7 +51,7 @@ async function regeneratePoster() {
   imageCopied.value = false
 
   try {
-    const result = await renderPublicProfilePosterBlob(props.data)
+    const result = await renderPublicProfilePosterBlob(props.data, { isPublic: props.isPublic })
     if (currentToken !== renderToken) return
     posterUrl.value = result.dataUrl
     posterBlob.value = result.blob
@@ -55,17 +65,23 @@ async function regeneratePoster() {
   }
 }
 
-watch([open, () => props.data], () => {
-  if (open.value && props.data) {
-    regeneratePoster()
-  }
-}, { immediate: true })
+watch(
+  [open, () => props.data, () => props.isPublic],
+  () => {
+    if (open.value && props.data) {
+      regeneratePoster()
+    }
+  },
+  { immediate: true }
+)
 
 function handleDownload() {
   if (!posterUrl.value || !props.data) return
   const link = document.createElement('a')
   link.href = posterUrl.value
-  link.download = `toktaken-${props.data.profile.personalSlug}-${props.data.range}.png`
+  link.download = props.isPublic
+    ? `toktaken-${props.data.profile.personalSlug}-${props.data.range}.png`
+    : `toktaken-share-${props.data.range}.png`
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -90,9 +106,13 @@ async function handleCopyImage() {
 </script>
 
 <template>
-  <AppDialog v-model:open="open" title="生成 2:3 分享图">
+  <AppDialog v-model:open="open" title="生成分享图">
     <template #description>
-      扫描卡片底部二维码可直接进入公开主页，支持保存高清 PNG 分享到社交平台。
+      {{
+        props.isPublic
+          ? '扫描卡片底部二维码可直接进入公开主页，支持保存高清 PNG 分享到社交平台。'
+          : '扫描卡片底部二维码可直接访问 TokTaken 官网，支持保存高清 PNG 分享到社交平台。'
+      }}
     </template>
 
     <div class="mt-4 space-y-4">
@@ -121,7 +141,7 @@ async function handleCopyImage() {
           <img
             v-if="posterUrl"
             :src="posterUrl"
-            alt="2:3 公开个人数据分享图预览"
+            :alt="props.isPublic ? '公开个人数据分享图预览' : '个人数据分享图预览'"
             class="size-full object-cover"
             :class="isRendering || isFetching ? 'opacity-65 transition-opacity' : 'transition-opacity'"
           >
@@ -129,8 +149,8 @@ async function handleCopyImage() {
         </div>
       </div>
 
-      <p v-if="renderError" class="ds-micro text-center text-destructive" role="alert">
-        {{ renderError }}
+      <p v-if="displayError" class="ds-micro text-center text-destructive" role="alert">
+        {{ displayError }}
       </p>
       <p v-else-if="imageCopyUnsupported" class="ds-micro text-center text-muted-foreground">
         当前浏览器不支持直接复制图片，请点击「保存图片」下载。
@@ -158,6 +178,7 @@ async function handleCopyImage() {
         </button>
 
         <button
+          v-if="props.isPublic"
           type="button"
           class="ds-btn ds-btn--text"
           :disabled="!shareUrl"

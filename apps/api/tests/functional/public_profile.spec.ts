@@ -64,11 +64,14 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     legacySlugRes.assertStatus(404)
     assert.equal(getErrorCode(legacySlugRes.body()), 'E_PUBLIC_PROFILE_NOT_FOUND')
 
-    // 2. Unauthenticated visibility toggle is rejected with 401
+    // 2. Unauthenticated visibility toggle & share-preview are rejected with 401
     const unauthToggle = await client
       .patch('/api/v1/account/profile/visibility')
       .json({ isPublic: true })
     unauthToggle.assertStatus(401)
+
+    const unauthPreview = await client.get('/api/v1/account/profile/share-preview')
+    unauthPreview.assertStatus(401)
 
     // 3. Ingest one real turn so public showcase returns live aggregated stats
     const deviceRes = await client.post('/api/v1/devices').loginAs(owner).json({
@@ -111,6 +114,30 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
         ],
       })
     ingestRes.assertStatus(201)
+
+    // 3b. Authenticated private user (isPublic: false) can still fetch own share-preview
+    // while public profile route continues to return 404
+    const privatePreviewRes = await client
+      .get('/api/v1/account/profile/share-preview?range=last_30d')
+      .loginAs(owner)
+    privatePreviewRes.assertStatus(200)
+    const privatePreview = unwrapData<PublicProfileResponse>(privatePreviewRes.body())
+    assert.equal(privatePreview.profile.displayName, owner.displayName)
+    assert.equal(privatePreview.profile.personalSlug, publicId)
+    assert.equal(privatePreview.summary.totalTokens, 6000)
+    assert.equal(privatePreview.summary.turnCount, 1)
+    assert.equal(privatePreview.topModel?.key, 'claude-sonnet-4-5')
+    assert.equal(privatePreview.topHarness?.key, 'claude-code')
+    const privatePreviewSerialized = JSON.stringify(privatePreview)
+    assert.notInclude(privatePreviewSerialized, owner.email!)
+    assert.notInclude(privatePreviewSerialized, owner.phoneNumber!)
+    assert.notInclude(privatePreviewSerialized, legacySlug)
+    assert.notInclude(privatePreviewSerialized, 'Secret Laptop Name')
+    assert.notInclude(privatePreviewSerialized, 'secret-internal-project')
+    assert.notInclude(privatePreviewSerialized, 'estimatedCostUsd')
+
+    const stillPrivatePublicRes = await client.get(`/api/v1/public/profiles/${publicId}`)
+    stillPrivatePublicRes.assertStatus(404)
 
     // 4. Enable public visibility as owner
     const enableRes = await client

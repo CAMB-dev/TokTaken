@@ -28,5 +28,6 @@ watch(
       v-model:open="settingsDialogOpen"
       v-model:active-tab="settingsActiveTab"
     />
+    <OwnSharePosterDialog />
   </div>
 </template>

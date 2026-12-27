@@ -15,6 +15,7 @@ import type {
   UpdateProfileVisibilityResponse,
 } from '@toktaken/shared'
 import { PublicProfileNotFoundException } from '#exceptions/public_profile_exception'
+import type User from '#models/user'
 import UserRepository from '#repositories/user_repository'
 import {
   OVERVIEW_HEATMAP_DAYS,
@@ -251,6 +252,25 @@ export default class PublicProfileService {
       throw new PublicProfileNotFoundException(normalizedSlug)
     }
 
+    return this.buildProfilePayload(user, params)
+  }
+
+  async getOwnSharePreview(
+    userId: number,
+    params: PublicProfileQueryParams = {}
+  ): Promise<PublicProfileResponse> {
+    const user = await this.userRepository.findById(userId)
+    if (!user) {
+      throw new PublicProfileNotFoundException()
+    }
+
+    return this.buildProfilePayload(user, params)
+  }
+
+  private async buildProfilePayload(
+    user: User,
+    params: PublicProfileQueryParams = {}
+  ): Promise<PublicProfileResponse> {
     const publicId = this.idCodec.encode(user.id)
 
     const range: PublicProfileRange = params.range ?? 'last_30d'
