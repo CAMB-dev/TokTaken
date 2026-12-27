@@ -3,7 +3,7 @@ import type { PublicProfileRange } from '@toktaken/shared'
 import { computed, ref, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { usePublicProfileQuery } from '~/composables/queries/usePublicProfileQuery'
-import { usePublicProfileDialog } from '~/composables/shared/usePublicProfileDialog'
+import { useSettingsDialog } from '~/composables/shared/useSettingsDialog'
 
 const props = defineProps<{
   slug: string
@@ -15,7 +15,11 @@ const range = ref<PublicProfileRange>('last_30d')
 const posterDialogOpen = ref(false)
 
 const { isAuthenticated, user } = useAuthSessionQuery()
-const { isOpen: settingsDialogOpen, openPublicProfileDialog } = usePublicProfileDialog()
+const {
+  isOpen: settingsDialogOpen,
+  activeTab: settingsActiveTab,
+  openSettingsDialog,
+} = useSettingsDialog()
 const {
   profileData,
   isInitialLoading,
@@ -65,7 +69,7 @@ useHead(() => ({
       :is-authenticated="isAuthenticated"
       :is-owner="isOwner"
       :referral-slug="profileData?.profile.personalSlug ?? slug"
-      @open-settings="openPublicProfileDialog()"
+      @open-settings="openSettingsDialog('public-profile')"
     />
 
     <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
@@ -74,7 +78,7 @@ useHead(() => ({
       <PublicProfileNotFound
         v-else-if="isNotFound"
         :is-owner="isOwner"
-        @open-settings="openPublicProfileDialog()"
+        @open-settings="openSettingsDialog('public-profile')"
       />
 
       <AnalyticsLoadError
@@ -146,6 +150,10 @@ useHead(() => ({
       :is-fetching="isFetching"
     />
 
-    <PublicProfileShareDialog v-if="isOwner" v-model:open="settingsDialogOpen" />
+    <SettingsDialog
+      v-if="isOwner"
+      v-model:open="settingsDialogOpen"
+      v-model:active-tab="settingsActiveTab"
+    />
   </div>
 </template>

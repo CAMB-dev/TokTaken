@@ -4,7 +4,7 @@ import { queryKeys } from '~/lib/query-keys'
 import { readStoredScopeHeader, toScopeHeaderFromPath } from '~/lib/scope-routes'
 import { authService } from '~/services/auth.service'
 
-const PROTECTED_PREFIXES = ['/analytics', '/devices', '/organizations', '/org'] as const
+const PROTECTED_PREFIXES = ['/analytics', '/devices', '/organizations', '/org', '/rankings'] as const
 
 function isOAuthCallbackRoute(path: string): boolean {
   return (

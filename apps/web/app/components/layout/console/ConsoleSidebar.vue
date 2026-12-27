@@ -49,6 +49,21 @@ watch(() => route.path, revealActiveItem)
         :item="item"
         :active="isNavItemActive(item)"
       />
+
+      <div class="ds-nav__divider" aria-hidden="true" />
+
+      <NuxtLink
+        to="/rankings"
+        :class="['ds-nav__item ds-state', isRouteActive('/rankings') && 'is-active']"
+        :aria-current="isRouteActive('/rankings') ? 'page' : undefined"
+        aria-label="公开排行榜"
+      >
+        <span class="ds-nav__icon ds-tone-yellow">
+          <GoogleIcon name="emoji_events" filled :size="20" />
+        </span>
+        <span class="ds-nav__label">公开排行榜</span>
+      </NuxtLink>
+
       <NuxtLink
         to="/devices"
         :class="[

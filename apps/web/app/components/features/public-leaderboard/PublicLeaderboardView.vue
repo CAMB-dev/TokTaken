@@ -3,7 +3,7 @@ import type { PublicLeaderboardRange, PublicLeaderboardSortBy } from '@toktaken/
 import { computed } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { usePublicLeaderboardQuery } from '~/composables/queries/usePublicLeaderboardQuery'
-import { usePublicProfileDialog } from '~/composables/shared/usePublicProfileDialog'
+import { useSettingsDialog } from '~/composables/shared/useSettingsDialog'
 import {
   parsePublicLeaderboardRange,
   parsePublicLeaderboardSortBy,
@@ -31,7 +31,11 @@ const sortBy = computed<PublicLeaderboardSortBy>({
 })
 
 const { isAuthenticated, user } = useAuthSessionQuery()
-const { isOpen: settingsDialogOpen, openPublicProfileDialog } = usePublicProfileDialog()
+const {
+  isOpen: settingsDialogOpen,
+  activeTab: settingsActiveTab,
+  openSettingsDialog,
+} = useSettingsDialog()
 const {
   leaderboard,
   isInitialLoading,
@@ -60,7 +64,7 @@ useHead({
       :is-authenticated="isAuthenticated"
       :is-owner="isAuthenticated"
       active-section="leaderboard"
-      @open-settings="openPublicProfileDialog()"
+      @open-settings="openSettingsDialog('public-profile')"
     />
 
     <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
@@ -76,7 +80,7 @@ useHead({
           :user="user"
           :viewer-entry="viewerEntry"
           :sort-by="sortBy"
-          @open-settings="openPublicProfileDialog()"
+          @open-settings="openSettingsDialog('public-profile')"
         />
 
         <PublicLeaderboardSkeleton v-if="isInitialLoading" />
@@ -91,7 +95,7 @@ useHead({
           v-else-if="leaderboard && leaderboard.entries.length === 0"
           :is-authenticated="isAuthenticated"
           :is-user-public="Boolean(user?.isPublic)"
-          @open-settings="openPublicProfileDialog()"
+          @open-settings="openSettingsDialog('public-profile')"
         />
 
         <template v-else-if="leaderboard">
@@ -113,6 +117,10 @@ useHead({
 
     <PublicLeaderboardFooter />
 
-    <PublicProfileShareDialog v-if="isAuthenticated" v-model:open="settingsDialogOpen" />
+    <SettingsDialog
+      v-if="isAuthenticated"
+      v-model:open="settingsDialogOpen"
+      v-model:active-tab="settingsActiveTab"
+    />
   </div>
 </template>

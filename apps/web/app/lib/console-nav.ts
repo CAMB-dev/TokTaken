@@ -52,4 +52,12 @@ export const CONSOLE_QUICK_SEARCH_ITEMS: ConsoleNavItem[] = [
     tone: 'green',
     keywords: '开始收集 token 数据 创建设备 绑定设备 device key 注册 电脑 mac 服务器 虚拟机',
   },
+  {
+    id: 'public-leaderboard',
+    label: '公开排行榜',
+    to: '/rankings',
+    icon: 'emoji_events',
+    tone: 'yellow',
+    keywords: '公开 排行榜 榜单 社区 排名 leaderboard rank public',
+  },
 ]

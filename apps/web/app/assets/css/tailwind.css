@@ -1014,4 +1014,37 @@ html.ds,
   }
 }
 
+/* 侧栏主导航与全局公开入口之间的轻柔粗虚线分割线 */
+@media (min-width: 840px) {
+  .ds-nav {
+    padding-top: 4px;
+  }
+}
+
+.ds-nav__divider {
+  height: 2px;
+  margin: 12px 12px;
+  flex: none;
+  border-radius: 9999px;
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) 0 5px,
+    transparent 5px 11px
+  );
+}
+
+@media (max-width: 839px) {
+  .ds-nav__divider {
+    width: 2px;
+    height: 20px;
+    margin: 0 4px;
+    align-self: center;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) 0 5px,
+      transparent 5px 9px
+    );
+  }
+}
+
 
