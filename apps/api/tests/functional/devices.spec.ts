@@ -68,6 +68,8 @@ test.group('Devices CRUD & Key Lifecycle API (PostgreSQL functional)', (group) =
 
   group.teardown(async () => {
     if (createdDeviceIds.length > 0) {
+      await db.from('telemetry_requests').whereIn('device_id', createdDeviceIds).delete()
+      await db.from('telemetry_turns').whereIn('device_id', createdDeviceIds).delete()
       await db.from('devices').whereIn('id', createdDeviceIds).delete()
     }
     if (orgId) {
@@ -209,5 +211,70 @@ test.group('Devices CRUD & Key Lifecycle API (PostgreSQL functional)', (group) =
     // Owner cleans up org device
     const ownerDelete = await client.delete(`/api/v1/devices/${created.device.id}`).loginAs(owner)
     ownerDelete.assertStatus(204)
+  })
+
+  test('purges all telemetry turns and requests produced by a deleted device without touching other devices', async ({
+    client,
+    assert,
+  }) => {
+    const firstCreate = await client.post('/api/v1/devices').loginAs(owner).json({
+      name: 'Device To Delete',
+      kind: 'mac',
+    })
+    firstCreate.assertStatus(201)
+    const first = unwrapData<CreateDeviceResponse>(firstCreate.body())
+    createdDeviceIds.push(first.device.id)
+
+    const secondCreate = await client.post('/api/v1/devices').loginAs(owner).json({
+      name: 'Device To Keep',
+      kind: 'desktop',
+    })
+    secondCreate.assertStatus(201)
+    const second = unwrapData<CreateDeviceResponse>(secondCreate.body())
+    createdDeviceIds.push(second.device.id)
+
+    const ingestPayload = (turnId: string) => ({
+      sessionId: `sess-purge-${suffix}`,
+      turnId,
+      harness: 'claude-code',
+      endedAt: new Date().toISOString(),
+      durationMs: 1200,
+      requests: [
+        {
+          requestId: `${turnId}-req-1`,
+          model: 'claude-sonnet-4-6',
+          type: 'main' as const,
+          durationMs: 1200,
+          usage: { inputTokens: 200, outputTokens: 100 },
+        },
+      ],
+    })
+
+    const ingestFirst = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${first.deviceKey}`)
+      .json(ingestPayload(`turn-del-${suffix}`))
+    ingestFirst.assertStatus(201)
+
+    const ingestSecond = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${second.deviceKey}`)
+      .json(ingestPayload(`turn-keep-${suffix}`))
+    ingestSecond.assertStatus(201)
+
+    const deleteRes = await client.delete(`/api/v1/devices/${first.device.id}`).loginAs(owner)
+    deleteRes.assertStatus(204)
+
+    const [deletedTurns, deletedReqs, keptTurns, keptReqs] = await Promise.all([
+      db.from('telemetry_turns').where('device_id', first.device.id).count('* as total'),
+      db.from('telemetry_requests').where('device_id', first.device.id).count('* as total'),
+      db.from('telemetry_turns').where('device_id', second.device.id).count('* as total'),
+      db.from('telemetry_requests').where('device_id', second.device.id).count('* as total'),
+    ])
+
+    assert.equal(Number(deletedTurns[0]?.total ?? 0), 0)
+    assert.equal(Number(deletedReqs[0]?.total ?? 0), 0)
+    assert.equal(Number(keptTurns[0]?.total ?? 0), 1)
+    assert.equal(Number(keptReqs[0]?.total ?? 0), 1)
   })
 })

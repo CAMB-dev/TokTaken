@@ -86,6 +86,114 @@
   backdrop-filter: none;
 }
 
+/* 通用操作型下拉菜单（MenuPanel + MenuItem + MenuDivider）：与视图切换菜单、账号菜单、MenuSelect
+   统一的 22px 白底无边框浮层 + 14px 同心圆角项 */
+.ds-menu[data-slot='dropdown-menu-content'] {
+  width: auto;
+  min-width: 212px;
+  max-width: calc(100vw - 24px);
+  padding: 8px;
+  border: none;
+  border-radius: 22px;
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  --tw-ring-shadow: 0 0 #0000;
+  outline: none;
+}
+
+.ds-menu .ds-menu__item[data-slot='dropdown-menu-item'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--md-sys-color-on-surface);
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.ds-menu .ds-menu__item + .ds-menu__item {
+  margin-top: 2px;
+}
+
+.ds-menu
+  .ds-menu__item[data-slot='dropdown-menu-item']:is(:hover, :focus, [data-highlighted]) {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.ds-menu .ds-menu__item[data-slot='dropdown-menu-item']:focus-visible {
+  outline: none;
+}
+
+.ds-menu .ds-menu__item.is-selected[data-slot='dropdown-menu-item'] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.ds-menu
+  .ds-menu__item.is-selected[data-slot='dropdown-menu-item']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-secondary-container) 92%,
+    var(--md-sys-color-primary)
+  );
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.ds-menu
+  .ds-menu__item[data-slot='dropdown-menu-item'][data-variant='destructive'] {
+  color: var(--md-sys-color-error);
+}
+
+.ds-menu
+  .ds-menu__item[data-slot='dropdown-menu-item'][data-variant='destructive']:is(
+    :hover,
+    :focus,
+    [data-highlighted]
+  ) {
+  background: color-mix(in srgb, var(--md-sys-color-error) 10%, transparent);
+  color: var(--md-sys-color-error);
+}
+
+.ds-menu .ds-menu__item[data-slot='dropdown-menu-item'] .ds-menu__sublabel {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ds-menu .ds-menu__item.is-selected[data-slot='dropdown-menu-item'] .ds-menu__sublabel {
+  color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-secondary-container) 76%,
+    transparent
+  );
+}
+
+.ds-menu .ds-menu__check {
+  flex: none;
+  color: var(--md-sys-color-primary);
+}
+
+.ds-menu .ds-menu__sep[data-slot='dropdown-menu-separator'] {
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--md-sys-color-outline-variant);
+  opacity: 0.6;
+}
+
 /* shadcn DropdownMenuItem 内置的 @layer utilities（focus:bg-accent、focus:**:text-accent-foreground、
    gap-1.5、px-1.5、py-1、rounded-md）会压过 @layer components 中的 .ds-scope-menu__item；
    在此以未分层规则接管视图切换菜单的外框与菜单项状态，不修改 CLI 管理的 components/ui/** */

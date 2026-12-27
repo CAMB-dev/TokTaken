@@ -127,7 +127,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 | `/analytics`、`/org/:slug/analytics` | 个人全量统计（`/analytics`，含设备与近期轮次）与组织全员聚合统计（`/org/:slug/analytics`，含成员用量表、隐藏个人设备与轮次明细，无权限或未知 `slug` 走同一空态守卫）；筛选条件同步到 URL 查询参数 |
 | `/organizations` | 组织列表（组织、我的角色、成员数、创建时间、操作，不设切换视图入口，单元格水平内边距 24px 保持宽松列间距）与空态引导，页头与空态均可创建组织 |
 | `/organizations/:id` | 成员表 + 邀请链接；页头提供「进入组织视图」深链接直达 `/org/:slug`，转让与退出收进更多菜单 |
-| `/devices` | 当前 UI 仅管理个人设备（后端与共享类型保留组织级设备能力，前端暂不开放组织设备列表）；不设顶部页头，整页采用 4 列卡片网格（`@min-[1100px]/page` 下 4 列，700–1099px 为 2 列，窄屏 1 列；一设备一卡，展示设备类型、密钥前缀、备注、状态徽标、最近上报时间及编辑/轮换密钥/吊销/删除操作菜单）；末尾配虚线缺省「接入新设备」大卡片，当设备数量达到 8 台及以上时自动将该入口卡片置顶至网格首位；点击「接入新设备」弹出命令行引导弹窗（提供一键复制接入命令与三步操作说明，引导通过浏览器授权创建设备并配置 Harness），关闭弹窗自动刷新列表；存在已吊销设备时顶部显示状态筛选药丸；轮换密钥后通过一次性密钥弹窗提供复制密钥与环境变量片段 |
+| `/devices` | 当前 UI 仅管理个人设备（后端与共享类型保留组织级设备能力，前端暂不开放组织设备列表）；不设顶部页头，整页采用 3 列卡片网格（`@min-[1100px]/page` 下 3 列，700–1099px 为 2 列，窄屏 1 列；一设备一卡，展示设备类型、密钥前缀、备注、状态徽标、最近上报时间及编辑/轮换密钥/吊销/删除操作菜单，操作菜单采用 22px 白底无边框浮层）；末尾配虚线缺省「接入新设备」大卡片，当设备数量达到 6 台及以上时自动将该入口卡片置顶至网格首位；点击「接入新设备」弹出命令行引导弹窗（提供一键复制接入命令与三步操作说明，引导通过浏览器授权创建设备并配置 Harness），关闭弹窗自动刷新列表；存在已吊销设备时顶部显示状态筛选药丸；轮换密钥后通过一次性密钥弹窗提供复制密钥与环境变量片段；删除设备时会同步清空该设备产生的全部历史遥测记录 |
 | `/login`、`/auth/callback/*`、`/invites/*`、`/authorize/device/*` | 居中单卡，最大宽度 448px，不渲染外壳（设备授权页支持填写设备名称与类型后生成一次性授权凭证） |
 
 `/` 按登录状态切换布局，两种状态的内容不混用。
@@ -139,7 +139,7 @@ TokTaken 使用一套面向数据密集型后台的 Material Design 3 设计系�
 - 结构：`PageHeader`、`SectionPanel`（`flush` 用于表格）、`EmptyState`、`StepList`
 - 数据：`KpiCard`、`MetricTabsCard`、`DeltaBadge`、`TickBar`、`ProgressMeter`
 - 状态：`StatusBadge`、`InlineAlert`、`SpinnerIcon`
-- 操作：`MenuPanel` + `MenuItem` + `MenuDivider`、`MenuSelect`（采用与视图切换/账号菜单一致的 22px 白底无边框浮层、8px 内边距、`--ds-elevation-popover` 投影、14px 同心圆角选项与选中项浅蓝底主色对勾）、`SegmentedTabs`、`TabIndicator`、`InfoPopover`
+- 操作：`MenuPanel` + `MenuItem` + `MenuDivider`、`MenuSelect`（均采用与视图切换/账号菜单一致的 22px 白底无边框浮层、8px 内边距、`--ds-elevation-popover` 投影、14px 同心圆角选项与选中项浅蓝底主色对勾）、`SegmentedTabs`、`TabIndicator`、`InfoPopover`
 - 表单与弹窗：`AppDialog`（纯白 `--card`、无边框与 ring 描边、投影沿用 `--ds-elevation-popover`）、`FormField`
 - 图形：`GoogleIcon`、`ToneIcon`、`EntityAvatar`
 

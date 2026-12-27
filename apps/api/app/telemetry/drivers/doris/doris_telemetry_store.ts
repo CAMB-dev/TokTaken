@@ -61,6 +61,12 @@ export default class DorisTelemetryStore extends TelemetryStoreContract {
     throw new TelemetryDriverNotImplementedException(this.driverName, 'queryFilterValues')
   }
 
+  async deleteByDevice(
+    _deviceId: string
+  ): Promise<{ deletedTurns: number; deletedRequests: number }> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'deleteByDevice')
+  }
+
   async healthCheck(): Promise<HealthDependencyStatus> {
     const isConfigured = Boolean(this.config.feHttpUrl && this.config.mysqlHost)
     return {

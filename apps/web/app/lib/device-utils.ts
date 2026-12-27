@@ -33,8 +33,8 @@ export function getDeviceKindOption(kind: DeviceKind): DeviceKindOption {
 
 export type DeviceStatusFilter = 'all' | DeviceStatus
 
-/** 当设备数达到该阈值（满两行 4 列）时，将「注册设备」卡片置顶到网格首位，避免翻找。 */
-export const DEVICE_CREATE_FIRST_THRESHOLD = 8
+/** 当设备数达到该阈值（满两行 3 列）时，将「注册设备」卡片置顶到网格首位，避免翻找。 */
+export const DEVICE_CREATE_FIRST_THRESHOLD = 6
 
 export const DEVICE_STATUS_FILTERS: ReadonlyArray<{
   value: DeviceStatusFilter

@@ -23,16 +23,27 @@ const emit = defineEmits<{ select: [] }>()
     :as-child="Boolean(to)"
     :disabled="disabled"
     :variant="danger ? 'destructive' : 'default'"
-    class="min-h-10 cursor-pointer gap-3 rounded-none py-1.5 pr-4 pl-3 text-sm"
+    :class="['ds-menu__item', selected && 'is-selected']"
     @select="emit('select')"
   >
     <component :is="to ? NuxtLink : 'div'" :to="to" class="flex w-full items-center gap-3">
-      <GoogleIcon v-if="icon" :name="icon" :size="20" :class="danger ? '' : 'text-muted-foreground'" />
+      <GoogleIcon
+        v-if="icon"
+        :name="icon"
+        :size="20"
+        :class="['shrink-0', danger ? 'text-current' : 'text-muted-foreground']"
+      />
       <span class="min-w-0 flex-1">
         <span class="block truncate">{{ label }}</span>
-        <span v-if="sublabel" class="ds-micro block truncate">{{ sublabel }}</span>
+        <span v-if="sublabel" class="ds-micro ds-menu__sublabel block truncate">{{ sublabel }}</span>
       </span>
-      <GoogleIcon v-if="selected" name="check" :size="20" />
+      <GoogleIcon
+        v-if="selected"
+        name="check_circle"
+        :size="18"
+        :filled="true"
+        class="ds-menu__check"
+      />
     </component>
   </DropdownMenuItem>
 </template>

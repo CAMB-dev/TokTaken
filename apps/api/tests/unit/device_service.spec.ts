@@ -153,6 +153,7 @@ class InMemoryOrganizationRepository {
 class RecordingTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'memory'
   readonly ingestedTurns: TelemetryTurnIngestRecord[] = []
+  readonly deletedDeviceIds: string[] = []
 
   async ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
     this.ingestedTurns.push(record)
@@ -205,6 +206,22 @@ class RecordingTelemetryStore extends TelemetryStoreContract {
     }
   }
 
+  async deleteByDevice(
+    deviceId: string
+  ): Promise<{ deletedTurns: number; deletedRequests: number }> {
+    this.deletedDeviceIds.push(deviceId)
+    let deletedTurns = 0
+    let deletedRequests = 0
+    for (let i = this.ingestedTurns.length - 1; i >= 0; i--) {
+      if (this.ingestedTurns[i]?.turn.deviceId === deviceId) {
+        deletedTurns += 1
+        deletedRequests += this.ingestedTurns[i]!.requests.length
+        this.ingestedTurns.splice(i, 1)
+      }
+    }
+    return { deletedTurns, deletedRequests }
+  }
+
   async healthCheck(): Promise<HealthDependencyStatus> {
     return { status: 'up', driver: this.driverName }
   }
@@ -239,10 +256,12 @@ test.group('DeviceService', () => {
     const deviceRepo = new InMemoryDeviceRepository()
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
+    const telemetryStore = new RecordingTelemetryStore()
     const service = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
-      keyGen
+      keyGen,
+      telemetryStore
     )
 
     const created = await service.createDevice(10, {
@@ -293,6 +312,7 @@ test.group('DeviceService', () => {
     )
 
     await service.deleteDevice(10, created.device.id)
+    assert.deepEqual(telemetryStore.deletedDeviceIds, [created.device.id])
     await assert.rejects(() => service.getDevice(10, created.device.id), DeviceNotFoundException)
   })
 
@@ -302,10 +322,12 @@ test.group('DeviceService', () => {
     const deviceRepo = new InMemoryDeviceRepository()
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
+    const telemetryStore = new RecordingTelemetryStore()
     const service = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
-      keyGen
+      keyGen,
+      telemetryStore
     )
 
     orgRepo.addMembership(77, 1, 'owner')
@@ -363,10 +385,12 @@ test.group('DeviceAuthService & TelemetryIngestService', () => {
     const deviceRepo = new InMemoryDeviceRepository()
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
+    const telemetryStore = new RecordingTelemetryStore()
     const deviceService = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
-      keyGen
+      keyGen,
+      telemetryStore
     )
     const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
 

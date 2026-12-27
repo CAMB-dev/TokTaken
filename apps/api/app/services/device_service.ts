@@ -22,6 +22,7 @@ import {
 import type Device from '#models/device'
 import DeviceRepository from '#repositories/device_repository'
 import OrganizationRepository from '#repositories/organization_repository'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 const VALID_DEVICE_KINDS: ReadonlySet<DeviceKind> = new Set([
   'desktop',
@@ -37,7 +38,8 @@ export default class DeviceService {
   constructor(
     private readonly deviceRepository: DeviceRepository,
     private readonly organizationRepository: OrganizationRepository,
-    private readonly keyGenerator: DeviceKeyGenerator
+    private readonly keyGenerator: DeviceKeyGenerator,
+    private readonly telemetryStore: TelemetryStoreContract
   ) {}
 
   async listDevices(
@@ -160,6 +162,7 @@ export default class DeviceService {
 
   async deleteDevice(userId: number, deviceId: string): Promise<void> {
     const device = await this.findAndAuthorizeWrite(userId, deviceId)
+    await this.telemetryStore.deleteByDevice(device.id)
     await this.deviceRepository.delete(device)
   }
 

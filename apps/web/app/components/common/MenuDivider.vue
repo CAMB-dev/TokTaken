@@ -3,5 +3,5 @@ import { DropdownMenuSeparator } from '~/components/ui/dropdown-menu'
 </script>
 
 <template>
-  <DropdownMenuSeparator class="mx-0 my-2" />
+  <DropdownMenuSeparator class="ds-menu__sep" />
 </template>

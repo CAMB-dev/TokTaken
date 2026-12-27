@@ -95,6 +95,21 @@ class InMemoryTelemetryStore extends TelemetryStoreContract {
     }
   }
 
+  async deleteByDevice(
+    deviceId: string
+  ): Promise<{ deletedTurns: number; deletedRequests: number }> {
+    let deletedTurns = 0
+    let deletedRequests = 0
+    for (let i = this.ingestedTurns.length - 1; i >= 0; i--) {
+      if (this.ingestedTurns[i]?.turn.deviceId === deviceId) {
+        deletedTurns += 1
+        deletedRequests += this.ingestedTurns[i]!.requests.length
+        this.ingestedTurns.splice(i, 1)
+      }
+    }
+    return { deletedTurns, deletedRequests }
+  }
+
   async healthCheck(): Promise<HealthDependencyStatus> {
     return {
       status: 'up',

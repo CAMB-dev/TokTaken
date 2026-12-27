@@ -698,6 +698,27 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     }
   }
 
+  async deleteByDevice(
+    deviceId: string
+  ): Promise<{ deletedTurns: number; deletedRequests: number }> {
+    return db.connection(this.config.connection).transaction(async (trx) => {
+      const deletedRequests = await trx
+        .knexClient(this.config.requestsTable)
+        .where('device_id', deviceId)
+        .del()
+
+      const deletedTurns = await trx
+        .knexClient(this.config.turnsTable)
+        .where('device_id', deviceId)
+        .del()
+
+      return {
+        deletedTurns: Number(deletedTurns) || 0,
+        deletedRequests: Number(deletedRequests) || 0,
+      }
+    })
+  }
+
   async healthCheck(): Promise<HealthDependencyStatus> {
     const startedAt = performance.now()
     try {

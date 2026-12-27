@@ -58,6 +58,13 @@ export abstract class TelemetryStoreContract {
   abstract queryFilterValues(query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues>
 
   /**
+   * Permanently remove all telemetry turn and request observations belonging to a single device.
+   */
+  abstract deleteByDevice(
+    deviceId: string
+  ): Promise<{ deletedTurns: number; deletedRequests: number }>
+
+  /**
    * Report connectivity and readiness of the backing telemetry store.
    */
   abstract healthCheck(): Promise<HealthDependencyStatus>

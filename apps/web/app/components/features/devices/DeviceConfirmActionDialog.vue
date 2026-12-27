@@ -54,7 +54,7 @@ const copy = computed(() => {
   }
   return {
     title: `删除设备${name}？`,
-    description: '删除后设备记录与密钥将被永久移除，历史统计数据不受影响。',
+    description: '删除后该设备、密钥以及该设备产生的全部历史统计记录将被永久清空且无法恢复。',
     buttonLabel: '删除设备',
     pendingLabel: '删除中…',
     danger: true,

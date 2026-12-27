@@ -26,6 +26,7 @@ import DeviceAuthSessionService, {
   computePkceChallenge,
 } from '#services/device_auth_session_service'
 import DeviceService from '#services/device_service'
+import type { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 class FakeCipher implements DeviceAuthSecretCipher {
   encrypt(plaintext: string): string {
@@ -205,10 +206,16 @@ function createHarness() {
     },
   } as unknown as OrganizationRepository
   const keyGenerator = new DeviceKeyGenerator()
+  const telemetryStore = {
+    async deleteByDevice() {
+      return { deletedTurns: 0, deletedRequests: 0 }
+    },
+  } as unknown as TelemetryStoreContract
   const deviceService = new DeviceService(
     deviceRepo as unknown as DeviceRepository,
     orgRepo,
-    keyGenerator
+    keyGenerator,
+    telemetryStore
   )
   const sessionRepo = new InMemoryDeviceAuthSessionRepository(deviceRepo)
   const service = new DeviceAuthSessionService(

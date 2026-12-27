@@ -10,15 +10,7 @@ const props = withDefaults(
 </script>
 
 <template>
-  <DropdownMenuContent
-    :align="align"
-    :class="
-      cn(
-        'w-auto min-w-[200px] rounded-(--md-sys-shape-corner-extra-small) p-0 py-2 shadow-(--md-sys-elevation-level2) ring-0',
-        props.class
-      )
-    "
-  >
+  <DropdownMenuContent :align="align" :class="cn('ds-menu', props.class)">
     <slot />
   </DropdownMenuContent>
 </template>

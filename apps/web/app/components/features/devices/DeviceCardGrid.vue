@@ -27,11 +27,11 @@ const showCreateLast = computed(() => props.canManage && !showCreateFirst.value)
 <template>
   <div
     v-if="isLoading"
-    class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-4"
+    class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-3"
     aria-busy="true"
     aria-label="正在加载设备"
   >
-    <div v-for="index in 4" :key="index" class="ds-card ds-card--pad min-h-[208px] space-y-4">
+    <div v-for="index in 3" :key="index" class="ds-card ds-card--pad min-h-[208px] space-y-4">
       <div class="flex items-center gap-3">
         <div class="ds-skeleton h-9 w-9 rounded-full" />
         <div class="flex-1 space-y-2">
@@ -47,7 +47,7 @@ const showCreateLast = computed(() => props.canManage && !showCreateFirst.value)
     <EmptyState icon="devices" title="暂无已注册设备" description="当前组织空间还没有注册任何设备。" />
   </div>
 
-  <div v-else class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-4">
+  <div v-else class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-3">
     <DeviceCreateCard v-if="showCreateFirst" :scope-label="scopeLabel" @click="emit('create')" />
     <DeviceCard
       v-for="device in devices"
