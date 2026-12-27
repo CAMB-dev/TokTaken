@@ -1,13 +1,15 @@
 import type {
   ApiSuccessResponse,
+  PublicLeaderboardQueryParams,
+  PublicLeaderboardResponse,
   PublicProfileQueryParams,
   PublicProfileResponse,
 } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
 
 /**
- * Pure HTTP transport adapter for unauthenticated public profile showcase endpoints.
- * UI components MUST NOT call services directly; consume via `usePublicProfileQuery`.
+ * Pure HTTP transport adapter for unauthenticated public profile & leaderboard endpoints.
+ * UI components MUST NOT call services directly; consume via query composables.
  */
 export const publicProfileService = {
   async getPublicProfile(
@@ -21,6 +23,24 @@ export const publicProfileService = {
         query: {
           range: params.range,
           tzOffsetMinutes: params.tzOffsetMinutes,
+        },
+      }
+    )
+    return response.data
+  },
+
+  async getPublicLeaderboard(
+    params: PublicLeaderboardQueryParams = {}
+  ): Promise<PublicLeaderboardResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<PublicLeaderboardResponse>>(
+      '/api/v1/public/leaderboard',
+      {
+        query: {
+          range: params.range,
+          sortBy: params.sortBy,
+          tzOffsetMinutes: params.tzOffsetMinutes,
+          limit: params.limit,
         },
       }
     )

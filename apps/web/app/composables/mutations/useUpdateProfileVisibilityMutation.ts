@@ -28,6 +28,7 @@ export function useUpdateProfileVisibilityMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.auth.all }),
         queryClient.invalidateQueries({ queryKey: queryKeys.publicProfile.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.publicLeaderboard.all }),
       ])
     },
   })

@@ -4,6 +4,7 @@ import { test } from '@japa/runner'
 import type {
   AuthSessionResponse,
   CreateDeviceResponse,
+  PublicLeaderboardResponse,
   PublicProfileResponse,
   UpdateProfileVisibilityResponse,
 } from '@toktaken/shared'
@@ -143,7 +144,22 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     assert.notInclude(serialized, 'secret-internal-project')
     assert.notInclude(serialized, 'estimatedCostUsd')
 
-    // 6. Disabling visibility immediately returns 404 again
+    // 5b. Unauthenticated public leaderboard includes the opted-in public user
+    const boardWhilePublicRes = await client.get(
+      '/api/v1/public/leaderboard?range=last_30d&sortBy=tokens'
+    )
+    boardWhilePublicRes.assertStatus(200)
+    const boardWhilePublic = unwrapData<PublicLeaderboardResponse>(boardWhilePublicRes.body())
+    const foundEntry = boardWhilePublic.entries.find((item) => item.personalSlug === slug)
+    assert.isDefined(foundEntry)
+    assert.equal(foundEntry?.totalTokens, 6000)
+    assert.equal(foundEntry?.topModel, 'claude-sonnet-4-5')
+    assert.equal(foundEntry?.topHarness, 'claude-code')
+    const boardSerialized = JSON.stringify(boardWhilePublic)
+    assert.notInclude(boardSerialized, owner.email!)
+    assert.notInclude(boardSerialized, 'estimatedCostUsd')
+
+    // 6. Disabling visibility immediately returns 404 again and removes user from leaderboard
     const disableRes = await client
       .patch('/api/v1/account/profile/visibility')
       .loginAs(owner)
@@ -153,5 +169,12 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     const afterDisableRes = await client.get(`/api/v1/public/profiles/${slug}`)
     afterDisableRes.assertStatus(404)
     assert.equal(getErrorCode(afterDisableRes.body()), 'E_PUBLIC_PROFILE_NOT_FOUND')
+
+    const boardAfterDisableRes = await client.get(
+      '/api/v1/public/leaderboard?range=last_30d&sortBy=tokens'
+    )
+    boardAfterDisableRes.assertStatus(200)
+    const boardAfterDisable = unwrapData<PublicLeaderboardResponse>(boardAfterDisableRes.body())
+    assert.isUndefined(boardAfterDisable.entries.find((item) => item.personalSlug === slug))
   })
 })

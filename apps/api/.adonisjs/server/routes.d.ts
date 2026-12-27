@@ -12,6 +12,7 @@ export type ScannedRoutes = {
     'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
     'account.profile.visibility': { paramsTuple?: []; params?: {} }
+    'public.leaderboard': { paramsTuple?: []; params?: {} }
     'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.store': { paramsTuple?: []; params?: {} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
@@ -57,6 +58,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'public.leaderboard': { paramsTuple?: []; params?: {} }
     'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }
@@ -85,6 +87,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'public.leaderboard': { paramsTuple?: []; params?: {} }
     'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }

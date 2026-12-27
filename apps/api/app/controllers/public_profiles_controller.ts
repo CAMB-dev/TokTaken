@@ -1,11 +1,18 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
+import PublicLeaderboardService from '#services/public_leaderboard_service'
 import PublicProfileService from '#services/public_profile_service'
-import { publicProfileQueryValidator } from '#validators/public_profile'
+import {
+  publicLeaderboardQueryValidator,
+  publicProfileQueryValidator,
+} from '#validators/public_profile'
 
 @inject()
 export default class PublicProfilesController {
-  constructor(private readonly publicProfileService: PublicProfileService) {}
+  constructor(
+    private readonly publicProfileService: PublicProfileService,
+    private readonly publicLeaderboardService: PublicLeaderboardService
+  ) {}
 
   async show({ params, request, serialize }: HttpContext) {
     const query = await publicProfileQueryValidator.validate(request.qs())
@@ -14,5 +21,11 @@ export default class PublicProfilesController {
       query
     )
     return serialize(profile)
+  }
+
+  async leaderboard({ request, serialize }: HttpContext) {
+    const query = await publicLeaderboardQueryValidator.validate(request.qs())
+    const board = await this.publicLeaderboardService.getLeaderboard(query)
+    return serialize(board)
   }
 }

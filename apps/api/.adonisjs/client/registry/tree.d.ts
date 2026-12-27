@@ -20,6 +20,7 @@ export interface ApiDefinition {
     }
   }
   public: {
+    leaderboard: typeof routes['public.leaderboard']
     profiles: {
       show: typeof routes['public.profiles.show']
     }

@@ -56,6 +56,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"],[0,"visibility"]],
     types: placeholder as Registry['account.profile.visibility']['types'],
   },
+  'public.leaderboard': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/public/leaderboard',
+    tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"leaderboard"]],
+    types: placeholder as Registry['public.leaderboard']['types'],
+  },
   'public.profiles.show': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/public/profiles/:slug',

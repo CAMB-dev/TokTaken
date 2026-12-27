@@ -6,6 +6,7 @@ import type {
   OverviewTrendQueryParams,
   PersonalAnalyticsQueryParams,
   PersonalModelsToolsQueryParams,
+  PublicLeaderboardQueryParams,
   PublicProfileQueryParams,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesQuery,
@@ -71,6 +72,11 @@ export const queryKeys = {
     all: ['public-profile'] as const,
     detail: (slug: string, params: PublicProfileQueryParams) =>
       [...queryKeys.publicProfile.all, slug, params] as const,
+  },
+  publicLeaderboard: {
+    all: ['public-leaderboard'] as const,
+    list: (params: PublicLeaderboardQueryParams) =>
+      [...queryKeys.publicLeaderboard.all, params] as const,
   },
   telemetry: {
     all: ['telemetry'] as const,

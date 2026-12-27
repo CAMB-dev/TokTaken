@@ -112,6 +112,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['updateVisibility']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'public.leaderboard': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/public/leaderboard'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/public_profile').publicLeaderboardQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['leaderboard']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['leaderboard']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['leaderboard']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'public.profiles.show': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/public/profiles/:slug'

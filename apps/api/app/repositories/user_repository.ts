@@ -28,6 +28,10 @@ export default class UserRepository {
     return User.query().where('personalSlug', normalized).where('isPublic', true).first()
   }
 
+  async listPublicProfiles(): Promise<User[]> {
+    return User.query().where('isPublic', true).whereNotNull('personalSlug').orderBy('id', 'asc')
+  }
+
   async updateVisibility(userId: number, isPublic: boolean): Promise<User> {
     return db.transaction(async (trx) => {
       const user = await User.findOrFail(userId, { client: trx })

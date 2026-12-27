@@ -55,6 +55,7 @@ router
 
     router
       .group(() => {
+        router.get('leaderboard', [controllers.PublicProfiles, 'leaderboard']).as('leaderboard')
         router.get('profiles/:slug', [controllers.PublicProfiles, 'show']).as('profiles.show')
       })
       .prefix('public')

@@ -21,6 +21,9 @@ const navAnchors = [
         >
           {{ item.label }}
         </a>
+        <NuxtLink to="/leaderboard" class="ds-btn ds-btn--text text-muted-foreground">
+          公开排行榜
+        </NuxtLink>
       </nav>
       <NuxtLink to="/login" class="ds-btn ds-btn--tonal">登录</NuxtLink>
     </div>

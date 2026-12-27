@@ -61,6 +61,15 @@ const contact = computed(() => user.value?.email ?? user.value?.phoneNumber ?? n
             <GoogleIcon name="chevron_right" :size="18" class="ds-account-menu__chevron" />
           </button>
         </DropdownMenuItem>
+        <DropdownMenuItem as-child>
+          <NuxtLink to="/leaderboard" class="ds-account-menu__item">
+            <span class="ds-account-menu__icon">
+              <GoogleIcon name="leaderboard" :size="20" />
+            </span>
+            <span class="ds-account-menu__label ds-label-l truncate">公开排行榜</span>
+            <GoogleIcon name="chevron_right" :size="18" class="ds-account-menu__chevron" />
+          </NuxtLink>
+        </DropdownMenuItem>
         <DropdownMenuItem as-child @select="openSecurityDialog()">
           <button type="button" class="ds-account-menu__item">
             <span class="ds-account-menu__icon">

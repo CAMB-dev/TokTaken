@@ -1,0 +1,153 @@
+import { test } from '@japa/runner'
+import type { TelemetryBreakdownItem } from '@toktaken/shared'
+import {
+  buildPublicLeaderboardData,
+  CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS,
+  type PublicLeaderboardUserMeta,
+} from '#services/public_leaderboard_service'
+
+function makeRow(
+  overrides: Partial<TelemetryBreakdownItem> & { key: string }
+): TelemetryBreakdownItem {
+  return {
+    label: overrides.key,
+    totalTokens: 100_000,
+    inputTokens: 20_000,
+    outputTokens: 20_000,
+    reasoningTokens: 5_000,
+    cacheReadTokens: 60_000,
+    cacheWriteTokens: 0,
+    cacheWriteByTtl: {},
+    requestCount: 10,
+    turnCount: 4,
+    errorCount: 0,
+    avgLatencyMs: 1200,
+    avgTtftMs: 300,
+    ...overrides,
+  }
+}
+
+test.group('PublicLeaderboardService aggregator (unit)', () => {
+  const users: PublicLeaderboardUserMeta[] = [
+    { id: 1, personalSlug: 'alice', displayName: 'Alice', initials: 'AL', avatarUrl: null },
+    { id: 2, personalSlug: 'bob', displayName: 'Bob', initials: 'BO', avatarUrl: null },
+    { id: 3, personalSlug: 'carol', displayName: 'Carol', initials: 'CA', avatarUrl: null },
+  ]
+
+  test('ranks opt-in public users by tokens with competition tie-breaking and ignores private users', ({
+    assert,
+  }) => {
+    const result = buildPublicLeaderboardData({
+      publicUsers: users,
+      userBreakdowns: [
+        makeRow({ key: '1', totalTokens: 500_000, turnCount: 20, reasoningTokens: 40_000 }),
+        makeRow({ key: '2', totalTokens: 500_000, turnCount: 12, reasoningTokens: 80_000 }),
+        makeRow({ key: '3', totalTokens: 250_000, turnCount: 30, reasoningTokens: 10_000 }),
+        // Private user id=999 must be ignored even if present in breakdown rows
+        makeRow({ key: '999', totalTokens: 9_999_999, turnCount: 500 }),
+      ],
+      userModelBreakdowns: [
+        makeRow({ key: '1', secondaryKey: 'claude-sonnet-4-5', totalTokens: 400_000 }),
+        makeRow({ key: '2', secondaryKey: 'gpt-5', totalTokens: 500_000 }),
+      ],
+      userHarnessBreakdowns: [
+        makeRow({ key: '1', secondaryKey: 'claude-code', totalTokens: 500_000 }),
+        makeRow({ key: '2', secondaryKey: 'cursor', totalTokens: 500_000 }),
+      ],
+      sortBy: 'tokens',
+      limit: 50,
+    })
+
+    assert.equal(result.summary.publicProfileCount, 3)
+    assert.equal(result.summary.activeDeveloperCount, 3)
+    assert.equal(result.summary.totalTokens, 1_250_000)
+
+    assert.equal(result.entries.length, 3)
+    assert.equal(result.entries[0]?.personalSlug, 'alice')
+    assert.equal(result.entries[0]?.rank, 1)
+    assert.equal(result.entries[0]?.topModel, 'claude-sonnet-4-5')
+    assert.equal(result.entries[0]?.topHarness, 'claude-code')
+
+    // Tie on totalTokens shares rank 1; third user gets rank 3
+    assert.equal(result.entries[1]?.personalSlug, 'bob')
+    assert.equal(result.entries[1]?.rank, 1)
+    assert.equal(result.entries[2]?.personalSlug, 'carol')
+    assert.equal(result.entries[2]?.rank, 3)
+  })
+
+  test('sorts by turns, reasoningTokens, and prioritizes eligible users on cacheHitRate', ({
+    assert,
+  }) => {
+    const breakdowns: TelemetryBreakdownItem[] = [
+      // Tiny volume with 99% cache hit (below eligibility threshold)
+      makeRow({
+        key: '1',
+        totalTokens: 1_000,
+        inputTokens: 10,
+        cacheReadTokens: 990,
+        turnCount: 1,
+        outputTokens: 100,
+        reasoningTokens: 0,
+      }),
+      // Large volume with 80% cache hit (eligible)
+      makeRow({
+        key: '2',
+        totalTokens: CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS * 2,
+        inputTokens: 20_000,
+        cacheReadTokens: 80_000,
+        turnCount: 15,
+        outputTokens: 30_000,
+        reasoningTokens: 25_000,
+      }),
+      // Large volume with 90% cache hit (eligible)
+      makeRow({
+        key: '3',
+        totalTokens: CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS * 2,
+        inputTokens: 10_000,
+        cacheReadTokens: 90_000,
+        turnCount: 40,
+        outputTokens: 20_000,
+        reasoningTokens: 5_000,
+      }),
+    ]
+
+    const byCache = buildPublicLeaderboardData({
+      publicUsers: users,
+      userBreakdowns: breakdowns,
+      userModelBreakdowns: [],
+      userHarnessBreakdowns: [],
+      sortBy: 'cacheHitRate',
+      limit: 50,
+    })
+    assert.deepEqual(
+      byCache.entries.map((e) => e.personalSlug),
+      ['carol', 'bob', 'alice']
+    )
+
+    const byTurns = buildPublicLeaderboardData({
+      publicUsers: users,
+      userBreakdowns: breakdowns,
+      userModelBreakdowns: [],
+      userHarnessBreakdowns: [],
+      sortBy: 'turns',
+      limit: 50,
+    })
+    assert.deepEqual(
+      byTurns.entries.map((e) => e.personalSlug),
+      ['carol', 'bob', 'alice']
+    )
+
+    const byReasoning = buildPublicLeaderboardData({
+      publicUsers: users,
+      userBreakdowns: breakdowns,
+      userModelBreakdowns: [],
+      userHarnessBreakdowns: [],
+      sortBy: 'reasoningTokens',
+      limit: 50,
+    })
+    assert.deepEqual(
+      byReasoning.entries.map((e) => e.personalSlug),
+      ['bob', 'carol', 'alice']
+    )
+  })
+})
