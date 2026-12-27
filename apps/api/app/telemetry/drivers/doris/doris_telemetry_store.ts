@@ -26,7 +26,9 @@ import type {
  *   UNIQUE/DUPLICATE KEY tables, mapping `cache_write_by_ttl` to Doris `MAP<INT, BIGINT>` columns.
  * - Read path (`queryTimeSeries`, `querySummary`, `queryBreakdown`, `queryRecentTurns`,
  *   `queryFilterValues`): MySQL-protocol pool against `mysqlHost:mysqlPort` using Doris
- *   analytical functions and rollups / materialized views.
+ *   analytical functions and rollups / materialized views. Must preserve zero-duration exclusion
+ *   (`duration_ms > 0`), weighted output speed (`outputTokensPerSec`), and optional per-turn
+ *   capping (`maxTurnDurationMs`) + breakdown turn durations (`includeTurnDuration`).
  */
 export default class DorisTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'doris' as const

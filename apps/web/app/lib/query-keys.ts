@@ -5,6 +5,7 @@ import type {
   OverviewRankingsQueryParams,
   OverviewTrendQueryParams,
   PersonalAnalyticsQueryParams,
+  PersonalModelsToolsQueryParams,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesQuery,
 } from '@toktaken/shared'
@@ -36,6 +37,8 @@ export const queryKeys = {
       [...queryKeys.analytics.all, 'heatmap', 'personal', params] as const,
     organizationHeatmap: (organizationId: number, params: OverviewHeatmapQueryParams) =>
       [...queryKeys.analytics.all, 'heatmap', 'organization', organizationId, params] as const,
+    personalModelsTools: (params: PersonalModelsToolsQueryParams) =>
+      [...queryKeys.analytics.all, 'models-tools', 'personal', params] as const,
     personal: (params: PersonalAnalyticsQueryParams) =>
       [...queryKeys.analytics.all, 'personal', params] as const,
     organization: (organizationId: number, params: OrganizationAnalyticsQueryParams) =>

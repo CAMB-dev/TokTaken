@@ -26,3 +26,10 @@ export const overviewTrendQueryValidator = vine.create({
   range: vine.enum(OVERVIEW_TREND_RANGES).optional(),
   tzOffsetMinutes: vine.number().min(-720).max(840).withoutDecimals().optional(),
 })
+
+export const personalModelsToolsQueryValidator = vine.create({
+  range: vine.enum(OVERVIEW_TREND_RANGES).optional(),
+  tzOffsetMinutes: vine.number().min(-720).max(840).withoutDecimals().optional(),
+  harness: vine.string().trim().minLength(1).maxLength(64).optional(),
+  model: vine.string().trim().minLength(1).maxLength(128).optional(),
+})

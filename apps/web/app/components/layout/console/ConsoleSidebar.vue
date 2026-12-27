@@ -7,11 +7,11 @@ import { isScopeOverviewRoute } from '~/lib/scope-routes'
 
 const route = useRoute()
 const navRef = useTemplateRef<HTMLElement>('nav')
-const { scopeOverviewPath } = useWorkspaceScope()
+const { isOrganizationScope, scopeOverviewPath } = useWorkspaceScope()
 
 const navItems = computed<ConsoleNavItem[]>(() =>
-  CONSOLE_NAV_ITEMS.map((item) =>
-    item.id === 'overview' ? { ...item, to: scopeOverviewPath.value } : item
+  CONSOLE_NAV_ITEMS.filter((item) => !(item.scope === 'personal' && isOrganizationScope.value)).map(
+    (item) => (item.id === 'overview' ? { ...item, to: scopeOverviewPath.value } : item)
   )
 )
 

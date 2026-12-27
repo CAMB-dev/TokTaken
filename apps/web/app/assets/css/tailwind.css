@@ -389,24 +389,32 @@
   outline: none;
 }
 
+.ds-select-menu--tall[data-slot='dropdown-menu-content'] {
+  max-height: 440px;
+}
+
 .ds-select-menu__list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'] {
+.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'],
+.ds-select-menu .ds-select-menu__option {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
   min-height: 36px;
   padding: 6px 12px;
+  border: 0;
   border-radius: 14px;
   background: transparent;
   font-size: 14px;
   font-weight: 400;
   line-height: 20px;
+  text-align: left;
   color: var(--md-sys-color-on-surface);
   cursor: pointer;
   outline: none;
@@ -419,17 +427,20 @@
     :hover,
     :focus,
     [data-highlighted]
-  ) {
+  ),
+.ds-select-menu .ds-select-menu__option:is(:hover, :focus-visible) {
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
 }
 
 .ds-select-menu
-  .ds-select-menu__item[data-slot='dropdown-menu-item']:focus-visible {
+  .ds-select-menu__item[data-slot='dropdown-menu-item']:focus-visible,
+.ds-select-menu .ds-select-menu__option:focus-visible {
   outline: none;
 }
 
-.ds-select-menu .ds-select-menu__item.is-current[data-slot='dropdown-menu-item'] {
+.ds-select-menu .ds-select-menu__item.is-current[data-slot='dropdown-menu-item'],
+.ds-select-menu .ds-select-menu__option.is-current {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
   font-weight: 500;
@@ -440,7 +451,8 @@
     :hover,
     :focus,
     [data-highlighted]
-  ) {
+  ),
+.ds-select-menu .ds-select-menu__option.is-current:is(:hover, :focus-visible) {
   background: color-mix(
     in srgb,
     var(--md-sys-color-secondary-container) 92%,
@@ -449,7 +461,8 @@
   color: var(--md-sys-color-on-secondary-container);
 }
 
-.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'] span {
+.ds-select-menu .ds-select-menu__item[data-slot='dropdown-menu-item'] span,
+.ds-select-menu .ds-select-menu__option span {
   color: inherit;
 }
 

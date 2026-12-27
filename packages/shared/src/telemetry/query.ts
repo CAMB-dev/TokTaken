@@ -98,6 +98,8 @@ export interface TelemetrySummaryMetrics {
   totalCostUsd: number
   avgLatencyMs: number | null
   avgTtftMs?: number | null
+  /** Weighted output generation speed (outputTokens / s) across valid-duration requests (`duration_ms > 0 AND output_tokens > 0`) */
+  outputTokensPerSec?: number | null
   avgTurnDurationMs?: number | null
   totalTurnDurationMs?: number
   /** Distinct active users with at least one turn having reliable duration (`duration_ms > 0`) */
@@ -114,6 +116,10 @@ export interface TelemetryBreakdownQuery {
   secondaryDimension?: TelemetryDimension
   filters?: TelemetryFilter
   limit?: number
+  /** When true, also aggregates reliable per-group `avgTurnDurationMs` from `telemetry_turns` */
+  includeTurnDuration?: boolean
+  /** Optional per-turn duration cap (ms) applied when `includeTurnDuration` is enabled */
+  maxTurnDurationMs?: number
 }
 
 export interface TelemetryBreakdownItem {
@@ -132,6 +138,12 @@ export interface TelemetryBreakdownItem {
   totalTokens: number
   avgLatencyMs: number | null
   avgTtftMs: number | null
+  /** Sum of reliable request durations (`duration_ms > 0`) in milliseconds */
+  totalDurationMs?: number
+  /** Weighted output generation speed (outputTokens / s) across valid-duration requests (`duration_ms > 0 AND output_tokens > 0`) */
+  outputTokensPerSec?: number | null
+  /** Average reliable turn duration (ms) when `includeTurnDuration` is requested */
+  avgTurnDurationMs?: number | null
 }
 
 export interface TelemetryRecentTurnsQuery {
@@ -598,4 +610,154 @@ export interface OrganizationOverviewDashboardResponse {
   comparison: OverviewComparisonDeltas
   viewerRanking: OrganizationOverviewViewerRanking
   last7d: OverviewSevenDayTrend
+}
+
+export interface PersonalModelsToolsQueryParams {
+  range?: OverviewTrendRange
+  /** Signed minutes east of UTC (e.g. +480 for UTC+8, -300 for UTC-5). Defaults to 0 (UTC). */
+  tzOffsetMinutes?: number
+  harness?: string
+  model?: string
+}
+
+export interface PersonalModelsToolsSummary extends OverviewTokenBreakdown {
+  totalTokens: number
+  outputTokens: number
+  estimatedCostUsd: number
+  cacheSavingsUsd: number
+  /** cacheReadTokens / (inputTokens + cacheReadTokens), clamped 0..1 */
+  cacheHitRate: number
+  /** reasoningTokens / outputTokens, clamped 0..1 */
+  reasoningShare: number
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  /** errorCount / requestCount, clamped 0..1 */
+  errorRate: number
+  /** Weighted output generation speed (outputTokens / s) across valid-duration requests */
+  outputTokensPerSec: number | null
+  avgTurnDurationMs: number | null
+  avgLatencyMs: number | null
+  avgTtftMs: number | null
+  activeModelCount: number
+  activeHarnessCount: number
+  activeReasoningEffortCount: number
+}
+
+export interface PersonalModelsToolsPairShare {
+  key: string
+  label: string
+  totalTokens: number
+  share: number
+}
+
+export interface PersonalModelEfficiencyItem extends OverviewTokenBreakdown {
+  key: string
+  label: string
+  totalTokens: number
+  outputTokens: number
+  tokenShare: number
+  estimatedCostUsd: number
+  costShare: number
+  cacheSavingsUsd: number
+  cacheHitRate: number
+  reasoningShare: number
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  outputTokensPerSec: number | null
+  avgTurnDurationMs: number | null
+  avgLatencyMs: number | null
+  avgTtftMs: number | null
+  /** Dominant reasoning effort used with this model (by tokens), or null when unavailable */
+  primaryReasoningEffort: string | null
+  /** Top harnesses invoking this model */
+  harnesses: PersonalModelsToolsPairShare[]
+}
+
+export interface PersonalHarnessEfficiencyItem extends OverviewTokenBreakdown {
+  key: string
+  label: string
+  totalTokens: number
+  outputTokens: number
+  tokenShare: number
+  estimatedCostUsd: number
+  costShare: number
+  cacheSavingsUsd: number
+  cacheHitRate: number
+  reasoningShare: number
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  outputTokensPerSec: number | null
+  avgTurnDurationMs: number | null
+  avgLatencyMs: number | null
+  avgTtftMs: number | null
+  /** Top models used inside this harness */
+  topModels: PersonalModelsToolsPairShare[]
+  /** Dominant reasoning effort used inside this harness, or null when unavailable */
+  primaryReasoningEffort: string | null
+}
+
+export interface PersonalReasoningEffortItem {
+  key: string
+  totalTokens: number
+  tokenShare: number
+  outputTokens: number
+  reasoningTokens: number
+  reasoningShare: number
+  estimatedCostUsd: number
+  costShare: number
+  cacheHitRate: number
+  requestCount: number
+  turnCount: number
+  outputTokensPerSec: number | null
+  avgTurnDurationMs: number | null
+  avgLatencyMs: number | null
+  topModels: PersonalModelsToolsPairShare[]
+}
+
+export interface PersonalHarnessModelPoint extends OverviewTokenBreakdown {
+  key: string
+  harness: string
+  model: string
+  totalTokens: number
+  outputTokens: number
+  tokenShare: number
+  estimatedCostUsd: number
+  costShare: number
+  cacheSavingsUsd: number
+  cacheHitRate: number
+  reasoningShare: number
+  requestCount: number
+  turnCount: number
+  errorCount: number
+  /** Sum of reliable request durations (`duration_ms > 0`) for this (harness, model) combination */
+  totalDurationMs: number
+  outputTokensPerSec: number | null
+  avgTurnDurationMs: number | null
+  avgLatencyMs: number | null
+  avgTtftMs: number | null
+}
+
+export interface PersonalModelsToolsResponse {
+  range: OverviewTrendRange
+  generatedAt: string
+  tzOffsetMinutes: number
+  timeRange: TelemetryTimeRange
+  filters: {
+    harness: string | null
+    model: string | null
+  }
+  filterOptions: {
+    harnesses: string[]
+    models: string[]
+  }
+  summary: PersonalModelsToolsSummary
+  topModel: PersonalModelEfficiencyItem | null
+  topHarness: PersonalHarnessEfficiencyItem | null
+  models: PersonalModelEfficiencyItem[]
+  harnesses: PersonalHarnessEfficiencyItem[]
+  harnessModels: PersonalHarnessModelPoint[]
+  reasoningEfforts: PersonalReasoningEffortItem[]
 }

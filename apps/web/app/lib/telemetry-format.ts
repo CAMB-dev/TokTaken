@@ -66,6 +66,14 @@ export function formatDurationMs(ms: number | null | undefined): string {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
 }
 
+/** 格式化模型有效输出速度（tok/s），无效或空值统一返回 `—`。 */
+export function formatTokensPerSec(tps: number | null | undefined): string {
+  if (tps === null || tps === undefined || !Number.isFinite(tps) || tps <= 0) return '—'
+  if (tps < 0.1) return '<0.1 tok/s'
+  if (tps >= 1000) return `${formatCompactTokens(tps)} tok/s`
+  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`
+}
+
 /** 格式化 Agent 累计 / 人均运行时长，超过 24 小时（86,400 秒）继续按总小时展示，不折算为天。 */
 export function formatAgentDurationMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'

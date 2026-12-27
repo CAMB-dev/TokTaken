@@ -13,6 +13,8 @@ import type {
   OverviewTrendResponse,
   PersonalAnalyticsDashboardResponse,
   PersonalAnalyticsQueryParams,
+  PersonalModelsToolsQueryParams,
+  PersonalModelsToolsResponse,
   PersonalOverviewDashboardResponse,
 } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
@@ -165,6 +167,25 @@ export const analyticsService = {
 
     const response = await client<ApiSuccessResponse<OverviewHeatmapResponse>>(
       `/api/v1/analytics/heatmap/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchPersonalModelsTools(
+    params: PersonalModelsToolsQueryParams
+  ): Promise<PersonalModelsToolsResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+    if (params.harness) query.harness = params.harness
+    if (params.model) query.model = params.model
+
+    const response = await client<ApiSuccessResponse<PersonalModelsToolsResponse>>(
+      '/api/v1/analytics/models-tools/personal',
       { query }
     )
     return response.data

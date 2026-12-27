@@ -73,6 +73,9 @@ export interface ApiDefinition {
       personal: typeof routes['analytics.heatmap.personal']
       organization: typeof routes['analytics.heatmap.organization']
     }
+    modelsTools: {
+      personal: typeof routes['analytics.modelsTools.personal']
+    }
     personal: typeof routes['analytics.personal']
     organization: typeof routes['analytics.organization']
   }

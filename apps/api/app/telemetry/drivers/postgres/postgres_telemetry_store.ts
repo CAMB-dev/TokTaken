@@ -135,7 +135,13 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
           COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
           COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
           AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
-          AVG(ttft_ms)::double precision AS avg_ttft_ms,
+          AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)::double precision AS avg_ttft_ms,
+          CASE
+            WHEN COALESCE(SUM(duration_ms) FILTER (WHERE duration_ms > 0 AND output_tokens > 0), 0) > 0
+            THEN (SUM(output_tokens) FILTER (WHERE duration_ms > 0 AND output_tokens > 0))::double precision * 1000.0
+              / SUM(duration_ms) FILTER (WHERE duration_ms > 0 AND output_tokens > 0)
+            ELSE NULL
+          END AS output_tokens_per_sec,
           COUNT(DISTINCT device_id)::bigint AS active_device_count,
           COUNT(DISTINCT NULLIF(BTRIM(project_key), ''))::bigint AS active_project_count,
           COUNT(DISTINCT owner_user_id)::bigint AS active_user_count
@@ -199,6 +205,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       totalCostUsd: 0,
       avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
       avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
+      outputTokensPerSec: toNullableRoundedNumber(row.output_tokens_per_sec),
       avgTurnDurationMs: toNullableRoundedNumber(turnDurationRow.avg_turn_duration_ms),
       totalTurnDurationMs: toSafeNumber(turnDurationRow.total_turn_duration_ms),
       activeTurnDurationUserCount: toSafeNumber(turnDurationRow.active_turn_duration_user_count),
@@ -344,8 +351,15 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
         COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
-        AVG(duration_ms)::double precision AS avg_latency_ms,
-        AVG(ttft_ms)::double precision AS avg_ttft_ms
+        COALESCE(SUM(duration_ms) FILTER (WHERE duration_ms > 0), 0)::bigint AS total_duration_ms,
+        AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
+        AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)::double precision AS avg_ttft_ms,
+        CASE
+          WHEN COALESCE(SUM(duration_ms) FILTER (WHERE duration_ms > 0 AND output_tokens > 0), 0) > 0
+          THEN (SUM(output_tokens) FILTER (WHERE duration_ms > 0 AND output_tokens > 0))::double precision * 1000.0
+            / SUM(duration_ms) FILTER (WHERE duration_ms > 0 AND output_tokens > 0)
+          ELSE NULL
+        END AS output_tokens_per_sec
       FROM ${this.safeRequestsTable}
       WHERE ${requestWhere.sql}
       GROUP BY ${groupByClause}
@@ -360,43 +374,132 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       return []
     }
 
+    const uniqueDimKeys = Array.from(new Set(rows.map((row) => String(row.dim_key ?? ''))))
+    const keyPlaceholders = uniqueDimKeys.map(() => '?').join(', ')
     const ttlByRowKey = new Map<string, Record<string, number>>()
+    const avgTurnDurationByKey = new Map<string, number | null>()
+    const shouldFetchTtl = rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)
+    const shouldFetchTurnDuration = Boolean(query.includeTurnDuration)
 
-    if (rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)) {
-      const uniqueDimKeys = Array.from(new Set(rows.map((row) => String(row.dim_key ?? ''))))
-      const keyPlaceholders = uniqueDimKeys.map(() => '?').join(', ')
+    const auxiliaryTasks: Array<Promise<void>> = []
+
+    if (shouldFetchTtl) {
       const ttlGroupBy = secExpr ? '1, 2, kv.key' : '1, kv.key'
       const ttlOrderBy = secExpr ? '1 ASC, 2 ASC, kv.key ASC' : '1 ASC, kv.key ASC'
 
-      const ttlResult = await connection.rawQuery(
-        `
-        SELECT
-          ${dimExpr} AS dim_key${secondarySelect},
-          kv.key AS ttl_key,
-          COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
-        FROM ${this.safeRequestsTable}
-        CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
-        WHERE ${requestWhere.sql}
-          AND (${dimExpr}) IN (${keyPlaceholders})
-        GROUP BY ${ttlGroupBy}
-        ORDER BY ${ttlOrderBy}
-        `,
-        [...requestWhere.bindings, ...uniqueDimKeys]
+      auxiliaryTasks.push(
+        connection
+          .rawQuery(
+            `
+            SELECT
+              ${dimExpr} AS dim_key${secondarySelect},
+              kv.key AS ttl_key,
+              COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
+            FROM ${this.safeRequestsTable}
+            CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
+            WHERE ${requestWhere.sql}
+              AND (${dimExpr}) IN (${keyPlaceholders})
+            GROUP BY ${ttlGroupBy}
+            ORDER BY ${ttlOrderBy}
+            `,
+            [...requestWhere.bindings, ...uniqueDimKeys]
+          )
+          .then((ttlResult) => {
+            for (const ttlRow of (ttlResult.rows ?? []) as Array<Record<string, unknown>>) {
+              const dimKey = String(ttlRow.dim_key ?? '')
+              const secKey = secExpr ? String(ttlRow.secondary_key ?? '') : ''
+              const rowKey = secExpr ? `${dimKey}\u0000${secKey}` : dimKey
+              const ttlKey = String(ttlRow.ttl_key ?? '')
+              const tokens = toSafeNumber(ttlRow.tokens)
+              if (!ttlKey || tokens <= 0) {
+                continue
+              }
+              const bucket = ttlByRowKey.get(rowKey) ?? {}
+              bucket[ttlKey] = tokens
+              ttlByRowKey.set(rowKey, bucket)
+            }
+          })
       )
+    }
 
-      for (const ttlRow of (ttlResult.rows ?? []) as Array<Record<string, unknown>>) {
-        const dimKey = String(ttlRow.dim_key ?? '')
-        const secKey = secExpr ? String(ttlRow.secondary_key ?? '') : ''
-        const rowKey = secExpr ? `${dimKey}\u0000${secKey}` : dimKey
-        const ttlKey = String(ttlRow.ttl_key ?? '')
-        const tokens = toSafeNumber(ttlRow.tokens)
-        if (!ttlKey || tokens <= 0) {
-          continue
-        }
-        const bucket = ttlByRowKey.get(rowKey) ?? {}
-        bucket[ttlKey] = tokens
-        ttlByRowKey.set(rowKey, bucket)
-      }
+    if (shouldFetchTurnDuration) {
+      const turnWhere = buildTurnWhereClause(query.timeRange, query.filters, this.safeRequestsTable)
+      const maxTurnDurationMs =
+        typeof query.maxTurnDurationMs === 'number' &&
+        Number.isFinite(query.maxTurnDurationMs) &&
+        query.maxTurnDurationMs > 0
+          ? Math.trunc(query.maxTurnDurationMs)
+          : null
+      const turnDurationExpr =
+        maxTurnDurationMs !== null ? 'LEAST(t.duration_ms, ?)' : 't.duration_ms'
+
+      const isDirectTurnHarness =
+        !secExpr && (query.dimension === 'harness' || query.dimension === 'harnessId')
+      const tdSecondarySelect = secExpr ? ',\n              td.secondary_key AS secondary_key' : ''
+      const tdGroupBy = secExpr ? 'td.dim_key, td.secondary_key' : 'td.dim_key'
+
+      const turnDurationPromise = isDirectTurnHarness
+        ? connection.rawQuery(
+            `
+            SELECT
+              t.harness AS dim_key,
+              AVG(${turnDurationExpr}) FILTER (WHERE t.duration_ms > 0)::double precision AS avg_turn_duration_ms
+            FROM ${this.safeTurnsTable} t
+            WHERE ${turnWhere.sql}
+              AND t.harness IN (${keyPlaceholders})
+            GROUP BY t.harness
+            `,
+            [
+              ...(maxTurnDurationMs !== null ? [maxTurnDurationMs] : []),
+              ...turnWhere.bindings,
+              ...uniqueDimKeys,
+            ]
+          )
+        : connection.rawQuery(
+            `
+            WITH turn_dims AS (
+              SELECT DISTINCT
+                device_id,
+                session_id,
+                turn_id,
+                ${dimExpr} AS dim_key${secondarySelect}
+              FROM ${this.safeRequestsTable}
+              WHERE ${requestWhere.sql}
+            )
+            SELECT
+              td.dim_key AS dim_key${tdSecondarySelect},
+              AVG(${turnDurationExpr}) FILTER (WHERE t.duration_ms > 0)::double precision AS avg_turn_duration_ms
+            FROM turn_dims td
+            INNER JOIN ${this.safeTurnsTable} t
+              ON t.device_id = td.device_id
+             AND t.session_id = td.session_id
+             AND t.turn_id = td.turn_id
+            WHERE ${turnWhere.sql}
+              AND td.dim_key IN (${keyPlaceholders})
+            GROUP BY ${tdGroupBy}
+            `,
+            [
+              ...requestWhere.bindings,
+              ...(maxTurnDurationMs !== null ? [maxTurnDurationMs] : []),
+              ...turnWhere.bindings,
+              ...uniqueDimKeys,
+            ]
+          )
+
+      auxiliaryTasks.push(
+        turnDurationPromise.then((turnDurationResult) => {
+          for (const tdRow of (turnDurationResult.rows ?? []) as Array<Record<string, unknown>>) {
+            const dimKey = String(tdRow.dim_key ?? '')
+            const secKey = secExpr ? String(tdRow.secondary_key ?? '') : ''
+            const rowKey = secExpr ? `${dimKey}\u0000${secKey}` : dimKey
+            avgTurnDurationByKey.set(rowKey, toNullableRoundedNumber(tdRow.avg_turn_duration_ms))
+          }
+        })
+      )
+    }
+
+    if (auxiliaryTasks.length > 0) {
+      await Promise.all(auxiliaryTasks)
     }
 
     return rows.map((row) => {
@@ -416,8 +519,13 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         cacheWriteByTtl: ttlByRowKey.get(rowKey) ?? {},
         reasoningTokens: toSafeNumber(row.reasoning_tokens),
         totalTokens: toSafeNumber(row.total_tokens),
+        totalDurationMs: toSafeNumber(row.total_duration_ms),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
         avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
+        outputTokensPerSec: toNullableRoundedNumber(row.output_tokens_per_sec),
+        ...(shouldFetchTurnDuration
+          ? { avgTurnDurationMs: avgTurnDurationByKey.get(rowKey) ?? null }
+          : {}),
       }
     })
   }

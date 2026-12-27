@@ -6,6 +6,7 @@ import {
   overviewQueryValidator,
   overviewTrendQueryValidator,
   personalAnalyticsQueryValidator,
+  personalModelsToolsQueryValidator,
 } from '#validators/analytics'
 import { organizationIdParamValidator } from '#validators/organization'
 
@@ -119,6 +120,16 @@ export default class TelemetryAnalyticsController {
     })
 
     const result = await this.telemetryAnalyticsService.getOrganizationHeatmap(user.id, id, query)
+    return serialize(result)
+  }
+
+  async personalModelsTools({ auth, request, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const query = await request.validateUsing(personalModelsToolsQueryValidator, {
+      data: request.qs(),
+    })
+
+    const result = await this.telemetryAnalyticsService.getPersonalModelsTools(user.id, query)
     return serialize(result)
   }
 

@@ -528,6 +528,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationHeatmap']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.modelsTools.personal': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/models-tools/personal'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/analytics').personalModelsToolsQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalModelsTools']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalModelsTools']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['personalModelsTools']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'analytics.personal': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/analytics/personal'

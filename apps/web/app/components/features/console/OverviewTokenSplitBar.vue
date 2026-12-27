@@ -17,7 +17,7 @@ function safeCount(value: number): number {
 
 const safeTotalTokens = computed(() => safeCount(props.totalTokens))
 
-const segments = computed<OverviewTokenSplitSegment[]>(() => {
+const barSegments = computed<OverviewTokenSplitSegment[]>(() => {
   const b = props.breakdown
   const total = safeTotalTokens.value
 
@@ -41,7 +41,60 @@ const segments = computed<OverviewTokenSplitSegment[]>(() => {
   })
 })
 
-const visibleSegments = computed(() => segments.value.filter((seg) => seg.tokens > 0))
+const popoverSegments = computed<OverviewTokenSplitSegment[]>(() => {
+  const b = props.breakdown
+  const total = safeTotalTokens.value
+  const inputTokens = safeCount(b.inputTokens)
+  const normalOutputTokens = safeCount(b.normalOutputTokens)
+  const reasoningTokens = safeCount(b.reasoningTokens)
+  const totalOutputTokens = normalOutputTokens + reasoningTokens
+  const cacheReadTokens = safeCount(b.cacheReadTokens)
+  const cacheWriteTokens = safeCount(b.cacheWriteTokens)
+
+  const shareOf = (value: number) => (total > 0 ? value / total : 0)
+
+  return [
+    {
+      key: 'input',
+      label: '输入',
+      tokens: inputTokens,
+      share: shareOf(inputTokens),
+      barClass: 'bg-chart-2',
+    },
+    {
+      key: 'output',
+      label: '输出',
+      tokens: totalOutputTokens,
+      share: shareOf(totalOutputTokens),
+      barClass: 'bg-chart-3',
+    },
+    {
+      key: 'reasoning',
+      label: '思考',
+      tokens: reasoningTokens,
+      share: shareOf(reasoningTokens),
+      barClass: 'bg-chart-5',
+      indented: true,
+      parentShare: totalOutputTokens > 0 ? reasoningTokens / totalOutputTokens : null,
+    },
+    {
+      key: 'cacheRead',
+      label: '缓存输入',
+      tokens: cacheReadTokens,
+      share: shareOf(cacheReadTokens),
+      barClass: 'bg-chart-1',
+    },
+    {
+      key: 'cacheWrite',
+      label: '缓存输出',
+      tokens: cacheWriteTokens,
+      share: shareOf(cacheWriteTokens),
+      barClass: 'bg-chart-4',
+    },
+  ]
+})
+
+const visibleSegments = computed(() => barSegments.value.filter((seg) => seg.tokens > 0))
 
 const cacheHitRate = computed<number | null>(() => {
   const input = safeCount(props.breakdown.inputTokens)
@@ -52,8 +105,11 @@ const cacheHitRate = computed<number | null>(() => {
 })
 
 const barAriaLabel = computed(() => {
-  const details = segments.value
-    .map((seg) => `${seg.label} ${formatCompactTokens(seg.tokens)}（${formatPercent(seg.share)}）`)
+  const details = popoverSegments.value
+    .map((seg) => {
+      const prefix = seg.indented ? '其中' : ''
+      return `${prefix}${seg.label} ${formatCompactTokens(seg.tokens)}（${formatPercent(seg.share)}）`
+    })
     .join('，')
   return `Token 构成，共 ${formatCompactTokens(safeTotalTokens.value)}：${details}`
 })
@@ -89,7 +145,7 @@ const barAriaLabel = computed(() => {
 
       <template #content>
         <OverviewTokenSplitPopoverBody
-          :segments="segments"
+          :segments="popoverSegments"
           :total-tokens="safeTotalTokens"
           :active-key="hoveredKey"
         />

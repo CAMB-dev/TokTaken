@@ -25,6 +25,8 @@ import type {
   PersonalAnalyticsDashboardResponse,
   PersonalAnalyticsQueryParams,
   PersonalAnalyticsSummary,
+  PersonalModelsToolsQueryParams,
+  PersonalModelsToolsResponse,
   PersonalOverviewDashboardResponse,
   TelemetryAnalyticsDeviceOption,
   TelemetryBreakdownItem,
@@ -54,6 +56,7 @@ import {
   formatLocalTrendBucketLabel,
   resolveOverviewTrendWindow,
 } from '#services/overview_trend_windows'
+import { buildPersonalModelsToolsAnalytics } from '#services/personal_models_tools_aggregator'
 import {
   aggregateRealtimeRankings,
   formatProjectRankingLabel,
@@ -436,6 +439,116 @@ export default class TelemetryAnalyticsService {
     const memberUserIds = members.map((member) => member.userId)
 
     return this.buildOverviewHeatmapResponse({ ownerUserIds: memberUserIds }, params)
+  }
+
+  async getPersonalModelsTools(
+    userId: number,
+    params: PersonalModelsToolsQueryParams = {}
+  ): Promise<PersonalModelsToolsResponse> {
+    const range: OverviewTrendRange = params.range ?? 'last_7d'
+    const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
+    const win = resolveOverviewTrendWindow(range, tzOffsetMinutes)
+    const baseScopeFilter: TelemetryFilter = { ownerUserIds: [userId] }
+    const activeFilter: TelemetryFilter = {
+      ...baseScopeFilter,
+      ...(params.harness ? { harnesses: [params.harness] } : {}),
+      ...(params.model ? { models: [params.model] } : {}),
+    }
+
+    const [
+      summary,
+      modelBreakdowns,
+      harnessBreakdowns,
+      reasoningEffortBreakdowns,
+      harnessModelBreakdowns,
+      effortModelBreakdowns,
+      harnessEffortBreakdowns,
+      filterValues,
+    ] = await Promise.all([
+      this.telemetryStore.querySummary({
+        timeRange: win.timeRange,
+        filters: activeFilter,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'model',
+        filters: activeFilter,
+        limit: COST_MODEL_BREAKDOWN_LIMIT,
+        includeTurnDuration: true,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'harness',
+        filters: activeFilter,
+        limit: RANKING_PRIMARY_LIMIT,
+        includeTurnDuration: true,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'reasoningEffort',
+        filters: activeFilter,
+        limit: 20,
+        includeTurnDuration: true,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'harness',
+        secondaryDimension: 'model',
+        filters: activeFilter,
+        limit: RANKING_MODEL_PAIR_LIMIT,
+        includeTurnDuration: true,
+        maxTurnDurationMs: MAX_OVERVIEW_TURN_DURATION_MS,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'reasoningEffort',
+        secondaryDimension: 'model',
+        filters: activeFilter,
+        limit: RANKING_MODEL_PAIR_LIMIT,
+      }),
+      this.telemetryStore.queryBreakdown({
+        timeRange: win.timeRange,
+        dimension: 'harness',
+        secondaryDimension: 'reasoningEffort',
+        filters: activeFilter,
+        limit: 500,
+      }),
+      this.telemetryStore.queryFilterValues({
+        timeRange: win.timeRange,
+        filters: baseScopeFilter,
+      }),
+    ])
+
+    const aggregated = buildPersonalModelsToolsAnalytics({
+      summary,
+      modelBreakdowns,
+      harnessBreakdowns,
+      reasoningEffortBreakdowns,
+      harnessModelBreakdowns,
+      effortModelBreakdowns,
+      harnessEffortBreakdowns,
+      modelPricingService: this.modelPricingService,
+    })
+
+    return {
+      range,
+      generatedAt: win.generatedAt,
+      tzOffsetMinutes,
+      timeRange: win.timeRange,
+      filters: {
+        harness: params.harness ?? null,
+        model: params.model ?? null,
+      },
+      filterOptions: {
+        harnesses: filterValues.harnesses,
+        models: filterValues.models,
+      },
+      ...aggregated,
+    }
   }
 
   async getPersonalDashboard(

@@ -10,6 +10,7 @@ import type {
   OverviewRealtimeResponse,
   OverviewTrendResponse,
   PersonalAnalyticsDashboardResponse,
+  PersonalModelsToolsResponse,
   PersonalOverviewDashboardResponse,
   TelemetryTurnIngestInput,
 } from '@toktaken/shared'
@@ -2540,3 +2541,258 @@ test.group(
     })
   }
 )
+
+test.group('GET /api/v1/analytics/models-tools/personal (PostgreSQL functional)', (group) => {
+  const suffix = randomUUID().slice(0, 8)
+  let owner: User
+  let otherUser: User
+  let ownerDeviceId: string
+  let ownerDeviceKey: string
+  let otherDeviceId: string
+  let otherDeviceKey: string
+
+  group.setup(async () => {
+    owner = await User.create({
+      displayName: `MT Owner ${suffix}`,
+      email: `mt-owner-${suffix}@toktaken.test`,
+      phoneNumber: null,
+      avatarUrl: null,
+      personalSlug: `mt-owner-${suffix}`,
+    })
+    otherUser = await User.create({
+      displayName: `MT Other ${suffix}`,
+      email: `mt-other-${suffix}@toktaken.test`,
+      phoneNumber: null,
+      avatarUrl: null,
+      personalSlug: `mt-other-${suffix}`,
+    })
+
+    const deviceService = await app.container.make(DeviceService)
+    const ownerDev = await deviceService.createDevice(owner.id, {
+      name: 'MT MacBook',
+      kind: 'mac',
+    })
+    ownerDeviceId = ownerDev.device.id
+    ownerDeviceKey = ownerDev.deviceKey
+
+    const otherDev = await deviceService.createDevice(otherUser.id, {
+      name: 'MT Other Box',
+      kind: 'desktop',
+    })
+    otherDeviceId = otherDev.device.id
+    otherDeviceKey = otherDev.deviceKey
+  })
+
+  group.teardown(async () => {
+    const deviceIds = [ownerDeviceId, otherDeviceId].filter(Boolean)
+    if (deviceIds.length > 0) {
+      await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
+      await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
+    }
+    for (const user of [owner, otherUser]) {
+      if (user) await user.delete()
+    }
+  })
+
+  test('computes model speed, capped turn duration, cache hit rate, reasoning efforts, filters, and isolation', async ({
+    client,
+    assert,
+  }) => {
+    const unauthRes = await client.get('/api/v1/analytics/models-tools/personal')
+    unauthRes.assertStatus(401)
+
+    const nowIso = new Date().toISOString()
+
+    // Turn 1: antigravity-cli + gemini-4-neon (high) — reliable 10s request producing 1000 output tokens => 100 tok/s
+    const res1 = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        sessionId: `mt-sess-1-${suffix}`,
+        turnId: `mt-turn-1-${suffix}`,
+        harness: 'antigravity-cli',
+        status: 'completed',
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 20_000,
+        requests: [
+          {
+            requestId: `mt-req-1-${suffix}`,
+            sequence: 0,
+            provider: 'google',
+            model: 'gemini-4-neon',
+            type: 'main',
+            reasoningEffort: 'high',
+            status: 'ok',
+            startedAt: nowIso,
+            ttftMs: 500,
+            durationMs: 10_000,
+            usage: {
+              inputTokens: 20_000,
+              cacheReadTokens: 80_000,
+              outputTokens: 1_000,
+              reasoningTokens: 400,
+            },
+          },
+        ],
+      } satisfies TelemetryTurnIngestInput)
+    res1.assertStatus(201)
+
+    // Turn 2: antigravity-cli + gemini-4-neon (high) — durationMs = 0 (unreliable historical backfill) MUST be excluded from speed & avgTurnDurationMs!
+    const res2 = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        sessionId: `mt-sess-2-${suffix}`,
+        turnId: `mt-turn-2-${suffix}`,
+        harness: 'antigravity-cli',
+        status: 'completed',
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 0,
+        requests: [
+          {
+            requestId: `mt-req-2-${suffix}`,
+            sequence: 0,
+            provider: 'google',
+            model: 'gemini-4-neon',
+            type: 'main',
+            reasoningEffort: 'high',
+            status: 'ok',
+            startedAt: nowIso,
+            durationMs: 0,
+            usage: {
+              inputTokens: 10_000,
+              cacheReadTokens: 40_000,
+              outputTokens: 5_000,
+              reasoningTokens: 2_000,
+            },
+          },
+        ],
+      } satisfies TelemetryTurnIngestInput)
+    res2.assertStatus(201)
+
+    // Turn 3: claude-code + claude-opus-4-6 (medium) — outlier 2h turn duration capped at 30m (1_800_000ms), 500 output tokens in 10s => 50 tok/s
+    const res3 = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        sessionId: `mt-sess-3-${suffix}`,
+        turnId: `mt-turn-3-${suffix}`,
+        harness: 'claude-code',
+        status: 'completed',
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 7_200_000,
+        requests: [
+          {
+            requestId: `mt-req-3-${suffix}`,
+            sequence: 0,
+            provider: 'anthropic',
+            model: 'claude-opus-4-6',
+            type: 'main',
+            reasoningEffort: 'medium',
+            status: 'ok',
+            startedAt: nowIso,
+            ttftMs: 800,
+            durationMs: 10_000,
+            usage: {
+              inputTokens: 25_000,
+              cacheReadTokens: 25_000,
+              outputTokens: 500,
+              reasoningTokens: 100,
+            },
+          },
+        ],
+      } satisfies TelemetryTurnIngestInput)
+    res3.assertStatus(201)
+
+    // Other user's data MUST NOT leak into owner's personal view
+    const resOther = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${otherDeviceKey}`)
+      .json({
+        sessionId: `mt-sess-other-${suffix}`,
+        turnId: `mt-turn-other-${suffix}`,
+        harness: 'other-harness',
+        status: 'completed',
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationMs: 5_000,
+        requests: [
+          {
+            requestId: `mt-req-other-${suffix}`,
+            sequence: 0,
+            provider: 'openai',
+            model: 'gpt-5',
+            type: 'main',
+            status: 'ok',
+            startedAt: nowIso,
+            durationMs: 5_000,
+            usage: { inputTokens: 900_000, outputTokens: 100_000 },
+          },
+        ],
+      } satisfies TelemetryTurnIngestInput)
+    resOther.assertStatus(201)
+
+    const res = await client
+      .get('/api/v1/analytics/models-tools/personal')
+      .qs({ range: 'last_7d', tzOffsetMinutes: 0 })
+      .loginAs(owner)
+    res.assertStatus(200)
+    const data = unwrapData<PersonalModelsToolsResponse>(res.body())
+
+    assert.equal(data.range, 'last_7d')
+    assert.deepEqual(data.filterOptions.harnesses, ['antigravity-cli', 'claude-code'])
+    assert.deepEqual(data.filterOptions.models, ['claude-opus-4-6', 'gemini-4-neon'])
+    assert.equal(data.topModel?.key, 'gemini-4-neon')
+    assert.equal(data.topHarness?.key, 'antigravity-cli')
+
+    // Weighted speed: (1000 + 500) output tokens / (10s + 10s) = 75 tok/s (Turn 2 with durationMs=0 excluded!)
+    assert.equal(data.summary.outputTokensPerSec, 75)
+    // Capped avg turn duration: (20_000 + 1_800_000) / 2 = 910_000 ms (Turn 2 with durationMs=0 excluded!)
+    assert.equal(data.summary.avgTurnDurationMs, 910_000)
+
+    const gemini = data.models.find((m) => m.key === 'gemini-4-neon')!
+    assert.equal(gemini.outputTokensPerSec, 100)
+    assert.equal(gemini.avgTurnDurationMs, 20_000)
+    assert.closeTo(gemini.cacheHitRate, 0.8, 0.0001)
+    assert.equal(gemini.primaryReasoningEffort, 'high')
+
+    const opus = data.models.find((m) => m.key === 'claude-opus-4-6')!
+    assert.equal(opus.outputTokensPerSec, 50)
+    assert.equal(opus.avgTurnDurationMs, 1_800_000)
+    assert.closeTo(opus.cacheHitRate, 0.5, 0.0001)
+    assert.equal(opus.primaryReasoningEffort, 'medium')
+
+    // (Harness × Model) scatter points carry additive totalDurationMs (excluding durationMs=0) and capped pair avgTurnDurationMs
+    assert.lengthOf(data.harnessModels, 2)
+    const agyGemini = data.harnessModels.find((p) => p.key === 'antigravity-cli::gemini-4-neon')!
+    assert.equal(agyGemini.harness, 'antigravity-cli')
+    assert.equal(agyGemini.model, 'gemini-4-neon')
+    assert.equal(agyGemini.totalDurationMs, 10_000) // Turn 1 (10s) + Turn 2 (0ms excluded)
+    assert.equal(agyGemini.avgTurnDurationMs, 20_000)
+    assert.equal(agyGemini.outputTokensPerSec, 100)
+    assert.closeTo(agyGemini.cacheHitRate, 0.8, 0.0001)
+
+    const ccOpus = data.harnessModels.find((p) => p.key === 'claude-code::claude-opus-4-6')!
+    assert.equal(ccOpus.totalDurationMs, 10_000)
+    assert.equal(ccOpus.avgTurnDurationMs, 1_800_000) // 2h capped to 30m
+    assert.equal(ccOpus.outputTokensPerSec, 50)
+    assert.isAbove(ccOpus.estimatedCostUsd, 0)
+
+    // Harness filter isolates only claude-code while preserving full filterOptions
+    const filteredRes = await client
+      .get('/api/v1/analytics/models-tools/personal')
+      .qs({ range: 'last_7d', tzOffsetMinutes: 0, harness: 'claude-code' })
+      .loginAs(owner)
+    filteredRes.assertStatus(200)
+    const filtered = unwrapData<PersonalModelsToolsResponse>(filteredRes.body())
+    assert.equal(filtered.filters.harness, 'claude-code')
+    assert.lengthOf(filtered.models, 1)
+    assert.equal(filtered.models[0]?.key, 'claude-opus-4-6')
+    assert.lengthOf(filtered.harnessModels, 1)
+    assert.equal(filtered.harnessModels[0]?.key, 'claude-code::claude-opus-4-6')
+    assert.deepEqual(filtered.filterOptions.harnesses, ['antigravity-cli', 'claude-code'])
+  })
+})

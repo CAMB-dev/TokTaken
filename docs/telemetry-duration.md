@@ -15,6 +15,7 @@
 | 活跃人数（`activeUserCount` / `activeMemberCount`）、个人排名 | **计入** | 只要有 Token/请求活动即视为活跃 |
 | 总运行时长（`totalTurnDurationMs`） | **不计入** | 存储层过滤 `duration_ms > 0` |
 | 平均轮次时长（`avgTurnDurationMs`）、平均请求延迟（`avgLatencyMs`） | **不计入** | 既不加入分子，也不进入均值分母 |
+| 模型有效输出速度（`outputTokensPerSec`） | **不计入** | 仅统计 `duration_ms > 0 AND output_tokens > 0` 的请求，按加权吞吐 `SUM(output_tokens) / (SUM(duration_ms) / 1000)` 计算 |
 | 运行时长有效成员数（`activeTurnDurationUserCount` / `activeTurnDurationMemberCount`） | **不计入** | 仅统计至少有 1 条 `duration_ms > 0` Turn 的去重用户，避免无时长历史回溯稀释人均运行时长 |
 
 ---
@@ -58,6 +59,9 @@ Antigravity 的 `transcript.jsonl` 仅记录每个 step 的 `created_at`（不�
 代码位置：`packages/shared/src/telemetry/query.ts`
 
 - `TelemetrySummaryQuery.maxTurnDurationMs?: number`：可选的单 Turn 时长封顶阈值（毫秒）。业务层按场景传入，具体 SQL 表达式由存储驱动负责翻译，严禁向 Service 层泄漏数据库方言。
+- `TelemetrySummaryMetrics.outputTokensPerSec?: number | null` / `TelemetryBreakdownItem.outputTokensPerSec?: number | null`：有效耗时请求的加权输出速度（`outputTokens / s`），排除 `duration_ms <= 0` 或 `output_tokens <= 0` 的请求。
+- `TelemetryBreakdownItem.totalDurationMs?: number`：分组内所有可靠请求耗时之和（`SUM(duration_ms) FILTER (WHERE duration_ms > 0)`），跨 `(harness, model)` 二维组合天然可加、无多模型重复计费问题，用于散点图「累计耗时」维度。
+- `TelemetryBreakdownQuery.includeTurnDuration?: boolean` 与 `maxTurnDurationMs?: number`：可选启用单维度或二维组合（含 `secondaryDimension`）的可靠轮均耗时（`TelemetryBreakdownItem.avgTurnDurationMs`），由存储驱动过滤 `t.duration_ms > 0` 并执行单轮封顶。
 - `TelemetrySummaryMetrics.activeTurnDurationUserCount?: number`：查询窗口内拥有至少一条 `duration_ms > 0` Turn 的去重用户数。
 - `OrganizationOverviewTodayMetrics.activeTurnDurationMemberCount: number`：组织今日有效时长计入成员数。
 
@@ -65,21 +69,25 @@ Antigravity 的 `transcript.jsonl` 仅记录每个 step 的 `created_at`（不�
 
 代码位置：`apps/api/app/telemetry/drivers/postgres/postgres_telemetry_store.ts`
 
-在 `querySummary` 中：
-- 所有耗时统计均排除 `duration_ms <= 0`：
+在 `querySummary` 与 `queryBreakdown` 中：
+- 所有耗时统计与输出速度均排除 `duration_ms <= 0`：
+  - `total_duration_ms`：`COALESCE(SUM(duration_ms) FILTER (WHERE duration_ms > 0), 0)`
   - `avg_latency_ms`：`AVG(duration_ms) FILTER (WHERE duration_ms > 0)`
+  - `avg_ttft_ms`：`AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)`
+  - `output_tokens_per_sec`：`SUM(output_tokens) FILTER (WHERE duration_ms > 0 AND output_tokens > 0) * 1000.0 / SUM(duration_ms) FILTER (WHERE duration_ms > 0 AND output_tokens > 0)`（分母为 0 返回 `NULL`）
   - `avg_turn_duration_ms`：`AVG(<turnDurationExpr>) FILTER (WHERE t.duration_ms > 0)`
   - `total_turn_duration_ms`：`COALESCE(SUM(<turnDurationExpr>) FILTER (WHERE t.duration_ms > 0), 0)`
   - `active_turn_duration_user_count`：`COUNT(DISTINCT t.owner_user_id) FILTER (WHERE t.duration_ms > 0)`
 - 当 `query.maxTurnDurationMs` 为正有限数时，`<turnDurationExpr>` 翻译为 `LEAST(t.duration_ms, ?)`，否则为 `t.duration_ms`。
+- 当 `queryBreakdown` 传入 `includeTurnDuration: true` 时：单维度 `harness` 直接按 `telemetry_turns.harness` 分组求均值；其余单维度（`model`、`reasoningEffort` 等）及二维组合（如 `harness × model`）通过 `telemetry_requests` 去重 Turn 键与 `telemetry_turns` 关联后按单键或组合键求可靠轮均耗时。
 
 ### 3.3 未来 Apache Doris 驱动对齐要求
 
 代码位置：`apps/api/app/telemetry/drivers/doris/doris_telemetry_store.ts`
 
-实现 Doris `querySummary` 时必须保持与 PostgreSQL 完全一致的聚合语义：
-1. 对 `avg_latency_ms`、`avg_turn_duration_ms`、`total_turn_duration_ms` 与 `active_turn_duration_user_count` 过滤 `duration_ms > 0`（如使用 `CASE WHEN duration_ms > 0 THEN ... END` 条件聚合）。
-2. 当传入 `maxTurnDurationMs > 0` 时，在驱动内部对单条 Turn 应用 `LEAST(duration_ms, ?)` 封顶。
+实现 Doris `querySummary` 与 `queryBreakdown` 时必须保持与 PostgreSQL 完全一致的聚合语义：
+1. 对 `avg_latency_ms`、`avg_ttft_ms`、`output_tokens_per_sec`、`avg_turn_duration_ms`、`total_turn_duration_ms` 与 `active_turn_duration_user_count` 过滤 `duration_ms > 0`（如使用 `CASE WHEN duration_ms > 0 THEN ... END` 条件聚合）。
+2. 当传入 `maxTurnDurationMs > 0` 时，在驱动内部对单条 Turn 应用 `LEAST(duration_ms, ?)` 封顶；当 `queryBreakdown` 启用 `includeTurnDuration` 时，同样排除 `duration_ms <= 0` 并应用封顶。
 
 ---
 

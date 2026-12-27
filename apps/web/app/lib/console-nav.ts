@@ -7,12 +7,23 @@ export interface ConsoleNavItem {
   tone: Tone
   /** 缺省表示模块尚未开放 */
   to?: string
+  /** 仅在指定视图下显示于侧栏主导航；缺省为个人与组织视图共用 */
+  scope?: 'personal'
   /** 顶栏搜索的附加匹配词 */
   keywords?: string
 }
 
 export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
   { id: 'overview', label: '总览', to: '/', icon: 'home', tone: 'blue', keywords: 'home 首页 总览 概览' },
+  {
+    id: 'models-tools',
+    label: '模型与工具',
+    to: '/models',
+    icon: 'widgets',
+    tone: 'purple',
+    scope: 'personal',
+    keywords: '模型 工具 harness 推理强度 模型速度 轮均耗时 缓存命中率 预估额度 models tools reasoning',
+  },
 ]
 
 /** 不在主导航列表内、但仍支持顶栏快捷搜索的页面入口 */

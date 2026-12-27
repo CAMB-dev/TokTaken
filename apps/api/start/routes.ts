@@ -157,6 +157,9 @@ router
         router
           .get('heatmap/organizations/:id', [controllers.TelemetryAnalytics, 'organizationHeatmap'])
           .as('heatmap.organization')
+        router
+          .get('models-tools/personal', [controllers.TelemetryAnalytics, 'personalModelsTools'])
+          .as('modelsTools.personal')
         router.get('personal', [controllers.TelemetryAnalytics, 'personal']).as('personal')
         router
           .get('organizations/:id', [controllers.TelemetryAnalytics, 'organization'])
