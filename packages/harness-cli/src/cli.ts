@@ -71,7 +71,7 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   }
 
   if (command === '--version' || command === '-v') {
-    writeOut('0.1.0\n')
+    writeOut('0.2.0\n')
     return 0
   }
 

@@ -246,7 +246,7 @@ async function runAuthorizationFlow(options: {
         suggestedName,
         suggestedKind,
         codeChallenge: pkce.codeChallenge,
-        clientName: 'toktaken-cli/0.1.0',
+        clientName: 'toktaken-cli/0.2.0',
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
