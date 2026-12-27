@@ -8,8 +8,8 @@ defineProps<{
 </script>
 
 <template>
-  <section class="ds-card flex flex-col">
-    <header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-6 pt-6">
+  <section class="ds-card flex flex-col overflow-hidden">
+    <header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-6 pt-5">
       <div class="min-w-0">
         <h2 class="ds-title-m">{{ title }}</h2>
         <p v-if="description" class="ds-card__sub max-w-[76ch]">{{ description }}</p>

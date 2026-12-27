@@ -149,7 +149,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
       :class="isFetching ? 'opacity-75 transition-opacity duration-150' : 'transition-opacity duration-150'"
     >
       <template v-if="activeTab === 'users'">
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)">
           <ConsoleLeaderboardUserTable
             :entries="entries"
             :sort-by="sortBy"
@@ -166,7 +166,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           :sort-by="sortBy"
         />
 
-        <div v-if="activeDimensionEntries.length > 0" class="overflow-x-auto">
+        <div v-if="activeDimensionEntries.length > 0" class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)">
           <ConsoleLeaderboardDimensionTable
             v-model:hovered-key="hoveredKey"
             :entries="activeDimensionEntries"
