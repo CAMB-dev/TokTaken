@@ -366,4 +366,59 @@ describe('toktaken interactive OAuth setup wizard', () => {
     const confirmed = await confirmPromise
     assert.equal(confirmed, true)
   })
+
+  it('supports interactive OAuth flow via `toktaken upstream add staging` while preserving existing primary upstream', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-upstream-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await updateStoredConfig(
+        {
+          apiUrl: 'https://prod.example.com',
+          deviceKey: 'tt_dev_prod_key_1234567890abcdef',
+        },
+        paths
+      )
+
+      const mock = createMockDeviceAuthFetch({
+        expectedCode: 'tt_auth_staging_code_5555',
+        deviceKey: 'tt_dev_staging_exchanged_key_5555555555',
+        deviceName: 'Staging Box',
+      })
+
+      const { adapter: prompts } = createScriptedPrompts({
+        texts: ['https://staging.example.com', 'tt_auth_staging_code_5555'],
+      })
+
+      let stdout = ''
+      const exitCode = await runCli({
+        argv: ['upstream', 'add', 'staging'],
+        registry,
+        paths,
+        env,
+        prompts,
+        fetchImpl: mock.fetchImpl,
+        stdout: (chunk) => {
+          stdout += chunk
+        },
+      })
+
+      assert.equal(exitCode, 0)
+      assert.match(stdout, /上游名称\s*:\s*staging/)
+      const saved = await readStoredConfig(paths)
+      assert.equal(saved.upstreams?.length, 2)
+      assert.equal(saved.upstreams?.[0]?.name, 'default')
+      assert.equal(saved.upstreams?.[0]?.apiUrl, 'https://prod.example.com')
+      assert.equal(saved.upstreams?.[1]?.name, 'staging')
+      assert.equal(saved.upstreams?.[1]?.apiUrl, 'https://staging.example.com')
+      assert.equal(saved.upstreams?.[1]?.deviceKey, 'tt_dev_staging_exchanged_key_5555555555')
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

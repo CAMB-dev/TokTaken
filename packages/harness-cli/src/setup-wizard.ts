@@ -9,6 +9,7 @@ import {
   normalizeApiUrl,
   TokTakenDeviceAuthClient,
   updateStoredConfig,
+  upsertUpstreamConfig,
   type HarnessRegistry,
   type HarnessStatusInfo,
   type ReporterPaths,
@@ -25,6 +26,21 @@ export interface SetupWizardOptions {
   writeErr: (chunk: string) => void
   apiUrlOverride?: string
   forceReauth?: boolean
+  fetchImpl?: typeof fetch
+  hostname?: string
+}
+
+export interface UpstreamAuthFlowOptions {
+  name: string
+  defaultApiUrl?: string
+  skipApiUrlPrompt?: boolean
+  enabled?: boolean
+  timeoutMs?: number
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  prompts: PromptAdapter
+  writeOut: (chunk: string) => void
+  writeErr: (chunk: string) => void
   fetchImpl?: typeof fetch
   hostname?: string
 }
@@ -58,10 +74,23 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
     if (hasExistingAuth && !options.forceReauth) {
       writeOut('\n当前已保存的连接配置：\n')
       writeOut(`  服务器地址 : ${config.apiUrl} (${config.sources.apiUrl})\n`)
-      writeOut(`  设备密钥   : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n\n`)
+      writeOut(`  设备密钥   : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n`)
+      if (config.upstreams.length > 1) {
+        writeOut(`  已配置上游 : ${config.upstreams.length} 个\n`)
+        for (const upstream of config.upstreams) {
+          const state = upstream.enabled ? 'enabled' : 'disabled'
+          writeOut(
+            `    - ${upstream.name} [${state}] ${upstream.apiUrl} (${maskDeviceKey(upstream.deviceKey)})\n`
+          )
+        }
+      }
+      writeOut('\n')
 
       const shouldReplace = await prompts.confirm({
-        message: '已有服务器地址和设备密钥，是否需要更换？',
+        message:
+          config.upstreams.length > 1
+            ? '已有服务器地址和设备密钥，是否需要更换主上游凭证？'
+            : '已有服务器地址和设备密钥，是否需要更换？',
         defaultValue: false,
       })
 
@@ -88,6 +117,9 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
         writeErr,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.hostname ? { hostname: options.hostname } : {}),
+        onAuthorized: async ({ apiUrl, deviceKey }) => {
+          await updateStoredConfig({ apiUrl, deviceKey }, paths)
+        },
       })
 
       if (!authorized) {
@@ -112,6 +144,64 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
   }
 }
 
+/**
+ * Interactive PKCE device authorization flow for adding or updating a named upstream
+ * (e.g. `toktaken upstream add staging`).
+ */
+export async function runUpstreamAuthorizationWizard(
+  options: UpstreamAuthFlowOptions
+): Promise<number> {
+  const { name, paths, env, prompts, writeOut, writeErr } = options
+
+  if (!prompts.isInteractive) {
+    writeErr(
+      'Interactive terminal (TTY) is required when --device-key is omitted. Pass --api-url and --device-key in non-interactive mode.\n'
+    )
+    return 1
+  }
+
+  try {
+    writeOut(`\nTokTaken 上游授权配置：${name}\n`)
+    const authorized = await runAuthorizationFlow({
+      defaultApiUrl: options.defaultApiUrl ?? DEFAULT_API_URL,
+      skipApiUrlPrompt: Boolean(options.skipApiUrlPrompt && normalizeApiUrl(options.defaultApiUrl)),
+      paths,
+      env,
+      prompts,
+      writeOut,
+      writeErr,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.hostname ? { hostname: options.hostname } : {}),
+      onAuthorized: async ({ apiUrl, deviceKey }) => {
+        await upsertUpstreamConfig(
+          {
+            name,
+            apiUrl,
+            deviceKey,
+            ...(options.enabled !== undefined ? { enabled: options.enabled } : {}),
+            ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+          },
+          paths
+        )
+      },
+    })
+
+    if (!authorized) {
+      return 1
+    }
+
+    writeOut(`  上游名称   : ${name}\n`)
+    writeOut('  后续上报将自动同步推送到所有已启用的上游。运行 `toktaken status` 查看状态。\n')
+    return 0
+  } catch (error) {
+    if (error instanceof PromptCancelledError) {
+      writeOut('\n已取消配置。\n')
+      return 130
+    }
+    throw error
+  }
+}
+
 async function runAuthorizationFlow(options: {
   defaultApiUrl: string
   skipApiUrlPrompt: boolean
@@ -122,8 +212,9 @@ async function runAuthorizationFlow(options: {
   writeErr: (chunk: string) => void
   fetchImpl?: typeof fetch
   hostname?: string
+  onAuthorized: (result: { apiUrl: string; deviceKey: string }) => Promise<void>
 }): Promise<boolean> {
-  const { paths, env, prompts, writeOut, writeErr } = options
+  const { paths, env, prompts, writeOut, writeErr, onAuthorized } = options
   let currentApiUrl = normalizeApiUrl(options.defaultApiUrl) ?? DEFAULT_API_URL
   let askApiUrl = !options.skipApiUrlPrompt
 
@@ -193,13 +284,10 @@ async function runAuthorizationFlow(options: {
           codeVerifier: pkce.codeVerifier,
         })
 
-        await updateStoredConfig(
-          {
-            apiUrl: currentApiUrl,
-            deviceKey: exchanged.deviceKey,
-          },
-          paths
-        )
+        await onAuthorized({
+          apiUrl: currentApiUrl,
+          deviceKey: exchanged.deviceKey,
+        })
 
         writeOut(`\n✓ 设备授权成功！\n`)
         writeOut(`  设备名称   : ${exchanged.device.name}\n`)
@@ -299,7 +387,7 @@ async function runHarnessConfigurationStep(options: {
     writeOut(
       `\n配置完成：已启用 ${installedCount} 个 Harness${removedCount > 0 ? `，已移除 ${removedCount} 个` : ''}。\n`
     )
-    writeOut('你可以运行 `toktaken status` 查看连接与上报状态。\n')
+    writeOut('你可以运行 `toktaken status` 查看连接与上报状态，或 `toktaken upstream add <name>` 添加更多上报上游。\n')
   }
 }
 

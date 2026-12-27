@@ -8,16 +8,21 @@ import {
   FileCursorStore,
   loadReporterConfig,
   maskDeviceKey,
+  normalizeUpstreamName,
+  removeUpstreamConfig,
   resolveReporterPaths,
   TelemetryReporter,
   TokTakenIngestClient,
   updateStoredConfig,
+  updateUpstreamConfig,
+  upsertUpstreamConfig,
+  type FlushSummary,
   type HarnessRegistry,
   type ReporterPaths,
 } from '@toktaken/harness-core'
 import { createTerminalPromptAdapter, type PromptAdapter } from './prompts.js'
 import { createDefaultHarnessRegistry } from './registry.js'
-import { runSetupWizard } from './setup-wizard.js'
+import { runSetupWizard, runUpstreamAuthorizationWizard } from './setup-wizard.js'
 
 export interface CliRunOptions {
   argv: string[]
@@ -101,6 +106,17 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeErr,
           options.fetchImpl
         )
+      case 'upstream':
+      case 'upstreams':
+        return await handleUpstream(
+          rest,
+          paths,
+          env,
+          prompts,
+          writeOut,
+          writeErr,
+          options.fetchImpl
+        )
       case 'install':
         return await handleInstall(
           rest,
@@ -116,15 +132,32 @@ export async function runCli(options: CliRunOptions): Promise<number> {
       case 'uninstall':
         return await handleUninstall(rest, registry, writeOut, writeErr)
       case 'status':
-        return await handleStatus(rest, registry, paths, env, writeOut)
+        return await handleStatus(rest, registry, paths, env, writeOut, options.fetchImpl)
       case 'hook':
-        return await handleHook(rest, registry, paths, env, cliEntryPath, options.stdinText, writeOut)
+        return await handleHook(
+          rest,
+          registry,
+          paths,
+          env,
+          cliEntryPath,
+          options.stdinText,
+          writeOut,
+          options.fetchImpl
+        )
       case 'sync':
-        return await handleSync(rest, registry, paths, env, writeOut, writeErr)
+        return await handleSync(
+          rest,
+          registry,
+          paths,
+          env,
+          writeOut,
+          writeErr,
+          options.fetchImpl
+        )
       case 'flush':
-        return await handleFlush(rest, paths, env, writeOut)
+        return await handleFlush(rest, paths, env, writeOut, options.fetchImpl)
       case 'doctor':
-        return await handleDoctor(registry, paths, env, writeOut)
+        return await handleDoctor(registry, paths, env, writeOut, options.fetchImpl)
       default:
         writeErr(`Unknown command: "${command}"\n\n${formatHelpText(registry)}`)
         return 1
@@ -209,6 +242,16 @@ async function handleConfig(
     writeOut(`Disabled    : ${config.disabled}\n`)
     writeOut(`Debug       : ${config.debug}\n`)
     writeOut(`Timeout     : ${config.timeoutMs}ms\n`)
+    if (config.upstreams.length > 1) {
+      writeOut(`Upstreams   : ${config.upstreams.length} configured (${config.sources.upstreams})\n`)
+      for (const upstream of config.upstreams) {
+        const badge = upstream.enabled ? 'enabled' : 'disabled'
+        const primary = upstream.primary ? ', primary' : ''
+        writeOut(
+          `  - ${upstream.name.padEnd(14)} [${badge}${primary}] ${upstream.apiUrl}  key=${maskDeviceKey(upstream.deviceKey)}\n`
+        )
+      }
+    }
     return 0
   }
 
@@ -264,6 +307,221 @@ async function handleConfig(
   }
 
   writeErr(`Unknown config subcommand: "${sub}". Use "show", "set", or "path".\n`)
+  return 1
+}
+
+async function handleUpstream(
+  args: string[],
+  paths: ReporterPaths,
+  env: NodeJS.ProcessEnv,
+  prompts: PromptAdapter,
+  writeOut: (s: string) => void,
+  writeErr: (s: string) => void,
+  fetchImpl?: typeof fetch
+): Promise<number> {
+  const [sub, ...rest] = args
+
+  if (!sub || sub === 'list' || sub === 'ls') {
+    const parsed = parseSimpleFlags(rest)
+    const asJson = Boolean(parsed.flags.json)
+    const config = await loadReporterConfig({ paths, env })
+
+    if (asJson) {
+      writeOut(
+        `${JSON.stringify(
+          {
+            source: config.sources.upstreams,
+            upstreams: config.upstreams.map((u) => ({
+              name: u.name,
+              apiUrl: u.apiUrl,
+              deviceKey: maskDeviceKey(u.deviceKey),
+              hasDeviceKey: Boolean(u.deviceKey),
+              enabled: u.enabled,
+              primary: Boolean(u.primary),
+              timeoutMs: u.timeoutMs,
+              source: u.source,
+            })),
+          },
+          null,
+          2
+        )}\n`
+      )
+      return 0
+    }
+
+    writeOut(`Configured upstreams (${config.upstreams.length}, source=${config.sources.upstreams}):\n`)
+    for (const upstream of config.upstreams) {
+      const badge = upstream.enabled ? 'enabled' : 'disabled'
+      const primaryTag = upstream.primary ? ', primary' : ''
+      writeOut(
+        `  - ${upstream.name.padEnd(14)} [${badge}${primaryTag}] ${upstream.apiUrl}  key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms\n`
+      )
+    }
+    return 0
+  }
+
+  if (sub === 'add') {
+    const parsed = parseSimpleFlags(rest)
+    let rawName = parsed.positionals[0]
+    const apiUrl = typeof parsed.flags['api-url'] === 'string' ? parsed.flags['api-url'] : undefined
+    const deviceKey =
+      typeof parsed.flags['device-key'] === 'string' ? parsed.flags['device-key'] : undefined
+    const disabled = Boolean(parsed.flags.disabled)
+    let timeoutMs: number | undefined
+    if (typeof parsed.flags['timeout-ms'] === 'string') {
+      const ms = Number(parsed.flags['timeout-ms'])
+      if (!Number.isFinite(ms) || ms < 250) {
+        writeErr('Error: --timeout-ms must be a number >= 250.\n')
+        return 1
+      }
+      timeoutMs = ms
+    }
+
+    if (!deviceKey && prompts.isInteractive) {
+      if (!rawName) {
+        rawName = await prompts.text({
+          message: '请输入新上游名称（例如 staging、prod、test）',
+          placeholder: 'staging',
+          validate: (value) =>
+            normalizeUpstreamName(value)
+              ? null
+              : '名称仅支持 1-48 位小写字母、数字、"."、"_" 或 "-"',
+        })
+      }
+      const normalizedName = normalizeUpstreamName(rawName)
+      if (!normalizedName) {
+        writeErr(`Error: Invalid upstream name "${rawName}".\n`)
+        return 1
+      }
+
+      return runUpstreamAuthorizationWizard({
+        name: normalizedName,
+        ...(apiUrl ? { defaultApiUrl: apiUrl, skipApiUrlPrompt: true } : {}),
+        enabled: !disabled,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        paths,
+        env,
+        prompts,
+        writeOut,
+        writeErr,
+        ...(fetchImpl ? { fetchImpl } : {}),
+      })
+    }
+
+    if (!rawName || !apiUrl || !deviceKey) {
+      writeErr(
+        'Usage: toktaken upstream add <name> --api-url <url> --device-key <key> [--timeout-ms <ms>] [--disabled]\n' +
+          '       (Omit --device-key in an interactive terminal to authorize via browser)\n'
+      )
+      return 1
+    }
+
+    const result = await upsertUpstreamConfig(
+      {
+        name: rawName,
+        apiUrl,
+        deviceKey,
+        enabled: !disabled,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      },
+      paths
+    )
+
+    writeOut(
+      `${result.created ? 'Added' : 'Updated'} upstream "${result.upstream.name}" in ${paths.configFile}\n`
+    )
+    writeOut(`  apiUrl    = ${result.upstream.apiUrl}\n`)
+    writeOut(`  deviceKey = ${maskDeviceKey(result.upstream.deviceKey)}\n`)
+    writeOut(`  enabled   = ${result.upstream.enabled !== false}\n`)
+    return 0
+  }
+
+  if (sub === 'set') {
+    const parsed = parseSimpleFlags(rest)
+    const rawName = parsed.positionals[0]
+    if (!rawName) {
+      writeErr(
+        'Usage: toktaken upstream set <name> [--api-url <url>] [--device-key <key>] [--enabled true|false] [--timeout-ms <ms>]\n'
+      )
+      return 1
+    }
+
+    const patch: Parameters<typeof updateUpstreamConfig>[1] = {}
+    let changed = false
+
+    if (typeof parsed.flags['api-url'] === 'string') {
+      patch.apiUrl = parsed.flags['api-url']
+      changed = true
+    }
+    if (typeof parsed.flags['device-key'] === 'string') {
+      patch.deviceKey = parsed.flags['device-key']
+      changed = true
+    }
+    if (typeof parsed.flags.enabled === 'string') {
+      patch.enabled = parsed.flags.enabled === 'true' || parsed.flags.enabled === '1'
+      changed = true
+    }
+    if (typeof parsed.flags.disabled === 'string') {
+      patch.enabled = !(parsed.flags.disabled === 'true' || parsed.flags.disabled === '1')
+      changed = true
+    }
+    if (typeof parsed.flags['timeout-ms'] === 'string') {
+      const ms = Number(parsed.flags['timeout-ms'])
+      if (!Number.isFinite(ms) || ms < 250) {
+        writeErr('Error: --timeout-ms must be a number >= 250.\n')
+        return 1
+      }
+      patch.timeoutMs = ms
+      changed = true
+    }
+
+    if (!changed) {
+      writeErr(
+        'Usage: toktaken upstream set <name> [--api-url <url>] [--device-key <key>] [--enabled true|false] [--timeout-ms <ms>]\n'
+      )
+      return 1
+    }
+
+    const { upstream } = await updateUpstreamConfig(rawName, patch, paths)
+    writeOut(`Updated upstream "${upstream.name}" in ${paths.configFile}\n`)
+    writeOut(`  apiUrl    = ${upstream.apiUrl}\n`)
+    writeOut(`  deviceKey = ${maskDeviceKey(upstream.deviceKey)}\n`)
+    writeOut(`  enabled   = ${upstream.enabled !== false}\n`)
+    return 0
+  }
+
+  if (sub === 'enable' || sub === 'disable') {
+    const parsed = parseSimpleFlags(rest)
+    const rawName = parsed.positionals[0]
+    if (!rawName) {
+      writeErr(`Usage: toktaken upstream ${sub} <name>\n`)
+      return 1
+    }
+    const enabled = sub === 'enable'
+    const { upstream } = await updateUpstreamConfig(rawName, { enabled }, paths)
+    writeOut(`Upstream "${upstream.name}" is now ${enabled ? 'enabled' : 'disabled'}.\n`)
+    return 0
+  }
+
+  if (sub === 'remove' || sub === 'rm' || sub === 'delete') {
+    const parsed = parseSimpleFlags(rest)
+    const rawName = parsed.positionals[0]
+    if (!rawName) {
+      writeErr('Usage: toktaken upstream remove <name>\n')
+      return 1
+    }
+    const result = await removeUpstreamConfig(rawName, paths)
+    if (!result.removed) {
+      writeErr(`Upstream "${rawName}" not found.\n`)
+      return 1
+    }
+    writeOut(`Removed upstream "${rawName}" from ${paths.configFile}\n`)
+    return 0
+  }
+
+  writeErr(
+    `Unknown upstream subcommand: "${sub}". Use "list", "add", "set", "enable", "disable", or "remove".\n`
+  )
   return 1
 }
 
@@ -352,7 +610,8 @@ async function handleStatus(
   registry: HarnessRegistry,
   paths: ReporterPaths,
   env: NodeJS.ProcessEnv,
-  writeOut: (s: string) => void
+  writeOut: (s: string) => void,
+  fetchImpl?: typeof fetch
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const asJson = Boolean(parsed.flags.json)
@@ -362,17 +621,30 @@ async function handleStatus(
     spoolDir: paths.spoolDir,
     deadLetterDir: paths.deadLetterDir,
   })
-  const client = new TokTakenIngestClient({
-    apiUrl: config.apiUrl,
-    deviceKey: config.deviceKey,
-    timeoutMs: Math.min(config.timeoutMs, 3_000),
-  })
 
-  const [health, pendingSpool, harnesses] = await Promise.all([
-    client.checkHealth(),
+  const upstreamNames = config.upstreams.map((u) => u.name)
+
+  const [upstreamHealths, pendingSpool, pendingByUpstream, harnesses] = await Promise.all([
+    Promise.all(
+      config.upstreams.map(async (upstream) => {
+        const client = new TokTakenIngestClient({
+          apiUrl: upstream.apiUrl,
+          deviceKey: upstream.deviceKey,
+          timeoutMs: Math.min(upstream.timeoutMs, 3_000),
+          ...(fetchImpl ? { fetchImpl } : {}),
+        })
+        const health = await client.checkHealth()
+        return { upstream, health }
+      })
+    ),
     spool.count(),
+    spool.countPendingByUpstream(upstreamNames),
     Promise.all(registry.list().map((adapter) => adapter.getStatus())),
   ])
+
+  const primaryEntry =
+    upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
+  const health = primaryEntry?.health ?? { ok: false, error: 'No upstream configured' }
 
   if (asJson) {
     writeOut(
@@ -386,7 +658,22 @@ async function handleStatus(
             sources: config.sources,
           },
           health,
-          spool: { pending: pendingSpool },
+          upstreams: upstreamHealths.map(({ upstream, health: h }) => ({
+            name: upstream.name,
+            apiUrl: upstream.apiUrl,
+            deviceKey: maskDeviceKey(upstream.deviceKey),
+            hasDeviceKey: Boolean(upstream.deviceKey),
+            enabled: upstream.enabled,
+            primary: Boolean(upstream.primary),
+            source: upstream.source,
+            timeoutMs: upstream.timeoutMs,
+            health: h,
+            pendingSpool: pendingByUpstream[upstream.name] ?? 0,
+          })),
+          spool: {
+            pending: pendingSpool,
+            byUpstream: pendingByUpstream,
+          },
           harnesses,
         },
         null,
@@ -397,9 +684,25 @@ async function handleStatus(
   }
 
   writeOut('TokTaken Harness Reporter\n')
-  writeOut(`  API URL   : ${config.apiUrl} (${health.ok ? 'reachable' : `unreachable: ${health.error ?? 'error'}`})\n`)
-  writeOut(`  DeviceKey : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n`)
-  writeOut(`  Spool     : ${pendingSpool} pending turn(s)\n`)
+  if (upstreamHealths.length <= 1) {
+    writeOut(
+      `  API URL   : ${config.apiUrl} (${health.ok ? 'reachable' : `unreachable: ${health.error ?? 'error'}`})\n`
+    )
+    writeOut(`  DeviceKey : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n`)
+    writeOut(`  Spool     : ${pendingSpool} pending turn(s)\n`)
+  } else {
+    const enabledCount = config.upstreams.filter((u) => u.enabled).length
+    writeOut(`  Spool     : ${pendingSpool} pending turn(s)\n`)
+    writeOut(`\nUpstreams (${enabledCount}/${config.upstreams.length} enabled):\n`)
+    for (const { upstream, health: h } of upstreamHealths) {
+      const stateBadge = upstream.enabled ? 'enabled' : 'disabled'
+      const healthBadge = h.ok ? 'reachable' : `unreachable: ${h.error ?? 'error'}`
+      const pending = pendingByUpstream[upstream.name] ?? 0
+      writeOut(
+        `  - ${upstream.name.padEnd(14)} [${stateBadge}] ${upstream.apiUrl} (${healthBadge}) | key=${maskDeviceKey(upstream.deviceKey)} | pending=${pending}\n`
+      )
+    }
+  }
   writeOut('\nHarnesses:\n')
   for (const item of harnesses) {
     const badge = item.installed ? 'installed' : item.detected ? 'detected' : 'not found'
@@ -415,7 +718,8 @@ async function handleHook(
   env: NodeJS.ProcessEnv,
   cliEntryPath: string,
   stdinOverride: string | undefined,
-  writeOut: (s: string) => void
+  writeOut: (s: string) => void,
+  fetchImpl?: typeof fetch
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const harnessId = parsed.positionals[0]
@@ -462,7 +766,12 @@ async function handleHook(
         spoolDir: paths.spoolDir,
         deadLetterDir: paths.deadLetterDir,
       })
-      const reporter = new TelemetryReporter({ config, spool, logger })
+      const reporter = new TelemetryReporter({
+        config,
+        spool,
+        logger,
+        ...(fetchImpl ? { fetchImpl } : {}),
+      })
       const queued = await reporter.enqueueTurns(hookOutput.turns)
       if (hookOutput.cursorUpdates && hookOutput.cursorUpdates.length > 0) {
         await cursorStore.setSessions(adapter.id, hookOutput.cursorUpdates)
@@ -473,6 +782,7 @@ async function handleHook(
           harness: adapter.id,
           event,
           queued,
+          upstreams: reporter.getEnabledUpstreams().map((u) => u.name),
         })
         if (syncMode) {
           await reporter.flush()
@@ -500,13 +810,14 @@ async function handleSync(
   paths: ReporterPaths,
   env: NodeJS.ProcessEnv,
   writeOut: (s: string) => void,
-  writeErr: (s: string) => void
+  writeErr: (s: string) => void,
+  fetchImpl?: typeof fetch
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const target = parsed.positionals[0]
   if (!target) {
     writeErr(
-      'Usage: toktaken sync <harness> [--since 24h|7d|<iso>] [--session <id>] [--data-dir <path>] [--include-reported] [--dry-run]\n'
+      'Usage: toktaken sync <harness> [--since 24h|7d|<iso>] [--session <id>] [--data-dir <path>] [--upstream <name>] [--include-reported] [--dry-run]\n'
     )
     return 1
   }
@@ -530,6 +841,13 @@ async function handleSync(
 
   const sessionId = typeof parsed.flags.session === 'string' ? parsed.flags.session : undefined
   const dataDir = typeof parsed.flags['data-dir'] === 'string' ? parsed.flags['data-dir'] : undefined
+  const upstreamRaw = typeof parsed.flags.upstream === 'string' ? parsed.flags.upstream : undefined
+  const targetUpstreams = upstreamRaw
+    ? upstreamRaw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+    : undefined
   const includeReported = Boolean(parsed.flags['include-reported'])
   const dryRun = Boolean(parsed.flags['dry-run'])
 
@@ -577,14 +895,29 @@ async function handleSync(
     spoolDir: paths.spoolDir,
     deadLetterDir: paths.deadLetterDir,
   })
-  const reporter = new TelemetryReporter({ config, spool, logger })
-  await reporter.enqueueTurns(collected.turns)
-  await cursorStore.setSessions(adapter.id, collected.cursorUpdates)
-
-  const summary = await reporter.flush()
-  writeOut(
-    `Flush result: sent=${summary.sent}, duplicates=${summary.duplicates}, deferred=${summary.deferred}, dropped=${summary.dropped}, remaining=${summary.remaining}\n`
+  const reporter = new TelemetryReporter({
+    config,
+    spool,
+    logger,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  await reporter.enqueueTurns(
+    collected.turns,
+    targetUpstreams ? { targetUpstreams } : {}
   )
+
+  // Only advance shared harness cursors when syncing all enabled upstreams, so
+  // selective `--upstream staging` backfills don't skip turns for sibling upstreams.
+  if (!targetUpstreams) {
+    await cursorStore.setSessions(adapter.id, collected.cursorUpdates)
+  }
+
+  const summary =
+    targetUpstreams && targetUpstreams.length === 1
+      ? await reporter.flush({ upstream: targetUpstreams[0]! })
+      : await reporter.flush()
+
+  writeOut(formatFlushSummary('Flush result', summary))
   return summary.deferred > 0 && summary.sent === 0 && summary.duplicates === 0 ? 1 : 0
 }
 
@@ -592,10 +925,12 @@ async function handleFlush(
   args: string[],
   paths: ReporterPaths,
   env: NodeJS.ProcessEnv,
-  writeOut: (s: string) => void
+  writeOut: (s: string) => void,
+  fetchImpl?: typeof fetch
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const quiet = Boolean(parsed.flags.quiet)
+  const upstream = typeof parsed.flags.upstream === 'string' ? parsed.flags.upstream : undefined
   const maxItems =
     typeof parsed.flags.max === 'string' && Number.isFinite(Number(parsed.flags.max))
       ? Math.max(1, Math.round(Number(parsed.flags.max)))
@@ -607,13 +942,19 @@ async function handleFlush(
     spoolDir: paths.spoolDir,
     deadLetterDir: paths.deadLetterDir,
   })
-  const reporter = new TelemetryReporter({ config, spool, logger })
-  const summary = await reporter.flush(maxItems ? { maxItems } : {})
+  const reporter = new TelemetryReporter({
+    config,
+    spool,
+    logger,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  const summary = await reporter.flush({
+    ...(maxItems ? { maxItems } : {}),
+    ...(upstream ? { upstream } : {}),
+  })
 
   if (!quiet) {
-    writeOut(
-      `Flushed spool: sent=${summary.sent}, duplicates=${summary.duplicates}, deferred=${summary.deferred}, dropped=${summary.dropped}, remaining=${summary.remaining}\n`
-    )
+    writeOut(formatFlushSummary('Flushed spool', summary))
   }
   return 0
 }
@@ -622,35 +963,70 @@ async function handleDoctor(
   registry: HarnessRegistry,
   paths: ReporterPaths,
   env: NodeJS.ProcessEnv,
-  writeOut: (s: string) => void
+  writeOut: (s: string) => void,
+  fetchImpl?: typeof fetch
 ): Promise<number> {
   const config = await loadReporterConfig({ paths, env })
-  const client = new TokTakenIngestClient({
-    apiUrl: config.apiUrl,
-    deviceKey: config.deviceKey,
-    timeoutMs: Math.min(config.timeoutMs, 3_000),
-  })
   const spool = new DiskSpoolStore({
     spoolDir: paths.spoolDir,
     deadLetterDir: paths.deadLetterDir,
   })
+  const upstreamNames = config.upstreams.map((u) => u.name)
 
-  const [health, pendingSpool, deadLetters, statuses] = await Promise.all([
-    client.checkHealth(),
-    spool.count(),
-    countFiles(paths.deadLetterDir),
-    Promise.all(registry.list().map((adapter) => adapter.getStatus())),
-  ])
+  const [upstreamHealths, pendingSpool, pendingByUpstream, deadLetters, statuses] =
+    await Promise.all([
+      Promise.all(
+        config.upstreams.map(async (upstream) => {
+          const client = new TokTakenIngestClient({
+            apiUrl: upstream.apiUrl,
+            deviceKey: upstream.deviceKey,
+            timeoutMs: Math.min(upstream.timeoutMs, 3_000),
+            ...(fetchImpl ? { fetchImpl } : {}),
+          })
+          return { upstream, health: await client.checkHealth() }
+        })
+      ),
+      spool.count(),
+      spool.countPendingByUpstream(upstreamNames),
+      countFiles(paths.deadLetterDir),
+      Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+    ])
+
+  const primary = upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
+  const primaryHealth = primary?.health ?? { ok: false, error: 'unreachable' }
 
   writeOut('=== TokTaken Reporter Doctor ===\n')
-  writeOut(`Config file   : ${paths.configFile}${existsSync(paths.configFile) ? '' : ' (not created yet)'}\n`)
+  writeOut(
+    `Config file   : ${paths.configFile}${existsSync(paths.configFile) ? '' : ' (not created yet)'}\n`
+  )
   writeOut(`State dir     : ${paths.stateDir}\n`)
-  writeOut(`API endpoint  : ${config.apiUrl} -> ${health.ok ? `OK (${health.service ?? 'api'}, driver=${health.telemetryDriver ?? 'unknown'})` : `FAIL (${health.error ?? 'unreachable'})`}\n`)
-  writeOut(`Device key    : ${config.deviceKey ? `${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})` : 'MISSING — run `toktaken config set --device-key <key>` or export TOKTAKEN_DEVICE_KEY'}\n`)
+  if (upstreamHealths.length <= 1) {
+    writeOut(
+      `API endpoint  : ${config.apiUrl} -> ${primaryHealth.ok ? `OK (${primaryHealth.service ?? 'api'}, driver=${primaryHealth.telemetryDriver ?? 'unknown'})` : `FAIL (${primaryHealth.error ?? 'unreachable'})`}\n`
+    )
+    writeOut(
+      `Device key    : ${config.deviceKey ? `${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})` : 'MISSING — run `toktaken config set --device-key <key>` or export TOKTAKEN_DEVICE_KEY'}\n`
+    )
+  } else {
+    writeOut(`Upstreams     : ${upstreamHealths.length} configured (${config.sources.upstreams})\n`)
+    for (const { upstream, health } of upstreamHealths) {
+      const stateBadge = upstream.enabled ? 'ON' : 'OFF'
+      const healthText = health.ok
+        ? `OK (${health.service ?? 'api'}, driver=${health.telemetryDriver ?? 'unknown'})`
+        : `FAIL (${health.error ?? 'unreachable'})`
+      const keyText = upstream.deviceKey ? maskDeviceKey(upstream.deviceKey) : 'MISSING'
+      const pending = pendingByUpstream[upstream.name] ?? 0
+      writeOut(
+        `  [${stateBadge}] ${upstream.name} -> ${upstream.apiUrl} | ${healthText} | key=${keyText} | pending=${pending}\n`
+      )
+    }
+  }
   writeOut(`Spool queue   : ${pendingSpool} pending, ${deadLetters} dead-letter\n`)
   writeOut('\nHarnesses:\n')
   for (const status of statuses) {
-    writeOut(`  [${status.installed ? 'OK' : status.detected ? 'UNINSTALLED' : 'ABSENT'}] ${status.harness} (${status.displayName})\n`)
+    writeOut(
+      `  [${status.installed ? 'OK' : status.detected ? 'UNINSTALLED' : 'ABSENT'}] ${status.harness} (${status.displayName})\n`
+    )
     for (const detail of status.details) {
       writeOut(`      ${detail}\n`)
     }
@@ -668,6 +1044,20 @@ async function handleDoctor(
   }
 
   return 0
+}
+
+function formatFlushSummary(prefix: string, summary: FlushSummary): string {
+  const lines = [
+    `${prefix}: sent=${summary.sent}, duplicates=${summary.duplicates}, deferred=${summary.deferred}, dropped=${summary.dropped}, remaining=${summary.remaining}`,
+  ]
+  if (summary.upstreams && summary.upstreams.length > 1) {
+    for (const u of summary.upstreams) {
+      lines.push(
+        `  - ${u.name.padEnd(14)} sent=${u.sent}, duplicates=${u.duplicates}, deferred=${u.deferred}, dropped=${u.dropped}, remaining=${u.remaining} (${u.apiUrl})`
+      )
+    }
+  }
+  return `${lines.join('\n')}\n`
 }
 
 async function readAllStdin(): Promise<string> {
@@ -753,15 +1143,21 @@ Usage:
 Commands:
   (no args) / setup           Interactive OAuth-like device authorization & Harness multi-select setup
   config                      Interactive setup (or: config show | set | path)
-  config show                 Show active API URL, masked device key, and config path
+  config show                 Show active API URL, masked device key, upstreams, and config path
   config set [options]        Save --api-url, --device-key, --disabled, --debug, --timeout-ms
+  upstream list [--json]      List all configured reporting upstreams (e.g. prod + staging)
+  upstream add [name] [opts]  Add an upstream (--api-url, --device-key, or omit key for browser auth)
+  upstream set <name> [opts]  Update an upstream's URL, key, enabled state, or timeout
+  upstream enable <name>      Enable reporting to a named upstream
+  upstream disable <name>     Pause reporting to a named upstream without deleting pending turns
+  upstream remove <name>      Remove a named upstream target
   install [harness|all]       Interactive setup when no harness given, or install a specific harness
   uninstall <harness|all>     Uninstall telemetry hook/plugin for a harness
-  status [--json]             Check config, API reachability, spool queue, and harness status
-  sync <harness> [options]    Scan & report missed/historical local turns (--dry-run, --since 24h)
-  flush [--quiet]             Upload pending spooled turns to TokTaken API
+  status [--json]             Check config, all upstreams reachability, spool queue, and harness status
+  sync <harness> [options]    Scan & report missed/historical local turns (--dry-run, --since 24h, --upstream <name>)
+  flush [options]             Upload pending spooled turns (--quiet, --max <n>, --upstream <name>)
   hook <harness> <event>      Internal entrypoint invoked by harness lifecycle hooks
-  doctor                      Run full local diagnostics
+  doctor                      Run full local diagnostics across all upstreams and harnesses
   list                        List all registered harness adapters
 
 Available Harnesses:

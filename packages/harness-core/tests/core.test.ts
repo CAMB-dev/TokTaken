@@ -10,11 +10,14 @@ import {
   FileCursorStore,
   loadReporterConfig,
   normalizeModelIdentifier,
+  removeUpstreamConfig,
   resolveReporterPaths,
   sanitizeTurnPayload,
   TelemetryReporter,
   TokTakenIngestClient,
   updateStoredConfig,
+  updateUpstreamConfig,
+  upsertUpstreamConfig,
 } from '../src/index.js'
 
 function sampleTurn(overrides: Partial<TelemetryTurnIngestInput> = {}): TelemetryTurnIngestInput {
@@ -241,6 +244,189 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       assert.equal(summary.deferred, 1)
       assert.equal(summary.dropped, 0)
       assert.equal(summary.remaining, 1)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('supports multi-upstream config migration, env overrides, and isolated retry/recovery across prod + staging', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-multi-upstream-'))
+    try {
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+          TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+        },
+      })
+
+      // Start with a legacy single-upstream config (production).
+      await updateStoredConfig(
+        { apiUrl: 'https://prod.toktaken.test/', deviceKey: 'tt_dev_prod_key_123456' },
+        paths
+      )
+
+      // Adding a named "staging" upstream automatically preserves legacy primary as "default".
+      const added = await upsertUpstreamConfig(
+        {
+          name: 'staging',
+          apiUrl: 'https://staging.toktaken.test/',
+          deviceKey: 'tt_dev_staging_key_987654',
+        },
+        paths
+      )
+      assert.equal(added.created, true)
+
+      const resolved = await loadReporterConfig({ paths, env: {} })
+      assert.equal(resolved.upstreams.length, 2)
+      assert.equal(resolved.upstreams[0]?.name, 'default')
+      assert.equal(resolved.upstreams[0]?.apiUrl, 'https://prod.toktaken.test')
+      assert.equal(resolved.upstreams[0]?.deviceKey, 'tt_dev_prod_key_123456')
+      assert.equal(resolved.upstreams[1]?.name, 'staging')
+      assert.equal(resolved.upstreams[1]?.apiUrl, 'https://staging.toktaken.test')
+      assert.equal(resolved.upstreams[1]?.deviceKey, 'tt_dev_staging_key_987654')
+
+      // TOKTAKEN_UPSTREAMS env overrides file upstreams cleanly.
+      const envConfig = await loadReporterConfig({
+        paths,
+        env: {
+          TOKTAKEN_UPSTREAMS: JSON.stringify([
+            { name: 'env-a', apiUrl: 'https://a.example', deviceKey: 'k_a' },
+            { name: 'env-b', apiUrl: 'https://b.example', deviceKey: 'k_b', enabled: false },
+          ]),
+        },
+      })
+      assert.equal(envConfig.sources.upstreams, 'env')
+      assert.deepEqual(
+        envConfig.upstreams.map((u) => ({ name: u.name, enabled: u.enabled })),
+        [
+          { name: 'env-a', enabled: true },
+          { name: 'env-b', enabled: false },
+        ]
+      )
+
+      // Fan-out test: prod succeeds on both turns while staging is down (503).
+      const spool = new DiskSpoolStore({
+        spoolDir: paths.spoolDir,
+        deadLetterDir: paths.deadLetterDir,
+      })
+      const logger = createReporterLogger({ logFile: paths.logFile })
+
+      let stagingDown = true
+      const calls: Array<{ url: string; auth: string | null; turnId: string }> = []
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const headers = new Headers(init?.headers)
+        const body = JSON.parse(String(init?.body)) as TelemetryTurnIngestInput
+        calls.push({ url, auth: headers.get('authorization'), turnId: body.turnId })
+
+        if (url.startsWith('https://staging.toktaken.test') && stagingDown) {
+          return new Response(
+            JSON.stringify({ error: { code: 'E_UPSTREAM_DOWN', message: 'maintenance' } }),
+            { status: 503 }
+          )
+        }
+
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: body.turnId,
+              sessionId: body.sessionId,
+              deviceId: 'dev_1',
+              acceptedRequests: body.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      const reporter = new TelemetryReporter({
+        config: resolved,
+        spool,
+        logger,
+        fetchImpl: mockFetch,
+      })
+
+      await reporter.enqueueTurns([
+        sampleTurn({ turnId: 'multi:t:1' }),
+        sampleTurn({ turnId: 'multi:t:2' }),
+      ])
+
+      const firstFlush = await reporter.flush()
+      assert.equal(firstFlush.sent, 2) // prod got BOTH turns despite staging outage!
+      assert.equal(firstFlush.deferred, 1) // staging tripped circuit breaker on turn 1
+      assert.equal(firstFlush.remaining, 2) // 2 spool entries remain pending for staging
+
+      const prodSummary1 = firstFlush.upstreams?.find((u) => u.name === 'default')
+      const stagingSummary1 = firstFlush.upstreams?.find((u) => u.name === 'staging')
+      assert.equal(prodSummary1?.sent, 2)
+      assert.equal(prodSummary1?.remaining, 0)
+      assert.equal(stagingSummary1?.deferred, 1)
+      assert.equal(stagingSummary1?.remaining, 2)
+
+      // Bring staging back online and flush again -> prod MUST NOT receive duplicates!
+      stagingDown = false
+      const secondFlush = await reporter.flush()
+      assert.equal(secondFlush.sent, 2)
+      assert.equal(secondFlush.deferred, 0)
+      assert.equal(secondFlush.remaining, 0)
+
+      const prodCalls = calls.filter((c) => c.url.startsWith('https://prod.toktaken.test'))
+      const stagingCalls = calls.filter((c) => c.url.startsWith('https://staging.toktaken.test'))
+      assert.deepEqual(
+        prodCalls.map((c) => ({ turnId: c.turnId, auth: c.auth })),
+        [
+          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_prod_key_123456' },
+          { turnId: 'multi:t:2', auth: 'Bearer tt_dev_prod_key_123456' },
+        ]
+      )
+      assert.deepEqual(
+        stagingCalls.map((c) => ({ turnId: c.turnId, auth: c.auth })),
+        [
+          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_staging_key_987654' }, // failed attempt
+          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_staging_key_987654' }, // recovered
+          { turnId: 'multi:t:2', auth: 'Bearer tt_dev_staging_key_987654' }, // recovered
+        ]
+      )
+
+      // reportTurnSync partial failure only spools the failed upstream.
+      calls.length = 0
+      stagingDown = true
+      const syncResult = await reporter.reportTurnSync(sampleTurn({ turnId: 'multi:sync:3' }))
+      assert.equal(syncResult.status, 'spooled')
+      assert.equal(await spool.count(), 1)
+      const pendingByUpstream = await spool.countPendingByUpstream(['default', 'staging'])
+      assert.deepEqual(pendingByUpstream, { default: 0, staging: 1 })
+
+      stagingDown = false
+      calls.length = 0
+      const recoverSync = await reporter.flush()
+      assert.equal(recoverSync.sent, 1)
+      assert.equal(recoverSync.remaining, 0)
+      assert.equal(calls.length, 1)
+      assert.match(calls[0]?.url ?? '', /^https:\/\/staging\.toktaken\.test/)
+
+      // Selective enqueue/flush to staging only, then disable & remove staging cleanly.
+      calls.length = 0
+      await reporter.enqueueTurns([sampleTurn({ turnId: 'multi:only-staging:4' })], {
+        targetUpstreams: ['staging'],
+      })
+      const stagingOnlyFlush = await reporter.flush({ upstream: 'staging' })
+      assert.equal(stagingOnlyFlush.sent, 1)
+      assert.equal(stagingOnlyFlush.remaining, 0)
+      assert.equal(calls.length, 1)
+      assert.match(calls[0]?.url ?? '', /^https:\/\/staging\.toktaken\.test/)
+
+      await updateUpstreamConfig('staging', { enabled: false }, paths)
+      const afterDisable = await loadReporterConfig({ paths, env: {} })
+      assert.equal(afterDisable.upstreams.find((u) => u.name === 'staging')?.enabled, false)
+
+      const removed = await removeUpstreamConfig('staging', paths)
+      assert.equal(removed.removed, true)
+      const afterRemove = await loadReporterConfig({ paths, env: {} })
+      assert.equal(afterRemove.upstreams.length, 1)
+      assert.equal(afterRemove.upstreams[0]?.name, 'default')
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

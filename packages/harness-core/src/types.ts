@@ -13,18 +13,43 @@ export interface ReporterPaths {
   logFile: string
 }
 
+export interface StoredUpstreamConfig {
+  /** Stable unique identifier (e.g. "default", "prod", "staging", "local") */
+  name: string
+  /** TokTaken API base URL */
+  apiUrl: string
+  /** Device ingestion key for this upstream */
+  deviceKey?: string
+  /** Whether reporting to this upstream is enabled (default: true) */
+  enabled?: boolean
+  /** Optional per-upstream HTTP timeout override in milliseconds */
+  timeoutMs?: number
+}
+
 export interface StoredReporterConfig {
   apiUrl?: string
   deviceKey?: string
+  upstreams?: StoredUpstreamConfig[]
   disabled?: boolean
   debug?: boolean
   timeoutMs?: number
   harnessOptions?: Record<string, Record<string, unknown>>
 }
 
+export interface ResolvedUpstreamConfig {
+  name: string
+  apiUrl: string
+  deviceKey: string | null
+  enabled: boolean
+  timeoutMs: number
+  source: 'env' | 'file' | 'default'
+  primary?: boolean
+}
+
 export interface ResolvedReporterConfig {
   apiUrl: string
   deviceKey: string | null
+  upstreams: ResolvedUpstreamConfig[]
   disabled: boolean
   debug: boolean
   timeoutMs: number
@@ -32,6 +57,7 @@ export interface ResolvedReporterConfig {
   sources: {
     apiUrl: 'env' | 'file' | 'default'
     deviceKey: 'env' | 'file' | 'none'
+    upstreams: 'env' | 'file' | 'default'
   }
 }
 
@@ -48,6 +74,15 @@ export interface HarnessCursorState {
   sessions: Record<string, SessionCursor>
 }
 
+export type SpoolDeliveryStatus = 'pending' | 'sent' | 'duplicate' | 'dropped'
+
+export interface SpoolTargetDelivery {
+  status: SpoolDeliveryStatus
+  attempts: number
+  lastAttemptAt?: string
+  lastError?: string
+}
+
 export interface SpoolEntry {
   id: string
   harness: HarnessId
@@ -55,7 +90,22 @@ export interface SpoolEntry {
   attempts: number
   lastAttemptAt?: string
   lastError?: string
+  /**
+   * Optional per-upstream delivery state map for multi-upstream fan-out.
+   * When omitted (legacy spool files), all enabled upstreams are treated as pending.
+   */
+  deliveries?: Record<string, SpoolTargetDelivery>
   payload: TelemetryTurnIngestInput
+}
+
+export interface UpstreamFlushSummary {
+  name: string
+  apiUrl: string
+  sent: number
+  duplicates: number
+  deferred: number
+  dropped: number
+  remaining: number
 }
 
 export interface FlushSummary {
@@ -64,6 +114,7 @@ export interface FlushSummary {
   deferred: number
   dropped: number
   remaining: number
+  upstreams?: UpstreamFlushSummary[]
 }
 
 export interface ReportTurnResult {

@@ -313,4 +313,230 @@ describe('toktaken CLI', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('supports multi-upstream CLI management, dual fan-out hook delivery, selective sync, and status --json', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-multi-upstream-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      // 1. Configure primary production upstream + add staging upstream.
+      assert.equal(
+        await runCli({
+          argv: ['config', 'set', '--api-url', 'https://prod.example.com', '--device-key', 'tt_dev_prod_key_111111'],
+          registry,
+          paths,
+          env,
+          stdout: () => {},
+        }),
+        0
+      )
+      let addOut = ''
+      assert.equal(
+        await runCli({
+          argv: [
+            'upstream',
+            'add',
+            'staging',
+            '--api-url',
+            'https://staging.example.com',
+            '--device-key',
+            'tt_dev_staging_key_222222',
+          ],
+          registry,
+          paths,
+          env,
+          stdout: (chunk) => {
+            addOut += chunk
+          },
+        }),
+        0
+      )
+      assert.match(addOut, /Added upstream "staging"/)
+
+      // 2. Verify `upstream list --json` lists both default (prod) and staging.
+      let listJsonOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['upstream', 'list', '--json'],
+          registry,
+          paths,
+          env,
+          stdout: (chunk) => {
+            listJsonOut += chunk
+          },
+        }),
+        0
+      )
+      const listed = JSON.parse(listJsonOut) as {
+        upstreams: Array<{ name: string; apiUrl: string; enabled: boolean }>
+      }
+      assert.deepEqual(
+        listed.upstreams.map((u) => ({ name: u.name, apiUrl: u.apiUrl, enabled: u.enabled })),
+        [
+          { name: 'default', apiUrl: 'https://prod.example.com', enabled: true },
+          { name: 'staging', apiUrl: 'https://staging.example.com', enabled: true },
+        ]
+      )
+
+      // 3. Prepare a synthetic Claude Code transcript and run `hook claude-code Stop --sync`.
+      const sessionId = '33333333-4444-5555-6666-777777777777'
+      const projectDir = path.join(tmpDir, '.claude', 'projects', '-tmp-multi-demo')
+      await mkdir(projectDir, { recursive: true })
+      const transcriptPath = path.join(projectDir, `${sessionId}.jsonl`)
+      await writeFile(
+        transcriptPath,
+        [
+          JSON.stringify({
+            type: 'user',
+            uuid: 'u-m-1',
+            sessionId,
+            timestamp: '2026-12-27T00:00:00.000Z',
+            cwd: '/tmp/multi-demo',
+            version: '2.1.358',
+            message: { role: 'user', content: 'hi' },
+          }),
+          JSON.stringify({
+            type: 'assistant',
+            uuid: 'a-m-1',
+            sessionId,
+            timestamp: '2026-12-27T00:00:03.000Z',
+            message: {
+              id: 'msg_m_1',
+              model: 'claude-opus-5-5',
+              stop_reason: 'end_turn',
+              usage: { input_tokens: 40, output_tokens: 60 },
+            },
+          }),
+        ].join('\n'),
+        'utf8'
+      )
+
+      const ingestCalls: Array<{ url: string; auth: string | null }> = []
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith('/api/v1/health')) {
+          return new Response(
+            JSON.stringify({ data: { service: 'toktaken-api', telemetryDriver: 'postgres' } }),
+            { status: 200 }
+          )
+        }
+        const headers = new Headers(init?.headers)
+        ingestCalls.push({ url, auth: headers.get('authorization') })
+        const body = JSON.parse(String(init?.body)) as { turnId: string; sessionId: string; requests: unknown[] }
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: body.turnId,
+              sessionId: body.sessionId,
+              deviceId: 'dev_multi',
+              acceptedRequests: body.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      let hookOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['hook', 'claude-code', 'Stop', '--sync'],
+          registry,
+          paths,
+          env: { ...env, TOKTAKEN_DISABLED: 'false' },
+          stdinText: JSON.stringify({
+            session_id: sessionId,
+            transcript_path: transcriptPath,
+            cwd: '/tmp/multi-demo',
+            hook_event_name: 'Stop',
+          }),
+          fetchImpl: mockFetch,
+          stdout: (chunk) => {
+            hookOut += chunk
+          },
+        }),
+        0
+      )
+      assert.deepEqual(JSON.parse(hookOut), {})
+      assert.equal(ingestCalls.length, 2)
+      assert.ok(
+        ingestCalls.some(
+          (c) =>
+            c.url === 'https://prod.example.com/api/v1/ingest/turns' &&
+            c.auth === 'Bearer tt_dev_prod_key_111111'
+        )
+      )
+      assert.ok(
+        ingestCalls.some(
+          (c) =>
+            c.url === 'https://staging.example.com/api/v1/ingest/turns' &&
+            c.auth === 'Bearer tt_dev_staging_key_222222'
+        )
+      )
+
+      // 4. Selective backfill to staging ONLY via `sync --upstream staging --include-reported`.
+      ingestCalls.length = 0
+      let syncOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['sync', 'claude-code', '--upstream', 'staging', '--include-reported'],
+          registry,
+          paths,
+          env,
+          fetchImpl: mockFetch,
+          stdout: (chunk) => {
+            syncOut += chunk
+          },
+        }),
+        0
+      )
+      assert.match(syncOut, /Flush result: sent=1/)
+      assert.equal(ingestCalls.length, 1)
+      assert.equal(ingestCalls[0]?.url, 'https://staging.example.com/api/v1/ingest/turns')
+
+      // 5. `status --json` reports health & spool per upstream.
+      let statusOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['status', '--json'],
+          registry,
+          paths,
+          env,
+          fetchImpl: mockFetch,
+          stdout: (chunk) => {
+            statusOut += chunk
+          },
+        }),
+        0
+      )
+      const statusJson = JSON.parse(statusOut) as {
+        upstreams: Array<{ name: string; health: { ok: boolean }; pendingSpool: number }>
+      }
+      assert.equal(statusJson.upstreams.length, 2)
+      assert.equal(statusJson.upstreams[0]?.health.ok, true)
+      assert.equal(statusJson.upstreams[1]?.health.ok, true)
+
+      // 6. Disable, re-enable, and remove staging.
+      assert.equal(
+        await runCli({ argv: ['upstream', 'disable', 'staging'], registry, paths, env, stdout: () => {} }),
+        0
+      )
+      assert.equal(
+        await runCli({ argv: ['upstream', 'enable', 'staging'], registry, paths, env, stdout: () => {} }),
+        0
+      )
+      assert.equal(
+        await runCli({ argv: ['upstream', 'remove', 'staging'], registry, paths, env, stdout: () => {} }),
+        0
+      )
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

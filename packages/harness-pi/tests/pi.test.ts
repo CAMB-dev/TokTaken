@@ -24,11 +24,22 @@ const noopLogger: ReporterLogger = {
 const dummyConfig: ResolvedReporterConfig = {
   apiUrl: 'http://127.0.0.1:3333',
   deviceKey: 'tt_dev_test',
+  upstreams: [
+    {
+      name: 'default',
+      apiUrl: 'http://127.0.0.1:3333',
+      deviceKey: 'tt_dev_test',
+      enabled: true,
+      timeoutMs: 3000,
+      source: 'default',
+      primary: true,
+    },
+  ],
   disabled: false,
   debug: false,
   timeoutMs: 3000,
   harnessOptions: {},
-  sources: { apiUrl: 'default', deviceKey: 'file' },
+  sources: { apiUrl: 'default', deviceKey: 'file', upstreams: 'default' },
 }
 
 describe('@toktaken/harness-pi', () => {
