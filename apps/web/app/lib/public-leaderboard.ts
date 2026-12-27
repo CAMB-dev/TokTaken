@@ -1,10 +1,19 @@
 import type {
-  PublicLeaderboardEntry,
   PublicLeaderboardRange,
   PublicLeaderboardSortBy,
 } from '@toktaken/shared'
 import { PUBLIC_LEADERBOARD_RANGES, PUBLIC_LEADERBOARD_SORT_BY } from '@toktaken/shared'
 import { formatCompactTokens, formatExactNumber, formatPercent } from '~/lib/telemetry-format'
+
+export const CONSOLE_LEADERBOARD_TABS = ['users', 'models', 'harnesses'] as const
+export type ConsoleLeaderboardTab = (typeof CONSOLE_LEADERBOARD_TABS)[number]
+
+export interface LeaderboardMetricReadable {
+  totalTokens: number
+  turnCount: number
+  reasoningTokens: number
+  cacheHitRate: number
+}
 
 export const PUBLIC_LEADERBOARD_RANGE_OPTIONS: ReadonlyArray<{
   value: PublicLeaderboardRange
@@ -29,6 +38,7 @@ export const PUBLIC_LEADERBOARD_SORT_OPTIONS: ReadonlyArray<{
 
 const VALID_RANGES = new Set<string>(PUBLIC_LEADERBOARD_RANGES)
 const VALID_SORTS = new Set<string>(PUBLIC_LEADERBOARD_SORT_BY)
+const VALID_CONSOLE_TABS = new Set<string>(CONSOLE_LEADERBOARD_TABS)
 
 export function parsePublicLeaderboardRange(raw: unknown): PublicLeaderboardRange {
   return typeof raw === 'string' && VALID_RANGES.has(raw)
@@ -42,8 +52,14 @@ export function parsePublicLeaderboardSortBy(raw: unknown): PublicLeaderboardSor
     : 'tokens'
 }
 
+export function parseConsoleLeaderboardTab(raw: unknown): ConsoleLeaderboardTab {
+  return typeof raw === 'string' && VALID_CONSOLE_TABS.has(raw)
+    ? (raw as ConsoleLeaderboardTab)
+    : 'users'
+}
+
 export function readLeaderboardMetricValue(
-  entry: PublicLeaderboardEntry,
+  entry: LeaderboardMetricReadable,
   sortBy: PublicLeaderboardSortBy
 ): number {
   switch (sortBy) {
@@ -60,7 +76,7 @@ export function readLeaderboardMetricValue(
 }
 
 export function formatLeaderboardMetricValue(
-  entry: PublicLeaderboardEntry,
+  entry: LeaderboardMetricReadable,
   sortBy: PublicLeaderboardSortBy
 ): string {
   switch (sortBy) {
@@ -78,4 +94,11 @@ export function formatLeaderboardMetricValue(
 
 export function leaderboardSortLabel(sortBy: PublicLeaderboardSortBy): string {
   return PUBLIC_LEADERBOARD_SORT_OPTIONS.find((opt) => opt.value === sortBy)?.label ?? '总 Token'
+}
+
+export function leaderboardRankBadgeClass(rank: number): string {
+  if (rank === 1) return 'bg-(--ds-tone-yellow) text-(--ds-on-tone-yellow) font-medium'
+  if (rank === 2) return 'bg-(--md-sys-color-surface-container-high) text-foreground font-medium'
+  if (rank === 3) return 'bg-(--ds-tone-orange) text-(--ds-on-tone-orange) font-medium'
+  return 'text-muted-foreground'
 }

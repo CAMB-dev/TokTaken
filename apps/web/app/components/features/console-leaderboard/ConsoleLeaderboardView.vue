@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { PublicLeaderboardRange, PublicLeaderboardSortBy } from '@toktaken/shared'
+import type { ConsoleLeaderboardTab } from '~/lib/public-leaderboard'
 import { computed } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { usePublicLeaderboardQuery } from '~/composables/queries/usePublicLeaderboardQuery'
 import { useSettingsDialog } from '~/composables/shared/useSettingsDialog'
 import {
+  parseConsoleLeaderboardTab,
   parsePublicLeaderboardRange,
   parsePublicLeaderboardSortBy,
   PUBLIC_LEADERBOARD_RANGE_OPTIONS,
@@ -27,6 +29,15 @@ const sortBy = computed<PublicLeaderboardSortBy>({
   set: (nextSort) => {
     router.replace({
       query: { ...route.query, sortBy: nextSort === 'tokens' ? undefined : nextSort },
+    })
+  },
+})
+
+const activeTab = computed<ConsoleLeaderboardTab>({
+  get: () => parseConsoleLeaderboardTab(route.query.tab),
+  set: (nextTab) => {
+    router.replace({
+      query: { ...route.query, tab: nextTab === 'users' ? undefined : nextTab },
     })
   },
 })
@@ -153,8 +164,14 @@ const viewerEntry = computed(() => {
 
       <ConsoleLeaderboardTableCard
         v-else
+        v-model:tab="activeTab"
         v-model:sort-by="sortBy"
+        :summary="leaderboard.summary"
         :entries="leaderboard.entries"
+        :model-rankings="leaderboard.modelRankings"
+        :harness-rankings="leaderboard.harnessRankings"
+        :model-time-series="leaderboard.modelTimeSeries"
+        :harness-time-series="leaderboard.harnessTimeSeries"
         :current-user-slug="currentUserSlug"
         :is-fetching="isFetching"
       />

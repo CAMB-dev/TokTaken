@@ -1,50 +1,109 @@
 <script setup lang="ts">
-import type { PublicLeaderboardEntry, PublicLeaderboardSortBy } from '@toktaken/shared'
-import { computed } from 'vue'
-import {
-  formatLeaderboardMetricValue,
-  leaderboardSortLabel,
-  PUBLIC_LEADERBOARD_SORT_OPTIONS,
-  readLeaderboardMetricValue,
-} from '~/lib/public-leaderboard'
-import { formatCompactTokens, formatExactNumber, formatPercent } from '~/lib/telemetry-format'
+import type {
+  PublicLeaderboardDimensionEntry,
+  PublicLeaderboardEntry,
+  PublicLeaderboardSortBy,
+  PublicLeaderboardStackedSeries,
+  PublicLeaderboardSummary,
+} from '@toktaken/shared'
+import type { ConsoleLeaderboardTab } from '~/lib/public-leaderboard'
+import { computed, nextTick, ref, watch } from 'vue'
+import { PUBLIC_LEADERBOARD_SORT_OPTIONS } from '~/lib/public-leaderboard'
+import { formatExactNumber } from '~/lib/telemetry-format'
 
+const activeTab = defineModel<ConsoleLeaderboardTab>('tab', { required: true })
 const sortBy = defineModel<PublicLeaderboardSortBy>('sortBy', { required: true })
 
 const props = defineProps<{
+  summary: PublicLeaderboardSummary
   entries: PublicLeaderboardEntry[]
+  modelRankings: PublicLeaderboardDimensionEntry[]
+  harnessRankings: PublicLeaderboardDimensionEntry[]
+  modelTimeSeries: PublicLeaderboardStackedSeries
+  harnessTimeSeries: PublicLeaderboardStackedSeries
   currentUserSlug?: string | null
   isFetching?: boolean
 }>()
 
-const maxMetricValue = computed(() =>
-  props.entries.reduce((max, item) => Math.max(max, readLeaderboardMetricValue(item, sortBy.value)), 0)
+const hoveredKey = ref<string | null>(null)
+
+watch(activeTab, () => {
+  hoveredKey.value = null
+})
+
+const tabs = computed<ReadonlyArray<{ key: ConsoleLeaderboardTab; label: string; countText: string }>>(() => [
+  {
+    key: 'users',
+    label: '用户排行',
+    countText: `${formatExactNumber(props.summary.activeDeveloperCount)} 人`,
+  },
+  {
+    key: 'models',
+    label: '模型排行',
+    countText: `${formatExactNumber(props.modelRankings.length)} 个模型`,
+  },
+  {
+    key: 'harnesses',
+    label: 'Harness 排行',
+    countText: `${formatExactNumber(props.harnessRankings.length)} 个工具`,
+  },
+])
+
+const activeDimension = computed<'model' | 'harness'>(() =>
+  activeTab.value === 'harnesses' ? 'harness' : 'model'
 )
 
-function barWidthPercent(entry: PublicLeaderboardEntry): string {
-  const val = readLeaderboardMetricValue(entry, sortBy.value)
-  if (val <= 0) return '0%'
-  if (sortBy.value === 'cacheHitRate') return `${Math.max(4, Math.min(100, val * 100))}%`
-  if (maxMetricValue.value <= 0) return '0%'
-  return `${Math.max(4, Math.min(100, (val / maxMetricValue.value) * 100))}%`
-}
+const activeDimensionEntries = computed(() =>
+  activeTab.value === 'harnesses' ? props.harnessRankings : props.modelRankings
+)
 
-function isViewer(slug: string): boolean {
-  return Boolean(props.currentUserSlug && props.currentUserSlug.toLowerCase() === slug.toLowerCase())
-}
+const activeStackedSeries = computed(() =>
+  activeTab.value === 'harnesses' ? props.harnessTimeSeries : props.modelTimeSeries
+)
 
-function rankBadgeClass(rank: number): string {
-  if (rank === 1) return 'bg-(--ds-tone-yellow) text-(--ds-on-tone-yellow) font-medium'
-  if (rank === 2) return 'bg-(--md-sys-color-surface-container-high) text-foreground font-medium'
-  if (rank === 3) return 'bg-(--ds-tone-orange) text-(--ds-on-tone-orange) font-medium'
-  return 'text-muted-foreground'
+function onTabKeydown(event: KeyboardEvent, index: number) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const step = event.key === 'ArrowLeft' ? -1 : 1
+  const next = tabs.value[(index + step + tabs.value.length) % tabs.value.length]
+  if (!next) return
+  activeTab.value = next.key
+  const list = (event.currentTarget as HTMLElement | null)?.parentElement
+  void nextTick(() => {
+    list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+  })
 }
 </script>
 
 <template>
-  <SectionPanel title="开发者排行" flush>
-    <template #actions>
-      <div class="flex flex-wrap items-center gap-2">
+  <section class="ds-card ds-mtc">
+    <div class="ds-mtc__head items-center border-b border-(--md-sys-color-outline-variant)/60">
+      <div class="ds-mtc__tabs" role="tablist" aria-label="排行榜维度切换">
+        <button
+          v-for="(tab, index) in tabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="ds-mtc__tab min-w-[128px] px-4 pt-4 pb-3.5"
+          :class="{ 'is-active': tab.key === activeTab }"
+          :aria-selected="tab.key === activeTab"
+          :tabindex="tab.key === activeTab ? 0 : -1"
+          @click="activeTab = tab.key"
+          @keydown="onTabKeydown($event, index)"
+        >
+          <span class="ds-mtc__label">{{ tab.label }}</span>
+          <span class="ds-micro ds-num mt-0.5 text-muted-foreground">{{ tab.countText }}</span>
+        </button>
+
+        <TabIndicator
+          :active-key="activeTab"
+          active-selector=".ds-mtc__tab.is-active"
+          item-selector=".ds-mtc__tab"
+          :inset="16"
+        />
+      </div>
+
+      <div class="ds-mtc__actions flex-wrap py-2.5">
         <div
           class="inline-flex flex-wrap items-center rounded-full bg-(--md-sys-color-surface-container-low) p-0.5"
           role="group"
@@ -78,104 +137,48 @@ function rankBadgeClass(rank: number): string {
           </button>
           <template #content>
             <p class="ds-micro leading-relaxed text-muted-foreground">
-              仅统计主动开启「公开个人主页」且当期有用量上报的账号，关闭公开后将立即移出；不展示费用、联系方式、设备或项目名。缓存命中率榜优先排布有效输入达 50K Token 以上的开发者。
+              仅统计主动开启「公开个人主页」且当期有用量上报的账号，关闭公开后将立即移出；不展示费用、联系方式、设备或项目名。缓存命中率榜优先排布有效输入达 50K Token 以上的对象。
             </p>
           </template>
         </InfoPopover>
       </div>
-    </template>
-
-    <div :class="isFetching ? 'opacity-75 transition-opacity duration-150' : 'transition-opacity duration-150'">
-      <table class="ds-table ds-table--dense w-full min-w-[820px]">
-        <thead>
-          <tr>
-            <th class="w-16 text-center">#</th>
-            <th>开发者</th>
-            <th class="is-num min-w-[210px]">{{ leaderboardSortLabel(sortBy) }}</th>
-            <th v-if="sortBy !== 'tokens'" class="is-num">总 Token</th>
-            <th v-if="sortBy !== 'turns'" class="is-num">对话轮次</th>
-            <th v-if="sortBy !== 'cacheHitRate'" class="is-num">缓存命中</th>
-            <th v-if="sortBy !== 'reasoningTokens'" class="is-num">思考占比</th>
-            <th>主力模型</th>
-            <th>主力工具</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in entries"
-            :key="row.personalSlug"
-            :class="[
-              'transition-colors hover:bg-(--md-sys-color-surface-container-low)',
-              isViewer(row.personalSlug) ? 'bg-(--md-sys-color-secondary-container)/25' : '',
-            ]"
-          >
-            <td class="text-center">
-              <span
-                :class="[
-                  'ds-num inline-flex size-7 items-center justify-center rounded-full text-[13px]',
-                  rankBadgeClass(row.rank),
-                ]"
-              >
-                {{ row.rank }}
-              </span>
-            </td>
-
-            <td>
-              <NuxtLink :to="`/u/${row.personalSlug}`" class="group flex min-w-0 items-center gap-3 py-1">
-                <EntityAvatar
-                  size="md"
-                  :name="row.displayName"
-                  :initials="row.initials"
-                  :src="row.avatarUrl"
-                />
-                <div class="flex min-w-0 items-center gap-1.5">
-                  <span class="ds-title-s truncate text-foreground group-hover:text-primary">
-                    {{ row.displayName }}
-                  </span>
-                  <span
-                    v-if="isViewer(row.personalSlug)"
-                    class="shrink-0 rounded-full bg-(--md-sys-color-secondary-container) px-1.5 py-0.5 text-[11px] font-medium text-(--md-sys-color-on-secondary-container)"
-                  >
-                    我
-                  </span>
-                </div>
-              </NuxtLink>
-            </td>
-
-            <td class="is-num">
-              <div class="flex items-center justify-end gap-3">
-                <div
-                  class="hidden h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-(--md-sys-color-primary-container)/70 sm:block"
-                  aria-hidden="true"
-                >
-                  <div class="h-full rounded-full bg-primary" :style="{ width: barWidthPercent(row) }" />
-                </div>
-                <div class="ds-num flex items-baseline gap-1.5">
-                  <span class="font-medium text-foreground">
-                    {{ formatLeaderboardMetricValue(row, sortBy) }}
-                  </span>
-                  <span v-if="sortBy === 'tokens'" class="ds-micro text-muted-foreground">
-                    {{ formatPercent(row.tokenShare) }}
-                  </span>
-                </div>
-              </div>
-            </td>
-
-            <td v-if="sortBy !== 'tokens'" class="is-num ds-num">{{ formatCompactTokens(row.totalTokens) }}</td>
-            <td v-if="sortBy !== 'turns'" class="is-num ds-num">{{ formatExactNumber(row.turnCount) }}</td>
-            <td v-if="sortBy !== 'cacheHitRate'" class="is-num ds-num">{{ formatPercent(row.cacheHitRate) }}</td>
-            <td v-if="sortBy !== 'reasoningTokens'" class="is-num ds-num">
-              {{ row.outputTokens > 0 ? formatPercent(row.reasoningShare) : '—' }}
-            </td>
-            <td class="max-w-[200px] truncate text-[13px] text-foreground" :title="row.topModel ?? undefined">
-              {{ row.topModel ?? '—' }}
-            </td>
-            <td class="max-w-[160px] truncate text-[13px] text-muted-foreground" :title="row.topHarness ?? undefined">
-              {{ row.topHarness ?? '—' }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
     </div>
-  </SectionPanel>
+
+    <div
+      role="tabpanel"
+      :class="isFetching ? 'opacity-75 transition-opacity duration-150' : 'transition-opacity duration-150'"
+    >
+      <template v-if="activeTab === 'users'">
+        <div class="overflow-x-auto">
+          <ConsoleLeaderboardUserTable
+            :entries="entries"
+            :sort-by="sortBy"
+            :current-user-slug="currentUserSlug"
+          />
+        </div>
+      </template>
+
+      <template v-else>
+        <ConsoleLeaderboardStackedBarChart
+          v-model:hovered-key="hoveredKey"
+          :data="activeStackedSeries"
+          :dimension="activeDimension"
+          :sort-by="sortBy"
+        />
+
+        <div v-if="activeDimensionEntries.length > 0" class="overflow-x-auto">
+          <ConsoleLeaderboardDimensionTable
+            v-model:hovered-key="hoveredKey"
+            :entries="activeDimensionEntries"
+            :series="activeStackedSeries.series"
+            :dimension="activeDimension"
+            :sort-by="sortBy"
+          />
+        </div>
+        <div v-else class="px-6 py-10 text-center">
+          <p class="ds-caption text-muted-foreground">当前周期暂无可展示的排行记录</p>
+        </div>
+      </template>
+    </div>
+  </section>
 </template>

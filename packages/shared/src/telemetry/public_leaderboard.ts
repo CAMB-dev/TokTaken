@@ -62,6 +62,59 @@ export interface PublicLeaderboardSummary {
   avgCacheHitRate: number
 }
 
+export type PublicLeaderboardStackedBucket = '1h' | '1d' | '1w'
+
+export interface PublicLeaderboardDimensionEntry {
+  /** 1-based standard competition rank (`1, 2, 2, 4`) */
+  rank: number
+  key: string
+  label: string
+  totalTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  turnCount: number
+  requestCount: number
+  cacheHitRate: number
+  reasoningShare: number
+  /** Share of total tokens across all active public usage in this dimension */
+  tokenShare: number
+  /** Distinct opted-in public developers who used this model or harness */
+  developerCount: number
+  /** Top paired harness for a model, or top paired model for a harness */
+  topCompanion: string | null
+}
+
+export interface PublicLeaderboardStackedSeriesItem {
+  key: string
+  label: string
+  isOther?: boolean
+  totalTokens: number
+}
+
+export interface PublicLeaderboardStackedSegment {
+  key: string
+  totalTokens: number
+  turnCount: number
+  reasoningTokens: number
+}
+
+export interface PublicLeaderboardStackedPoint {
+  /** Start of the bucket as ISO-8601 UTC string */
+  bucketStart: string
+  /** Local bucket key: `YYYY-MM-DD HH:00` for '1h', `YYYY-MM-DD` for '1d' or '1w' */
+  label: string
+  totalTokens: number
+  turnCount: number
+  reasoningTokens: number
+  segments: PublicLeaderboardStackedSegment[]
+}
+
+export interface PublicLeaderboardStackedSeries {
+  bucket: PublicLeaderboardStackedBucket
+  series: PublicLeaderboardStackedSeriesItem[]
+  points: PublicLeaderboardStackedPoint[]
+}
+
 /**
  * Response payload for `GET /api/v1/public/leaderboard`.
  */
@@ -73,4 +126,8 @@ export interface PublicLeaderboardResponse {
   timeRange: TelemetryTimeRange
   summary: PublicLeaderboardSummary
   entries: PublicLeaderboardEntry[]
+  modelRankings: PublicLeaderboardDimensionEntry[]
+  harnessRankings: PublicLeaderboardDimensionEntry[]
+  modelTimeSeries: PublicLeaderboardStackedSeries
+  harnessTimeSeries: PublicLeaderboardStackedSeries
 }

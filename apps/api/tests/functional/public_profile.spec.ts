@@ -195,6 +195,31 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     assert.equal(foundEntry?.totalTokens, 6000)
     assert.equal(foundEntry?.topModel, 'claude-sonnet-4-5')
     assert.equal(foundEntry?.topHarness, 'claude-code')
+
+    // Model & harness rankings + stacked time series include the opted-in public usage
+    const foundModel = boardWhilePublic.modelRankings.find(
+      (item) => item.key === 'claude-sonnet-4-5'
+    )
+    assert.isDefined(foundModel)
+    assert.isAtLeast(foundModel?.totalTokens ?? 0, 6000)
+    assert.isAtLeast(foundModel?.developerCount ?? 0, 1)
+    assert.equal(foundModel?.topCompanion, 'claude-code')
+
+    const foundHarness = boardWhilePublic.harnessRankings.find((item) => item.key === 'claude-code')
+    assert.isDefined(foundHarness)
+    assert.isAtLeast(foundHarness?.totalTokens ?? 0, 6000)
+    assert.isAtLeast(foundHarness?.developerCount ?? 0, 1)
+    assert.isString(foundHarness?.topCompanion)
+
+    assert.equal(boardWhilePublic.modelTimeSeries.bucket, '1d')
+    assert.equal(boardWhilePublic.modelTimeSeries.points.length, 30)
+    assert.isTrue(
+      boardWhilePublic.modelTimeSeries.series.some((s) => s.key === 'claude-sonnet-4-5')
+    )
+    assert.equal(boardWhilePublic.harnessTimeSeries.bucket, '1d')
+    assert.equal(boardWhilePublic.harnessTimeSeries.points.length, 30)
+    assert.isTrue(boardWhilePublic.harnessTimeSeries.series.some((s) => s.key === 'claude-code'))
+
     const boardSerialized = JSON.stringify(boardWhilePublic)
     assert.notInclude(boardSerialized, owner.email!)
     assert.notInclude(boardSerialized, legacySlug)
