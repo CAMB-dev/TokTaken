@@ -113,7 +113,7 @@ const rankingsTo = computed(() =>
         </span>
       </div>
 
-      <NuxtLink v-if="rankingsTo" :to="rankingsTo" class="ds-btn ds-btn--text ds-btn--sm">
+      <NuxtLink v-if="rankingsTo" :to="rankingsTo" class="ds-btn ds-btn--text ds-btn--sm -mr-3">
         <span>查看完整排行榜</span>
         <GoogleIcon name="chevron_right" :size="18" />
       </NuxtLink>

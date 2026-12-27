@@ -101,7 +101,7 @@ const rows = computed(() => buildOverviewRankingRows(props.items, props.totals, 
       <NuxtLink
         v-if="footerActionLabel && footerActionTo"
         :to="footerActionTo"
-        class="ds-btn ds-btn--text ds-btn--sm"
+        class="ds-btn ds-btn--text ds-btn--sm -mr-3"
       >
         <span>{{ footerActionLabel }}</span>
         <GoogleIcon name="chevron_right" :size="18" />

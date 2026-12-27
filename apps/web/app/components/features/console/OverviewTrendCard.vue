@@ -133,7 +133,7 @@ const tabs = computed<MetricTabItem[]>(() => {
           </span>
         </div>
       </div>
-      <NuxtLink :to="analyticsTo" class="ds-btn ds-btn--text ds-btn--sm">
+      <NuxtLink :to="analyticsTo" class="ds-btn ds-btn--text ds-btn--sm -mr-3">
         <span>查看 Token 统计</span>
         <GoogleIcon name="chevron_right" :size="18" />
       </NuxtLink>
