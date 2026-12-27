@@ -66,7 +66,7 @@ function isRowHighlighted(entryKey: string): boolean {
 </script>
 
 <template>
-  <table class="ds-table ds-table--dense w-full min-w-[820px]">
+  <table class="ds-table ds-table--dense w-full min-w-[820px] [&_thead_th]:border-b-0">
     <thead>
       <tr>
         <th class="w-16 text-center">#</th>
