@@ -1,8 +1,10 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
+import OrganizationLeaderboardService from '#services/organization_leaderboard_service'
 import TelemetryAnalyticsService from '#services/telemetry_analytics_service'
 import {
   organizationAnalyticsQueryValidator,
+  organizationLeaderboardQueryValidator,
   overviewQueryValidator,
   overviewTrendQueryValidator,
   personalAnalyticsQueryValidator,
@@ -12,7 +14,10 @@ import { organizationIdParamValidator } from '#validators/organization'
 
 @inject()
 export default class TelemetryAnalyticsController {
-  constructor(private readonly telemetryAnalyticsService: TelemetryAnalyticsService) {}
+  constructor(
+    private readonly telemetryAnalyticsService: TelemetryAnalyticsService,
+    private readonly organizationLeaderboardService: OrganizationLeaderboardService
+  ) {}
 
   async personalOverview({ auth, request, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
@@ -97,6 +102,19 @@ export default class TelemetryAnalyticsController {
     })
 
     const result = await this.telemetryAnalyticsService.getOrganizationRankings(user.id, id, query)
+    return serialize(result)
+  }
+
+  async organizationLeaderboard({ auth, params, request, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { id } = await request.validateUsing(organizationIdParamValidator, {
+      data: { id: params.id },
+    })
+    const query = await request.validateUsing(organizationLeaderboardQueryValidator, {
+      data: request.qs(),
+    })
+
+    const result = await this.organizationLeaderboardService.getLeaderboard(user.id, id, query)
     return serialize(result)
   }
 

@@ -1,5 +1,9 @@
 import vine from '@vinejs/vine'
-import { OVERVIEW_TREND_RANGES } from '@toktaken/shared'
+import {
+  ORGANIZATION_LEADERBOARD_RANGES,
+  ORGANIZATION_LEADERBOARD_SORT_BY,
+  OVERVIEW_TREND_RANGES,
+} from '@toktaken/shared'
 
 export const personalAnalyticsQueryValidator = vine.create({
   range: vine.enum(['24h', '7d', '30d'] as const).optional(),
@@ -32,4 +36,11 @@ export const personalModelsToolsQueryValidator = vine.create({
   tzOffsetMinutes: vine.number().min(-720).max(840).withoutDecimals().optional(),
   harness: vine.string().trim().minLength(1).maxLength(64).optional(),
   model: vine.string().trim().minLength(1).maxLength(128).optional(),
+})
+
+export const organizationLeaderboardQueryValidator = vine.create({
+  range: vine.enum(ORGANIZATION_LEADERBOARD_RANGES).optional(),
+  sortBy: vine.enum(ORGANIZATION_LEADERBOARD_SORT_BY).optional(),
+  tzOffsetMinutes: vine.number().min(-720).max(840).withoutDecimals().optional(),
+  limit: vine.number().min(1).max(200).withoutDecimals().optional(),
 })

@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import type { PublicLeaderboardSortBy, PublicLeaderboardStackedSeries } from '@toktaken/shared'
-import type { StackedScaleMode } from '~/lib/leaderboard-stacked-chart'
+import type {
+  StackedChartSeriesInput,
+  StackedLeaderboardSortBy,
+  StackedScaleMode,
+} from '~/lib/leaderboard-stacked-chart'
 import { useElementSize } from '@vueuse/core'
 import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import {
@@ -18,9 +21,9 @@ import {
 const hoveredKey = defineModel<string | null>('hoveredKey', { default: null })
 
 const props = defineProps<{
-  data: PublicLeaderboardStackedSeries
+  data: StackedChartSeriesInput
   dimension: 'model' | 'harness'
-  sortBy: PublicLeaderboardSortBy
+  sortBy: StackedLeaderboardSortBy
 }>()
 
 const hatchPatternId = `stacked-other-hatch-${useId()}`

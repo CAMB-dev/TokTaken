@@ -84,6 +84,13 @@ export function buildScopeAnalyticsPath(scope: AnalyticsScopeRef | null): string
   return '/analytics'
 }
 
+export function buildScopeOrgRankingsPath(scope: AnalyticsScopeRef | null): string | null {
+  if (scope?.type === 'organization') {
+    return `/org/${encodeURIComponent(scope.slug)}/rankings`
+  }
+  return null
+}
+
 export function isScopeOverviewRoute(path: string): boolean {
   if (path === '/') return true
   const orgMatch = ORG_PATH_PATTERN.exec(path)
@@ -94,6 +101,11 @@ export function isScopeAnalyticsRoute(path: string): boolean {
   if (path === '/analytics' || path.startsWith('/analytics/')) return true
   const orgMatch = ORG_PATH_PATTERN.exec(path)
   return Boolean(orgMatch?.[1] && (orgMatch[2] === 'analytics' || orgMatch[2]?.startsWith('analytics/')))
+}
+
+export function isScopeOrgRankingsRoute(path: string): boolean {
+  const orgMatch = ORG_PATH_PATTERN.exec(path)
+  return Boolean(orgMatch?.[1] && (orgMatch[2] === 'rankings' || orgMatch[2]?.startsWith('rankings/')))
 }
 
 export function resolveScopeSwitchTarget(
@@ -109,6 +121,16 @@ export function resolveScopeSwitchTarget(
     return {
       path: buildScopeAnalyticsPath(targetScope),
       query: nextQuery,
+    }
+  }
+
+  if (isScopeOrgRankingsRoute(currentPath) && targetScope.type === 'organization') {
+    const orgRankingsPath = buildScopeOrgRankingsPath(targetScope)
+    if (orgRankingsPath) {
+      return {
+        path: orgRankingsPath,
+        query: { ...currentQuery },
+      }
     }
   }
 

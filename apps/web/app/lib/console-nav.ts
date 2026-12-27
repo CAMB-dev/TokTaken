@@ -8,7 +8,7 @@ export interface ConsoleNavItem {
   /** 缺省表示模块尚未开放 */
   to?: string
   /** 仅在指定视图下显示于侧栏主导航；缺省为个人与组织视图共用 */
-  scope?: 'personal'
+  scope?: 'personal' | 'organization'
   /** 顶栏搜索的附加匹配词 */
   keywords?: string
 }
@@ -23,6 +23,15 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
     tone: 'purple',
     scope: 'personal',
     keywords: '模型 工具 harness 推理强度 模型速度 轮均耗时 缓存命中率 预估额度 models tools reasoning',
+  },
+  {
+    id: 'org-rankings',
+    label: '组织排行榜',
+    to: '/rankings',
+    icon: 'leaderboard',
+    tone: 'orange',
+    scope: 'organization',
+    keywords: '组织 排行榜 榜单 成员排行 模型排行 harness 排行 预估金额 排名 org rankings leaderboard',
   },
 ]
 

@@ -166,6 +166,12 @@ router
           ])
           .as('rankings.organization')
         router
+          .get('leaderboard/organizations/:id', [
+            controllers.TelemetryAnalytics,
+            'organizationLeaderboard',
+          ])
+          .as('leaderboard.organization')
+        router
           .get('heatmap/personal', [controllers.TelemetryAnalytics, 'personalHeatmap'])
           .as('heatmap.personal')
         router

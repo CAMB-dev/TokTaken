@@ -1,5 +1,6 @@
 import type {
   OrganizationAnalyticsQueryParams,
+  OrganizationLeaderboardQueryParams,
   OverviewHeatmapQueryParams,
   OverviewQueryParams,
   OverviewRankingsQueryParams,
@@ -35,6 +36,8 @@ export const queryKeys = {
       [...queryKeys.analytics.all, 'rankings', 'personal', params] as const,
     organizationRankings: (organizationId: number, params: OverviewRankingsQueryParams) =>
       [...queryKeys.analytics.all, 'rankings', 'organization', organizationId, params] as const,
+    organizationLeaderboard: (organizationId: number, params: OrganizationLeaderboardQueryParams) =>
+      [...queryKeys.analytics.all, 'leaderboard', 'organization', organizationId, params] as const,
     personalHeatmap: (params: OverviewHeatmapQueryParams) =>
       [...queryKeys.analytics.all, 'heatmap', 'personal', params] as const,
     organizationHeatmap: (organizationId: number, params: OverviewHeatmapQueryParams) =>

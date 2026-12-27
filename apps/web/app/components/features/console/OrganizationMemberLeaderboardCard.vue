@@ -35,8 +35,8 @@ const rows = computed(() =>
   )
 )
 
-const analyticsTo = computed(() =>
-  props.organizationSlug ? `/org/${props.organizationSlug}/analytics` : undefined
+const rankingsTo = computed(() =>
+  props.organizationSlug ? `/org/${props.organizationSlug}/rankings` : undefined
 )
 </script>
 
@@ -113,8 +113,8 @@ const analyticsTo = computed(() =>
         </span>
       </div>
 
-      <NuxtLink v-if="analyticsTo" :to="analyticsTo" class="ds-btn ds-btn--text ds-btn--sm">
-        <span>查看 Token 统计</span>
+      <NuxtLink v-if="rankingsTo" :to="rankingsTo" class="ds-btn ds-btn--text ds-btn--sm">
+        <span>查看完整排行榜</span>
         <GoogleIcon name="chevron_right" :size="18" />
       </NuxtLink>
     </footer>

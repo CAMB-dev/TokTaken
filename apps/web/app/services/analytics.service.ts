@@ -2,6 +2,8 @@ import type {
   ApiSuccessResponse,
   OrganizationAnalyticsDashboardResponse,
   OrganizationAnalyticsQueryParams,
+  OrganizationLeaderboardQueryParams,
+  OrganizationLeaderboardResponse,
   OrganizationOverviewDashboardResponse,
   OverviewHeatmapQueryParams,
   OverviewHeatmapResponse,
@@ -136,6 +138,28 @@ export const analyticsService = {
 
     const response = await client<ApiSuccessResponse<OverviewRankingsResponse>>(
       `/api/v1/analytics/rankings/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationLeaderboard(
+    organizationId: number,
+    params: OrganizationLeaderboardQueryParams
+  ): Promise<OrganizationLeaderboardResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.range) query.range = params.range
+    if (params.sortBy) query.sortBy = params.sortBy
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+    if (params.limit !== undefined) {
+      query.limit = params.limit
+    }
+
+    const response = await client<ApiSuccessResponse<OrganizationLeaderboardResponse>>(
+      `/api/v1/analytics/leaderboard/organizations/${organizationId}`,
       { query }
     )
     return response.data

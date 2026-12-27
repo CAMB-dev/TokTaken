@@ -260,6 +260,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"rankings"],[0,"organizations"],[1,"id"]],
     types: placeholder as Registry['analytics.rankings.organization']['types'],
   },
+  'analytics.leaderboard.organization': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/analytics/leaderboard/organizations/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"leaderboard"],[0,"organizations"],[1,"id"]],
+    types: placeholder as Registry['analytics.leaderboard.organization']['types'],
+  },
   'analytics.heatmap.personal': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/analytics/heatmap/personal',

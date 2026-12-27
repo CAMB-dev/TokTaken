@@ -554,6 +554,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationRankings']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.leaderboard.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/leaderboard/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').organizationLeaderboardQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationLeaderboard']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationLeaderboard']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationLeaderboard']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'analytics.heatmap.personal': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/analytics/heatmap/personal'

@@ -1,9 +1,7 @@
 import type {
+  OrganizationLeaderboardSortBy,
   PublicLeaderboardSortBy,
   PublicLeaderboardStackedBucket,
-  PublicLeaderboardStackedPoint,
-  PublicLeaderboardStackedSegment,
-  PublicLeaderboardStackedSeries,
   PublicLeaderboardStackedSeriesItem,
 } from '@toktaken/shared'
 import type { ChartXTick, ChartYTick } from '~/lib/overview-charts'
@@ -13,7 +11,34 @@ import {
   formatCompactTokens,
   formatExactNumber,
   formatPercent,
+  formatUsd,
 } from '~/lib/telemetry-format'
+
+export type StackedLeaderboardSortBy = PublicLeaderboardSortBy | OrganizationLeaderboardSortBy
+
+export interface StackedChartSegmentInput {
+  key: string
+  totalTokens: number
+  estimatedCostUsd?: number
+  turnCount: number
+  reasoningTokens: number
+}
+
+export interface StackedChartPointInput {
+  bucketStart: string
+  label: string
+  totalTokens: number
+  estimatedCostUsd?: number
+  turnCount: number
+  reasoningTokens: number
+  segments: StackedChartSegmentInput[]
+}
+
+export interface StackedChartSeriesInput {
+  bucket: PublicLeaderboardStackedBucket
+  series: PublicLeaderboardStackedSeriesItem[]
+  points: StackedChartPointInput[]
+}
 
 export type StackedScaleMode = 'linear' | 'log'
 
@@ -67,7 +92,7 @@ export interface StackedBarColumn {
   topY: number
   totalHeight: number
   totalValue: number
-  point: PublicLeaderboardStackedPoint
+  point: StackedChartPointInput
   segments: StackedBarSegmentRect[]
 }
 
@@ -108,17 +133,28 @@ export function buildSeriesVisualMap(
 }
 
 export function readStackedSegmentValue(
-  item: Pick<PublicLeaderboardStackedSegment, 'totalTokens' | 'turnCount' | 'reasoningTokens'>,
-  sortBy: PublicLeaderboardSortBy
+  item: Pick<StackedChartSegmentInput, 'totalTokens' | 'estimatedCostUsd' | 'turnCount' | 'reasoningTokens'>,
+  sortBy: StackedLeaderboardSortBy
 ): number {
+  if (sortBy === 'cost') return Math.max(0, item.estimatedCostUsd ?? 0)
   if (sortBy === 'turns') return Math.max(0, item.turnCount)
   if (sortBy === 'reasoningTokens') return Math.max(0, item.reasoningTokens)
   return Math.max(0, item.totalTokens)
 }
 
-export function formatStackedMetricValue(value: number, sortBy: PublicLeaderboardSortBy): string {
+export function formatStackedMetricValue(value: number, sortBy: StackedLeaderboardSortBy): string {
+  if (sortBy === 'cost') return formatUsd(value)
   if (sortBy === 'turns') return `${formatExactNumber(value)} 轮`
   return formatCompactTokens(value)
+}
+
+function formatStackedAxisTick(value: number, sortBy: StackedLeaderboardSortBy): string {
+  if (sortBy !== 'cost') return formatAxisCount(value)
+  const safe = Number.isFinite(value) ? Math.max(0, value) : 0
+  if (safe === 0) return '$0'
+  if (safe < 1) return `$${Number(safe.toFixed(2))}`
+  if (safe < 100) return `$${Number(safe.toFixed(1))}`
+  return `$${formatAxisCount(safe)}`
 }
 
 export function formatStackedAxisLabel(
@@ -148,10 +184,11 @@ export function formatStackedTooltipHeading(
 export function stackedChartCaption(
   dimension: 'model' | 'harness',
   bucket: PublicLeaderboardStackedBucket,
-  sortBy: PublicLeaderboardSortBy
+  sortBy: StackedLeaderboardSortBy
 ): string {
   const entity = dimension === 'model' ? '模型' : 'Harness '
   const period = bucket === '1h' ? '按小时' : bucket === '1w' ? '按周' : '按天'
+  if (sortBy === 'cost') return `${entity}预估金额分布（${period}）`
   if (sortBy === 'turns') return `${entity}对话轮次分布（${period}）`
   if (sortBy === 'reasoningTokens') return `${entity}思考 Token 分布（${period}）`
   if (sortBy === 'cacheHitRate') {
@@ -213,9 +250,31 @@ function buildEvenTickIndices(length: number, plotWidth: number): number[] {
 function buildLogYAxis(
   totals: readonly number[],
   baseline: number,
-  plotHeight: number
+  plotHeight: number,
+  sortBy: StackedLeaderboardSortBy
 ): { logTop: number; yTicks: ChartYTick[] } {
   const peak = totals.length ? Math.max(...totals) : 0
+  if (sortBy === 'cost') {
+    const scale = 100
+    const scaledPeak = peak * scale
+    const maxExp = Math.max(1, Math.ceil(Math.log10(Math.max(10, scaledPeak))))
+    const logTop = Math.log10(10 ** maxExp + 1)
+    const expStep = maxExp <= 4 ? 1 : 2
+    const tickValues = [0]
+    for (let exp = maxExp; exp >= 1; exp -= expStep) {
+      tickValues.push(10 ** exp / scale)
+    }
+    tickValues.sort((a, b) => a - b)
+    const yTicks: ChartYTick[] = tickValues.map((val) => {
+      const ratio = val <= 0 ? 0 : Math.log10(val * scale + 1) / logTop
+      return {
+        y: baseline - ratio * plotHeight,
+        label: formatStackedAxisTick(val, sortBy),
+      }
+    })
+    return { logTop, yTicks }
+  }
+
   const maxExp = Math.max(1, Math.ceil(Math.log10(Math.max(10, peak))))
   const logTop = Math.log10(10 ** maxExp + 1)
   const expStep = maxExp <= 4 ? 1 : maxExp <= 8 ? 2 : 3
@@ -230,7 +289,7 @@ function buildLogYAxis(
     const ratio = val <= 0 ? 0 : Math.log10(val + 1) / logTop
     return {
       y: baseline - ratio * plotHeight,
-      label: formatAxisCount(val),
+      label: formatStackedAxisTick(val, sortBy),
     }
   })
 
@@ -238,8 +297,8 @@ function buildLogYAxis(
 }
 
 export function buildStackedBarsGeometry(options: {
-  data: PublicLeaderboardStackedSeries
-  sortBy: PublicLeaderboardSortBy
+  data: StackedChartSeriesInput
+  sortBy: StackedLeaderboardSortBy
   scaleMode: StackedScaleMode
   width: number
   height: number
@@ -262,15 +321,19 @@ export function buildStackedBarsGeometry(options: {
   let computeBarHeight: (total: number) => number
 
   if (scaleMode === 'log') {
-    const logAxis = buildLogYAxis(totals, baseline, plotHeight)
+    const logAxis = buildLogYAxis(totals, baseline, plotHeight, sortBy)
+    const logScale = sortBy === 'cost' ? 100 : 1
     yTicks = logAxis.yTicks
     computeBarHeight = (total) =>
-      total > 0 ? Math.max(2, (Math.log10(total + 1) / logAxis.logTop) * plotHeight) : 0
+      total > 0 ? Math.max(2, (Math.log10(total * logScale + 1) / logAxis.logTop) * plotHeight) : 0
   } else {
-    const linearAxis = computeNiceYAxis(totals, { kind: 'bar', minYAxisMax: 4 })
+    const linearAxis = computeNiceYAxis(totals, {
+      kind: 'bar',
+      minYAxisMax: sortBy === 'cost' ? 0.04 : 4,
+    })
     yTicks = linearAxis.ticks.map((val) => ({
       y: baseline - (val / linearAxis.top) * plotHeight,
-      label: formatAxisCount(val),
+      label: formatStackedAxisTick(val, sortBy),
     }))
     computeBarHeight = (total) =>
       total > 0 ? Math.max(2, (total / linearAxis.top) * plotHeight) : 0
@@ -357,7 +420,7 @@ export function buildStackedBarsGeometry(options: {
 
 export function buildStackedTooltipRows(
   column: StackedBarColumn,
-  sortBy: PublicLeaderboardSortBy
+  sortBy: StackedLeaderboardSortBy
 ): StackedTooltipSegmentRow[] {
   return [...column.segments]
     .sort((a, b) => {
