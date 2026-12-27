@@ -857,3 +857,161 @@ html.ds,
   }
 }
 
+/* M3 开关（用于公开个人主页设置等单布尔开关） */
+.ds-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 2px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 2px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface-container-highest);
+  cursor: pointer;
+  transition:
+    background-color var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard),
+    border-color var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard);
+}
+
+.ds-switch:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.ds-switch:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ds-switch[aria-checked='true'] {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+}
+
+.ds-switch__thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 3px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-outline);
+  color: transparent;
+  transition:
+    transform var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard),
+    width var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard),
+    height var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard),
+    background-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+}
+
+.ds-switch[aria-checked='true'] .ds-switch__thumb {
+  width: 24px;
+  height: 24px;
+  margin-left: 0;
+  transform: translateX(20px);
+  background: var(--md-sys-color-on-primary);
+  color: var(--md-sys-color-primary);
+}
+
+/* 公开个人主页 Hero：M3 Expressive 十瓣波浪圆头像遮罩与两侧色彩图标徽章 */
+.ds-avatar-scallop {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M42.8 4.4Q50.0 -3.0 57.2 4.4Q62.2 12.5 71.0 8.8Q81.2 7.1 82.7 17.3Q81.9 26.8 91.2 29.0Q100.4 33.6 95.6 42.8Q89.4 50.0 95.6 57.2Q100.4 66.4 91.2 71.0Q81.9 73.2 82.7 82.7Q81.2 92.9 71.0 91.2Q62.2 87.5 57.2 95.6Q50.0 103.0 42.8 95.6Q37.8 87.5 29.0 91.2Q18.8 92.9 17.3 82.7Q18.1 73.2 8.8 71.0Q-0.4 66.4 4.4 57.2Q10.6 50.0 4.4 42.8Q-0.4 33.6 8.8 29.0Q18.1 26.8 17.3 17.3Q18.8 7.1 29.0 8.8Q37.8 12.5 42.8 4.4Z' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M42.8 4.4Q50.0 -3.0 57.2 4.4Q62.2 12.5 71.0 8.8Q81.2 7.1 82.7 17.3Q81.9 26.8 91.2 29.0Q100.4 33.6 95.6 42.8Q89.4 50.0 95.6 57.2Q100.4 66.4 91.2 71.0Q81.9 73.2 82.7 82.7Q81.2 92.9 71.0 91.2Q62.2 87.5 57.2 95.6Q50.0 103.0 42.8 95.6Q37.8 87.5 29.0 91.2Q18.8 92.9 17.3 82.7Q18.1 73.2 8.8 71.0Q-0.4 66.4 4.4 57.2Q10.6 50.0 4.4 42.8Q-0.4 33.6 8.8 29.0Q18.1 26.8 17.3 17.3Q18.8 7.1 29.0 8.8Q37.8 12.5 42.8 4.4Z' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.ds-public-motif {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard);
+}
+
+.ds-public-motif:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.ds-public-motif--blue {
+  width: 50px;
+  height: 30px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ds-series-1-mid) 88%, var(--md-sys-color-primary)),
+    var(--md-sys-color-primary)
+  );
+  color: var(--md-sys-color-on-primary);
+}
+
+.ds-public-motif--green {
+  width: 36px;
+  height: 36px;
+  border-radius: 50% 50% 50% 12%;
+  transform: rotate(-45deg);
+  background: linear-gradient(
+    135deg,
+    var(--ds-tone-green),
+    var(--ds-series-6)
+  );
+  color: var(--md-sys-color-on-tertiary);
+}
+
+.ds-public-motif--green > * {
+  transform: rotate(45deg);
+}
+
+.ds-public-motif--green:hover {
+  transform: rotate(-45deg) translateY(-2px) scale(1.04);
+}
+
+.ds-public-motif--purple {
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+  transform: rotate(-12deg);
+  background: linear-gradient(
+    135deg,
+    var(--ds-tone-purple),
+    var(--ds-series-7)
+  );
+  color: var(--md-sys-color-on-primary);
+}
+
+.ds-public-motif--purple > * {
+  transform: rotate(12deg);
+}
+
+.ds-public-motif--purple:hover {
+  transform: rotate(-12deg) translateY(-2px) scale(1.04);
+}
+
+.ds-public-motif--pink {
+  width: 44px;
+  height: 34px;
+  border-radius: 12px 12px 16px 16px;
+  background: linear-gradient(
+    135deg,
+    var(--ds-series-5),
+    var(--ds-series-8)
+  );
+  color: var(--md-sys-color-on-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-switch,
+  .ds-switch__thumb,
+  .ds-public-motif {
+    transition: none;
+  }
+  .ds-public-motif:hover {
+    transform: none;
+  }
+}
+
+

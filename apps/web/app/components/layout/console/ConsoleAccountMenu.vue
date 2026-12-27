@@ -8,11 +8,13 @@ import {
 } from '~/components/ui/dropdown-menu'
 import { useLogoutMutation } from '~/composables/mutations/useLogoutMutation'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
+import { usePublicProfileDialog } from '~/composables/shared/usePublicProfileDialog'
 import { useSecurityDialog } from '~/composables/shared/useSecurityDialog'
 
 const { user } = useAuthSessionQuery()
 const { mutate: logout, isPending: isLoggingOut } = useLogoutMutation()
 const { openSecurityDialog } = useSecurityDialog()
+const { openPublicProfileDialog } = usePublicProfileDialog()
 
 const displayName = computed(() => user.value?.displayName ?? 'TokTaken 用户')
 const contact = computed(() => user.value?.email ?? user.value?.phoneNumber ?? null)
@@ -44,6 +46,21 @@ const contact = computed(() => user.value?.email ?? user.value?.phoneNumber ?? n
       </div>
 
       <div class="ds-account-menu__list">
+        <DropdownMenuItem as-child @select="openPublicProfileDialog()">
+          <button type="button" class="ds-account-menu__item">
+            <span class="ds-account-menu__icon">
+              <GoogleIcon name="public" :size="20" />
+            </span>
+            <span class="ds-account-menu__label ds-label-l truncate">公开个人主页</span>
+            <StatusBadge
+              v-if="user?.isPublic"
+              tone="success"
+              label="已公开"
+              class="shrink-0"
+            />
+            <GoogleIcon name="chevron_right" :size="18" class="ds-account-menu__chevron" />
+          </button>
+        </DropdownMenuItem>
         <DropdownMenuItem as-child @select="openSecurityDialog()">
           <button type="button" class="ds-account-menu__item">
             <span class="ds-account-menu__icon">

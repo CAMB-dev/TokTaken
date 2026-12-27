@@ -15,7 +15,14 @@ export interface ApiDefinition {
     }
   }
   account: {
-    profile: typeof routes['account.profile']
+    profile: typeof routes['account.profile'] & {
+      visibility: typeof routes['account.profile.visibility']
+    }
+  }
+  public: {
+    profiles: {
+      show: typeof routes['public.profiles.show']
+    }
   }
   deviceAuth: {
     sessions: {

@@ -99,6 +99,32 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['show']>>>
     }
   }
+  'account.profile.visibility': {
+    methods: ["PATCH"]
+    pattern: '/api/v1/account/profile/visibility'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/public_profile').updateProfileVisibilityValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/public_profile').updateProfileVisibilityValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['updateVisibility']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['updateVisibility']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/profile_controller').default['updateVisibility']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'public.profiles.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/public/profiles/:slug'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { slug: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/public_profile').publicProfileQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_profiles_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'deviceAuth.sessions.store': {
     methods: ["POST"]
     pattern: '/api/v1/device-auth/sessions'

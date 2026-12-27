@@ -11,6 +11,8 @@ export type ScannedRoutes = {
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'auth.oauth.callback': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'account.profile.visibility': { paramsTuple?: []; params?: {} }
+    'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.store': { paramsTuple?: []; params?: {} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'deviceAuth.sessions.approve': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
@@ -55,6 +57,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
@@ -82,6 +85,7 @@ export type ScannedRoutes = {
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
     'account.profile': { paramsTuple?: []; params?: {} }
+    'public.profiles.show': { paramsTuple: [ParamValue]; params: {'slug': ParamValue} }
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
@@ -121,6 +125,7 @@ export type ScannedRoutes = {
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
   }
   PATCH: {
+    'account.profile.visibility': { paramsTuple?: []; params?: {} }
     'devices.update': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.members.updateRole': { paramsTuple: [ParamValue,ParamValue]; params: {'id': ParamValue,'userId': ParamValue} }
   }

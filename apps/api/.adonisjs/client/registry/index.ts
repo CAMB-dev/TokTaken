@@ -50,6 +50,18 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"]],
     types: placeholder as Registry['account.profile']['types'],
   },
+  'account.profile.visibility': {
+    methods: ["PATCH"],
+    pattern: '/api/v1/account/profile/visibility',
+    tokens: [[0,"api"],[0,"v1"],[0,"account"],[0,"profile"],[0,"visibility"]],
+    types: placeholder as Registry['account.profile.visibility']['types'],
+  },
+  'public.profiles.show': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/public/profiles/:slug',
+    tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"profiles"],[1,"slug"]],
+    types: placeholder as Registry['public.profiles.show']['types'],
+  },
   'deviceAuth.sessions.store': {
     methods: ["POST"],
     pattern: '/api/v1/device-auth/sessions',

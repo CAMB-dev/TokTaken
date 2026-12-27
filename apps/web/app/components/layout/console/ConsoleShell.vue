@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useTemplateRef, watch } from 'vue'
+import { usePublicProfileDialog } from '~/composables/shared/usePublicProfileDialog'
 import { useSecurityDialog } from '~/composables/shared/useSecurityDialog'
 
 const route = useRoute()
 const pageRef = useTemplateRef<HTMLElement>('page')
 const { isOpen: securityDialogOpen } = useSecurityDialog()
+const { isOpen: publicProfileDialogOpen } = usePublicProfileDialog()
 
 // 只有内容区滚动，切换页面时需要自己回到顶部
 watch(
@@ -25,5 +27,6 @@ watch(
       </main>
     </div>
     <SecurityDialog v-model:open="securityDialogOpen" />
+    <PublicProfileShareDialog v-model:open="publicProfileDialogOpen" />
   </div>
 </template>

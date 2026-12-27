@@ -6,6 +6,8 @@ import type {
   OAuthCallbackRequest,
   OAuthCallbackResponse,
   OAuthProviderName,
+  UpdateProfileVisibilityRequest,
+  UpdateProfileVisibilityResponse,
 } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
 
@@ -63,6 +65,20 @@ export const authService = {
     const response = await client<ApiSuccessResponse<AuthLogoutResponse>>('/api/v1/auth/logout', {
       method: 'POST',
     })
+    return response.data
+  },
+
+  async updateProfileVisibility(
+    payload: UpdateProfileVisibilityRequest
+  ): Promise<UpdateProfileVisibilityResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<UpdateProfileVisibilityResponse>>(
+      '/api/v1/account/profile/visibility',
+      {
+        method: 'PATCH',
+        body: payload,
+      }
+    )
     return response.data
   },
 

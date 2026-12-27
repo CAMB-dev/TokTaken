@@ -21,6 +21,27 @@ export default class UserRepository {
       .first()
   }
 
+  async findPublicBySlug(slug: string): Promise<User | null> {
+    const normalized = slug.trim().toLowerCase()
+    if (!normalized) return null
+
+    return User.query().where('personalSlug', normalized).where('isPublic', true).first()
+  }
+
+  async updateVisibility(userId: number, isPublic: boolean): Promise<User> {
+    return db.transaction(async (trx) => {
+      const user = await User.findOrFail(userId, { client: trx })
+      user.isPublic = isPublic
+
+      if (!user.personalSlug) {
+        user.personalSlug = await this.generateUniquePersonalSlugFromUser(user, trx)
+      }
+
+      await user.useTransaction(trx).save()
+      return user
+    })
+  }
+
   async findIdentity(
     provider: OAuthProviderName,
     providerAccountId: string
@@ -191,6 +212,27 @@ export default class UserRepository {
 
     const base = normalizedBase.length >= 2 ? normalizedBase : 'user'
 
+    const existing = await User.query({ client: trx }).where('personalSlug', base).first()
+    if (!existing) {
+      return base
+    }
+
+    const suffix = randomBytes(3).toString('hex')
+    return `${base.slice(0, 56)}-${suffix}`
+  }
+
+  private async generateUniquePersonalSlugFromUser(
+    user: User,
+    trx: TransactionClientContract
+  ): Promise<string> {
+    const rawCandidate = user.email?.split('@')[0] || user.displayName || `user-${user.id}`
+    const normalizedBase = rawCandidate
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48)
+
+    const base = normalizedBase.length >= 2 ? normalizedBase : `user-${user.id}`
     const existing = await User.query({ client: trx }).where('personalSlug', base).first()
     if (!existing) {
       return base

@@ -201,7 +201,7 @@ export class UserIdentitySchema extends BaseModel {
 }
 
 export class UserSchema extends BaseModel {
-  static $columns = ['avatarUrl', 'createdAt', 'displayName', 'email', 'id', 'personalSlug', 'phoneNumber', 'updatedAt'] as const
+  static $columns = ['avatarUrl', 'createdAt', 'displayName', 'email', 'id', 'isPublic', 'personalSlug', 'phoneNumber', 'updatedAt'] as const
   $columns = UserSchema.$columns
   @column()
   declare avatarUrl: string | null
@@ -213,6 +213,8 @@ export class UserSchema extends BaseModel {
   declare email: string | null
   @column({ isPrimary: true })
   declare id: number
+  @column()
+  declare isPublic: boolean
   @column()
   declare personalSlug: string | null
   @column()

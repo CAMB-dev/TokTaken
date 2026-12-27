@@ -34,11 +34,21 @@ export interface AuthUserProfile {
   phoneNumber: string | null
   avatarUrl: string | null
   personalSlug: string | null
+  isPublic: boolean
   initials: string
   identities: LinkedIdentitySummary[]
   activeScope: AnalyticsScopeRef
   availableScopes: AnalyticsScopeRef[]
   createdAt: string
+}
+
+export interface UpdateProfileVisibilityRequest {
+  isPublic: boolean
+}
+
+export interface UpdateProfileVisibilityResponse {
+  isPublic: boolean
+  personalSlug: string | null
 }
 
 export interface AuthSessionResponse {

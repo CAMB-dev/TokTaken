@@ -6,6 +6,7 @@ import type {
   OverviewTrendQueryParams,
   PersonalAnalyticsQueryParams,
   PersonalModelsToolsQueryParams,
+  PublicProfileQueryParams,
   TelemetrySummaryQuery,
   TelemetryTimeSeriesQuery,
 } from '@toktaken/shared'
@@ -65,6 +66,11 @@ export const queryKeys = {
   invitations: {
     all: ['invitations'] as const,
     preview: (token: string) => [...queryKeys.invitations.all, 'preview', token] as const,
+  },
+  publicProfile: {
+    all: ['public-profile'] as const,
+    detail: (slug: string, params: PublicProfileQueryParams) =>
+      [...queryKeys.publicProfile.all, slug, params] as const,
   },
   telemetry: {
     all: ['telemetry'] as const,

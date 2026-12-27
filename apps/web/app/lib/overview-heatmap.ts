@@ -1,6 +1,14 @@
-import type { OverviewHeatmapDay } from '@toktaken/shared'
 import type { OverviewChartTooltipRow } from '~/lib/overview-charts'
 import { formatCompactTokens, formatExactNumber, formatUsd } from '~/lib/telemetry-format'
+
+export interface HeatmapDayInput {
+  date: string
+  bucketStart: string
+  totalTokens: number
+  turnCount: number
+  requestCount: number
+  estimatedCostUsd?: number
+}
 
 export type HeatmapIntensityLevel = 0 | 1 | 2 | 3 | 4
 
@@ -17,7 +25,7 @@ export interface OverviewHeatmapCell {
   date: string
   weekdayName: string
   totalTokens: number
-  estimatedCostUsd: number
+  estimatedCostUsd?: number
   turnCount: number
   requestCount: number
   level: HeatmapIntensityLevel
@@ -63,7 +71,7 @@ function readQuantile(sorted: readonly number[], p: number): number {
   return lowerVal + (upperVal - lowerVal) * (position - lower)
 }
 
-function resolveThresholds(days: readonly OverviewHeatmapDay[]): {
+function resolveThresholds(days: readonly HeatmapDayInput[]): {
   q1: number
   q2: number
   q3: number
@@ -117,7 +125,11 @@ function resolveCellLevel(
  * Converts a chronological daily activity array (trailing 365 local calendar days)
  * into a Sunday-first 7-row × N-column matrix with non-overlapping month headers.
  */
-export function buildHeatmapMatrix(days: readonly OverviewHeatmapDay[]): OverviewHeatmapMatrix {
+export function buildHeatmapMatrix(
+  days: readonly HeatmapDayInput[],
+  options?: { showCost?: boolean }
+): OverviewHeatmapMatrix {
+  const showCost = options?.showCost ?? true
   if (days.length === 0) {
     return {
       columnCount: 0,
@@ -150,9 +162,13 @@ export function buildHeatmapMatrix(days: readonly OverviewHeatmapDay[]): Overvie
     const weekdayName = WEEKDAY_NAMES_ZH[parts.weekday] ?? ''
     const isToday = index === lastIndex
 
+    const costText =
+      showCost && typeof day.estimatedCostUsd === 'number'
+        ? `，预估价值 ${formatUsd(day.estimatedCostUsd)}`
+        : ''
     const ariaLabel =
       day.totalTokens > 0
-        ? `${day.date} ${weekdayName}，总 Token ${formatCompactTokens(day.totalTokens)}，预估价值 ${formatUsd(day.estimatedCostUsd)}`
+        ? `${day.date} ${weekdayName}，总 Token ${formatCompactTokens(day.totalTokens)}${costText}`
         : `${day.date} ${weekdayName}，当日无用量`
 
     const cell: OverviewHeatmapCell = {
@@ -225,7 +241,11 @@ export function resolveHeatmapNextDayIndex(
   return null
 }
 
-export function buildHeatmapTooltipRows(cell: OverviewHeatmapCell): OverviewChartTooltipRow[] {
+export function buildHeatmapTooltipRows(
+  cell: OverviewHeatmapCell,
+  options?: { showCost?: boolean }
+): OverviewChartTooltipRow[] {
+  const showCost = options?.showCost ?? true
   if (cell.totalTokens <= 0) {
     return [
       {
@@ -237,20 +257,26 @@ export function buildHeatmapTooltipRows(cell: OverviewHeatmapCell): OverviewChar
     ]
   }
 
-  return [
+  const rows: OverviewChartTooltipRow[] = [
     {
       label: '总 Token',
       value: formatCompactTokens(cell.totalTokens),
       color: getHeatmapLevelColorVar(cell.level),
     },
-    {
+  ]
+
+  if (showCost && typeof cell.estimatedCostUsd === 'number') {
+    rows.push({
       label: '预估价值',
       value: formatUsd(cell.estimatedCostUsd),
-    },
-    {
-      label: '轮次与请求',
-      value: `${formatExactNumber(cell.turnCount)} 轮 · ${formatExactNumber(cell.requestCount)} 次`,
-      muted: true,
-    },
-  ]
+    })
+  }
+
+  rows.push({
+    label: '轮次与请求',
+    value: `${formatExactNumber(cell.turnCount)} 轮 · ${formatExactNumber(cell.requestCount)} 次`,
+    muted: true,
+  })
+
+  return rows
 }

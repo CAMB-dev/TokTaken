@@ -1,0 +1,278 @@
+import { test } from '@japa/runner'
+import type {
+  HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
+  TelemetrySummaryMetrics,
+  TelemetrySummaryQuery,
+  TelemetryTimeSeriesPoint,
+  TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
+} from '@toktaken/shared'
+import { DateTime } from 'luxon'
+import { PublicProfileNotFoundException } from '#exceptions/public_profile_exception'
+import type User from '#models/user'
+import type UserRepository from '#repositories/user_repository'
+import PublicProfileService from '#services/public_profile_service'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+
+class StubTelemetryStore extends TelemetryStoreContract {
+  readonly driverName = 'postgres'
+  lastSummaryQuery: TelemetrySummaryQuery | null = null
+
+  constructor(
+    private readonly handlers: {
+      summary?: () => TelemetrySummaryMetrics
+      timeSeries?: (query: TelemetryTimeSeriesQuery) => TelemetryTimeSeriesPoint[]
+      breakdown?: (query: TelemetryBreakdownQuery) => TelemetryBreakdownItem[]
+    } = {}
+  ) {
+    super()
+  }
+
+  async ingestTurn(_record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+    return {
+      turnId: 'stub',
+      sessionId: 'stub-session',
+      deviceId: 'stub-device',
+      acceptedRequests: 0,
+      duplicate: false,
+      driver: 'postgres',
+    }
+  }
+
+  async querySummary(query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
+    this.lastSummaryQuery = query
+    return (
+      this.handlers.summary?.() ?? {
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        eventCount: 0,
+        requestCount: 0,
+        turnCount: 0,
+        errorCount: 0,
+        totalCostUsd: 0,
+        avgLatencyMs: null,
+        avgTtftMs: null,
+        totalTurnDurationMs: 0,
+        avgTurnDurationMs: null,
+        outputTokensPerSec: null,
+      }
+    )
+  }
+
+  async queryTimeSeries(query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
+    return this.handlers.timeSeries?.(query) ?? []
+  }
+
+  async queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    return this.handlers.breakdown?.(query) ?? []
+  }
+
+  async queryRecentTurns(_query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]> {
+    return []
+  }
+
+  async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    return { models: [], harnesses: [], deviceIds: [], requestTypes: [], reasoningEfforts: [] }
+  }
+
+  async deleteByDevice(_deviceId: string) {
+    return { deletedRequests: 0, deletedTurns: 0 }
+  }
+
+  async healthCheck(): Promise<HealthDependencyStatus> {
+    return { status: 'up', driver: 'postgres', latencyMs: 1 }
+  }
+}
+
+function makeUser(overrides: Partial<User> = {}): User {
+  return {
+    id: 42,
+    displayName: 'Mo Han',
+    email: 'secret@example.com',
+    phoneNumber: '+8613800000000',
+    avatarUrl: 'https://example.com/avatar.png',
+    personalSlug: 'mohan',
+    isPublic: true,
+    initials: 'MH',
+    createdAt: DateTime.fromISO('2026-01-15T00:00:00.000Z'),
+    ...overrides,
+  } as unknown as User
+}
+
+test.group('PublicProfileService (unit)', () => {
+  test('throws PublicProfileNotFoundException when slug is missing or user is private', async ({
+    assert,
+  }) => {
+    const repo = {
+      findPublicBySlug: async () => null,
+      updateVisibility: async () => makeUser({ isPublic: false }),
+    } as unknown as UserRepository
+    const store = new StubTelemetryStore()
+    const service = new PublicProfileService(repo, store)
+
+    await assert.rejects(() => service.getPublicProfile('mohan'), PublicProfileNotFoundException)
+    await assert.rejects(() => service.getPublicProfile('   '), PublicProfileNotFoundException)
+  })
+
+  test('aggregates privacy-safe public telemetry, enforces 30m turn duration cap, and strips private fields', async ({
+    assert,
+  }) => {
+    const user = makeUser()
+    const repo = {
+      findPublicBySlug: async (slug: string) => (slug === 'mohan' ? user : null),
+      updateVisibility: async (_userId: number, isPublic: boolean) => makeUser({ isPublic }),
+    } as unknown as UserRepository
+
+    const store = new StubTelemetryStore({
+      summary: () => ({
+        totalTokens: 1_500_000,
+        inputTokens: 200_000,
+        outputTokens: 300_000,
+        reasoningTokens: 120_000,
+        cacheReadTokens: 900_000,
+        cacheWriteTokens: 100_000,
+        eventCount: 180,
+        requestCount: 180,
+        turnCount: 45,
+        errorCount: 3,
+        totalCostUsd: 12.34,
+        avgLatencyMs: 2400,
+        avgTtftMs: 520,
+        totalTurnDurationMs: 3_600_000,
+        avgTurnDurationMs: 80_000,
+        outputTokensPerSec: 95.4,
+      }),
+      timeSeries: (query) => [
+        {
+          bucketStart: query.timeRange.from,
+          dimensions: {},
+          totalTokens: 500_000,
+          inputTokens: 100_000,
+          outputTokens: 100_000,
+          reasoningTokens: 40_000,
+          cacheReadTokens: 250_000,
+          cacheWriteTokens: 50_000,
+          eventCount: 60,
+          requestCount: 60,
+          turnCount: 15,
+          errorCount: 0,
+          totalCostUsd: 4.12,
+          avgLatencyMs: 2100,
+        },
+      ],
+      breakdown: (query) => {
+        if (query.dimension === 'model') {
+          return [
+            {
+              key: 'claude-sonnet-4-5',
+              label: 'claude-sonnet-4-5',
+              totalTokens: 1_200_000,
+              inputTokens: 150_000,
+              outputTokens: 250_000,
+              reasoningTokens: 100_000,
+              cacheReadTokens: 750_000,
+              cacheWriteTokens: 50_000,
+              cacheWriteByTtl: {},
+              requestCount: 140,
+              turnCount: 35,
+              errorCount: 1,
+              avgLatencyMs: 2300,
+              avgTtftMs: 480,
+            },
+          ]
+        }
+        if (query.dimension === 'harness') {
+          return [
+            {
+              key: 'claude-code',
+              label: 'claude-code',
+              totalTokens: 1_500_000,
+              inputTokens: 200_000,
+              outputTokens: 300_000,
+              reasoningTokens: 120_000,
+              cacheReadTokens: 900_000,
+              cacheWriteTokens: 100_000,
+              cacheWriteByTtl: {},
+              requestCount: 180,
+              turnCount: 45,
+              errorCount: 3,
+              avgLatencyMs: 2400,
+              avgTtftMs: 520,
+            },
+          ]
+        }
+        return [
+          {
+            key: 'high',
+            label: 'high',
+            totalTokens: 1_000_000,
+            inputTokens: 120_000,
+            outputTokens: 200_000,
+            reasoningTokens: 90_000,
+            cacheReadTokens: 600_000,
+            cacheWriteTokens: 80_000,
+            cacheWriteByTtl: {},
+            requestCount: 100,
+            turnCount: 25,
+            errorCount: 0,
+            avgLatencyMs: 2500,
+            avgTtftMs: 500,
+            avgTurnDurationMs: 75_000,
+          },
+        ]
+      },
+    })
+
+    const service = new PublicProfileService(repo, store)
+    const response = await service.getPublicProfile('MoHan', {
+      range: 'last_7d',
+      tzOffsetMinutes: 480,
+    })
+
+    assert.equal(store.lastSummaryQuery?.maxTurnDurationMs, 30 * 60 * 1000)
+    assert.deepEqual(store.lastSummaryQuery?.filters, { ownerUserIds: [42] })
+    assert.equal(response.range, 'last_7d')
+    assert.equal(response.profile.displayName, 'Mo Han')
+    assert.equal(response.profile.personalSlug, 'mohan')
+    assert.equal(response.summary.totalTokens, 1_500_000)
+    assert.equal(response.summary.normalOutputTokens, 180_000)
+    assert.equal(response.summary.reasoningTokens, 120_000)
+    assert.closeTo(response.summary.reasoningShare, 0.4, 0.0001)
+    assert.equal(response.topModel?.key, 'claude-sonnet-4-5')
+    assert.equal(response.topHarness?.key, 'claude-code')
+    assert.equal(response.trend.length, 7)
+    assert.equal(response.heatmap.days.length, 365)
+    assert.equal(response.reasoningEfforts[0]?.key, 'high')
+
+    const serialized = JSON.stringify(response)
+    assert.notInclude(serialized, 'secret@example.com')
+    assert.notInclude(serialized, '+8613800000000')
+    assert.notInclude(serialized, 'estimatedCostUsd')
+    assert.notInclude(serialized, 'errorCount')
+  })
+
+  test('updates user visibility flag via repository', async ({ assert }) => {
+    const repo = {
+      findPublicBySlug: async () => null,
+      updateVisibility: async (_userId: number, isPublic: boolean) => makeUser({ isPublic }),
+    } as unknown as UserRepository
+    const service = new PublicProfileService(repo, new StubTelemetryStore())
+
+    const enabled = await service.updateVisibility(42, true)
+    assert.deepEqual(enabled, { isPublic: true, personalSlug: 'mohan' })
+
+    const disabled = await service.updateVisibility(42, false)
+    assert.deepEqual(disabled, { isPublic: false, personalSlug: 'mohan' })
+  })
+})

@@ -61,6 +61,7 @@ export default class AuthSessionService {
       phoneNumber: hydratedUser.phoneNumber,
       avatarUrl: hydratedUser.avatarUrl,
       personalSlug: hydratedUser.personalSlug,
+      isPublic: Boolean(hydratedUser.isPublic),
       initials: hydratedUser.initials,
       identities,
       activeScope,

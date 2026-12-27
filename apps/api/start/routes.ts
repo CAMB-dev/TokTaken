@@ -45,10 +45,20 @@ router
     router
       .group(() => {
         router.get('profile', [controllers.Profile, 'show']).as('profile')
+        router
+          .patch('profile/visibility', [controllers.Profile, 'updateVisibility'])
+          .as('profile.visibility')
       })
       .prefix('account')
       .as('account')
       .use([middleware.auth({ guards: ['web'] }), middleware.scope()])
+
+    router
+      .group(() => {
+        router.get('profiles/:slug', [controllers.PublicProfiles, 'show']).as('profiles.show')
+      })
+      .prefix('public')
+      .as('public')
 
     router
       .group(() => {

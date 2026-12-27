@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { OverviewHeatmapDay } from '@toktaken/shared'
-import type { OverviewHeatmapCell } from '~/lib/overview-heatmap'
+import type { HeatmapDayInput, OverviewHeatmapCell } from '~/lib/overview-heatmap'
 import { useElementSize } from '@vueuse/core'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import {
@@ -11,14 +10,20 @@ import {
   resolveHeatmapNextDayIndex,
 } from '~/lib/overview-heatmap'
 
-const props = defineProps<{
-  days: OverviewHeatmapDay[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    days: HeatmapDayInput[]
+    showCost?: boolean
+  }>(),
+  {
+    showCost: true,
+  }
+)
 
 const containerRef = useTemplateRef<HTMLElement>('container')
 const { width: containerWidth, height: containerHeight } = useElementSize(containerRef)
 
-const matrix = computed(() => buildHeatmapMatrix(props.days))
+const matrix = computed(() => buildHeatmapMatrix(props.days, { showCost: props.showCost }))
 const gridTemplateStyle = computed(() => ({
   gridTemplateColumns: `22px repeat(${matrix.value.columnCount}, minmax(11px, 1fr))`,
 }))
@@ -36,7 +41,9 @@ const activeTooltip = ref<{ cell: OverviewHeatmapCell; anchorX: number; anchorY:
   null
 )
 const tooltipRows = computed(() =>
-  activeTooltip.value ? buildHeatmapTooltipRows(activeTooltip.value.cell) : []
+  activeTooltip.value
+    ? buildHeatmapTooltipRows(activeTooltip.value.cell, { showCost: props.showCost })
+    : []
 )
 
 function showCellTooltip(cell: OverviewHeatmapCell, event: Event) {
