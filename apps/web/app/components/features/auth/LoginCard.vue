@@ -43,8 +43,8 @@ function handleSelectProvider(provider: AuthProviderDescriptor) {
       <span>
         {{
           hasReferral
-            ? '通过好友分享的 TokTaken 公开主页进入。登录后即可接入设备，生成你的专属 2:3 分享图。'
-            : '登录后即可接入设备，追踪多工具 Token 消耗并生成专属 2:3 分享图。'
+            ? '通过好友分享的 TokTaken 公开主页进入。登录后即可接入设备，生成你的专属分享图。'
+            : '登录后即可接入设备，追踪多工具 Token 消耗并生成专属分享图。'
         }}
       </span>
     </div>

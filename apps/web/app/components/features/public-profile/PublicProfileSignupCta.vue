@@ -39,7 +39,7 @@ const registerTo = computed(() => ({
           正在浏览 {{ displayName }} 的 TokTaken 数据名片
         </p>
         <p class="ds-micro text-(--md-sys-color-on-primary-container)/80">
-          免费注册接入你的 AI 编程工具，1 分钟生成同款 2:3 分享图并参与排行榜。
+          免费注册接入你的 AI 编程工具，1 分钟生成同款分享图并参与排行榜。
         </p>
       </div>
     </div>
@@ -67,7 +67,7 @@ const registerTo = computed(() => ({
           也想生成像 {{ displayName }} 一样的公开数据主页？
         </h2>
         <p class="ds-caption leading-relaxed text-muted-foreground">
-          支持 Claude Code、Codex、Cursor、Antigravity 等多工具自动统计，实时追踪 Token 消耗、活跃热力图与模型偏好，随时一键导出 2:3 分享图。
+          支持 Claude Code、Codex、Cursor、Antigravity 等多工具自动统计，实时追踪 Token 消耗、活跃热力图与模型偏好，随时一键导出分享图。
         </p>
       </div>
 

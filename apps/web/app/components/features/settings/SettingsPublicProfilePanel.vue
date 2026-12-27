@@ -114,12 +114,12 @@ function handleOpenPoster() {
       class="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border/80 bg-card p-4"
     >
       <div class="min-w-0 flex-1 space-y-0.5">
-        <p class="ds-title-s text-foreground">2:3 分享图</p>
+        <p class="ds-title-s text-foreground">分享图</p>
         <p class="ds-micro text-muted-foreground">
           {{
             isPublic
-              ? '生成包含个人数据与公开主页二维码的 2:3 竖版卡片。'
-              : '不公开主页也能生成 2:3 竖版分享卡片，二维码将直接指向平台首页。'
+              ? '生成包含个人数据与公开主页二维码的分享卡片。'
+              : '不公开主页也能生成分享卡片，二维码将直接指向平台首页。'
           }}
         </p>
       </div>
