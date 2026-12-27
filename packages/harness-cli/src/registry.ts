@@ -1,15 +1,20 @@
 import { createAntigravityCliAdapter } from '@toktaken/harness-antigravity'
 import { createClaudeCodeAdapter } from '@toktaken/harness-claude-code'
+import { createCodexAdapter } from '@toktaken/harness-codex'
 import { HarnessRegistry } from '@toktaken/harness-core'
+import { createOpenCodeAdapter } from '@toktaken/harness-opencode'
+import { createPiAdapter } from '@toktaken/harness-pi'
 
 /**
  * Builds the default TokTaken harness registry.
- * Future harnesses (codex-cli, codex-app, antigravity-app, pi, opencode)
- * register here with a single `.register(...)` call.
+ * Registers all built-in coding agent harness adapters.
  */
 export function createDefaultHarnessRegistry(options: { homeDir?: string } = {}): HarnessRegistry {
   const registry = new HarnessRegistry()
   registry.register(createAntigravityCliAdapter(options))
   registry.register(createClaudeCodeAdapter(options))
+  registry.register(createCodexAdapter(options))
+  registry.register(createPiAdapter(options))
+  registry.register(createOpenCodeAdapter(options))
   return registry
 }

@@ -1,0 +1,717 @@
+import { readFile } from 'node:fs/promises'
+import { normalizeModelIdentifier, resolveProjectKey, toValidIsoTimestamp } from '@toktaken/harness-core'
+import type {
+  RequestTokenUsageInput,
+  TelemetryRequestInput,
+  TelemetryTurnIngestInput,
+  TelemetryTurnStatus,
+} from '@toktaken/shared'
+import {
+  CODEX_APP_HARNESS_ID,
+  CODEX_CLI_HARNESS_ID,
+  type CodexEventMsgPayload,
+  type CodexRolloutEntry,
+  type CodexSessionMetaPayload,
+  type CodexTokenUsage,
+  type CodexTokenUsageRecordPayload,
+  type CodexTurnContextPayload,
+} from './types.js'
+
+/** Cap fallback timestamp-diff duration per docs/telemetry-duration.md (30 minutes). */
+const MAX_FALLBACK_DURATION_MS = 1_800_000
+const MAX_REQUEST_DURATION_MS = 3_600_000
+
+const CANONICAL_PROVIDERS = new Set([
+  'openai',
+  'anthropic',
+  'google',
+  'deepseek',
+  'azure',
+  'bedrock',
+  'openrouter',
+  'xai',
+  'mistral',
+  'moonshot',
+  'alibaba',
+  'zhipu',
+  'minimax',
+])
+
+const APP_SOURCE_HINTS = new Set(['vscode', 'app', 'desktop', 'ide', 'gui', 'app-server', 'app_server'])
+const APP_ORIGINATOR_PATTERNS = [
+  'desktop',
+  'vscode',
+  'codex_app',
+  'codex-app',
+  'app-server',
+  'app_server',
+  't3 code',
+  't3-code',
+  'cursor',
+  'windsurf',
+  'ide',
+]
+
+export interface CodexRolloutLine {
+  /** 0-based physical line index in the JSONL file (stable across appends). */
+  index: number
+  entry: CodexRolloutEntry
+}
+
+export interface ParsedCodexSessionMeta {
+  sessionId?: string
+  harness: typeof CODEX_CLI_HARNESS_ID | typeof CODEX_APP_HARNESS_ID
+  cliVersion?: string
+  cwd?: string
+  workspaceRoots: string[]
+  originator?: string
+  sourceLabel?: string
+  modelProvider?: string
+  model?: string
+  isSubagent: boolean
+  subagentRole?: string
+  parentThreadId?: string
+}
+
+export interface ExtractCodexTurnsOptions {
+  /** Fallback session ID when rollout omits session_meta.payload.id. */
+  fallbackSessionId?: string
+  fallbackHarnessVersion?: string
+  fallbackCwd?: string
+  fallbackModel?: string
+  /** Requests whose line index is <= this value were already reported. */
+  afterLineIndex?: number
+  /** Treat the trailing turn as complete even if no task_complete/turn_aborted event is present. */
+  finalizeLastTurn?: boolean
+  /** Override subagent role (e.g. from SubagentStop hook stdin). */
+  subagentRole?: string
+  /** Override parent turn ID (e.g. from SubagentStop linkage). */
+  parentTurnId?: string
+}
+
+export interface ExtractCodexTurnsResult {
+  meta: ParsedCodexSessionMeta
+  turns: TelemetryTurnIngestInput[]
+  /** Highest line index covered by settled turns, or null if nothing new was consumed. */
+  highestReportedLineIndex: number | null
+  /** Number of trailing turns still in progress (0 or 1). */
+  pendingTurns: number
+}
+
+interface CodexRequestDraft {
+  lineIndex: number
+  responseId: string | undefined
+  timestamp: string | undefined
+  prevBoundaryTs: string | undefined
+  model: string | undefined
+  effort: string | undefined
+  usage: CodexTokenUsage
+}
+
+interface CodexTurnSegment {
+  turnId: string
+  rootTurnId: string | undefined
+  firstLine: number
+  lastLine: number
+  startedAt: string | undefined
+  endedAt: string | undefined
+  exactDurationMs: number | undefined
+  ttftMs: number | undefined
+  settled: boolean
+  status: TelemetryTurnStatus
+  cwd: string | undefined
+  workspaceRoots: string[]
+  model: string | undefined
+  effort: string | undefined
+  lastBoundaryTs: string | undefined
+  requests: CodexRequestDraft[]
+  seenResponseIds: Set<string>
+}
+
+export function parseRolloutContent(raw: string): CodexRolloutLine[] {
+  const out: CodexRolloutLine[] = []
+  for (const [index, line] of raw.split('\n').entries()) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        out.push({ index, entry: parsed as CodexRolloutEntry })
+      }
+    } catch {
+      // Malformed or partially-written line: skip.
+    }
+  }
+  return out
+}
+
+export async function parseRolloutFile(filePath: string): Promise<CodexRolloutLine[]> {
+  try {
+    return parseRolloutContent(await readFile(filePath, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Classifies whether a Codex rollout came from `codex-cli` (terminal CLI / `codex exec`)
+ * or `codex-app` (Codex Desktop App, VS Code extension, Codex App Server / T3 Code).
+ */
+export function classifyCodexHarness(
+  source: string | Record<string, unknown> | undefined,
+  originator: string | undefined
+): typeof CODEX_CLI_HARNESS_ID | typeof CODEX_APP_HARNESS_ID {
+  const sourceStr = typeof source === 'string' ? source.trim().toLowerCase() : undefined
+  const origStr = typeof originator === 'string' ? originator.trim().toLowerCase() : undefined
+
+  if (sourceStr && APP_SOURCE_HINTS.has(sourceStr)) {
+    return CODEX_APP_HARNESS_ID
+  }
+  if (origStr && APP_ORIGINATOR_PATTERNS.some((pattern) => origStr.includes(pattern))) {
+    return CODEX_APP_HARNESS_ID
+  }
+  if (sourceStr === 'cli' || sourceStr === 'exec') {
+    return CODEX_CLI_HARNESS_ID
+  }
+  if (origStr && (origStr.includes('codex-tui') || origStr.includes('codex_cli') || origStr.includes('codex_exec'))) {
+    return CODEX_CLI_HARNESS_ID
+  }
+  return CODEX_CLI_HARNESS_ID
+}
+
+/**
+ * Maps Codex/OpenAI token usage into canonical TokTaken semantics:
+ * - `inputTokens` is UN-CACHED normal input tokens only (excluding cached reads/writes).
+ * - `reasoningTokens` is a subset of `outputTokens` (NOT double-counted in totalTokens).
+ */
+export function mapCodexUsage(usage: CodexTokenUsage | undefined | null): RequestTokenUsageInput {
+  const n = (value: number | null | undefined): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
+
+  const rawInput = n(usage?.input_tokens)
+  const cacheReadTokens = n(usage?.cached_input_tokens)
+  const cacheWriteTokens = n(usage?.cache_write_input_tokens)
+  const outputTokens = n(usage?.output_tokens)
+  const reasoningTokens = Math.min(n(usage?.reasoning_output_tokens), outputTokens)
+  const reportedTotal = n(usage?.total_tokens)
+
+  // In OpenAI Responses / Codex rollouts, `input_tokens` includes `cached_input_tokens`
+  // (and `cache_write_input_tokens` when `input_tokens + output_tokens === total_tokens`).
+  let inputTokens: number
+  if (
+    reportedTotal > 0 &&
+    rawInput + outputTokens === reportedTotal &&
+    rawInput >= cacheReadTokens + cacheWriteTokens
+  ) {
+    inputTokens = rawInput - cacheReadTokens - cacheWriteTokens
+  } else if (
+    reportedTotal > 0 &&
+    rawInput + cacheReadTokens + cacheWriteTokens + outputTokens === reportedTotal
+  ) {
+    // Provider already emitted exclusive uncached input_tokens.
+    inputTokens = rawInput
+  } else if (rawInput >= cacheReadTokens + cacheWriteTokens) {
+    inputTokens = rawInput - cacheReadTokens - cacheWriteTokens
+  } else if (rawInput >= cacheReadTokens) {
+    inputTokens = rawInput - cacheReadTokens
+  } else {
+    inputTokens = rawInput
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+  }
+}
+
+export function extractTurnsFromRollout(
+  lines: readonly CodexRolloutLine[],
+  options: ExtractCodexTurnsOptions = {}
+): ExtractCodexTurnsResult {
+  const meta = extractSessionMeta(lines, options)
+  const sessionId = meta.sessionId ?? options.fallbackSessionId ?? 'unknown-codex-session'
+  const hasExplicitRecords = lines.some(
+    ({ entry }) =>
+      entry.type === 'token_usage_record' &&
+      Boolean((entry.payload as CodexTokenUsageRecordPayload | undefined)?.usage)
+  )
+
+  const segments: CodexTurnSegment[] = []
+  const byTurnId = new Map<string, CodexTurnSegment>()
+  let activeTurn: CodexTurnSegment | undefined
+  let latestModel = meta.model ?? options.fallbackModel
+  let latestEffort: string | undefined
+  let latestCwd = meta.cwd ?? options.fallbackCwd
+  let latestWorkspaceRoots = meta.workspaceRoots
+  let lastTokenCountFingerprint: string | undefined
+
+  const getOrCreateTurn = (
+    turnId: string,
+    lineIndex: number,
+    timestamp: string | undefined,
+    rootTurnId?: string
+  ): CodexTurnSegment => {
+    const existing = byTurnId.get(turnId)
+    if (existing) {
+      existing.lastLine = Math.max(existing.lastLine, lineIndex)
+      if (!existing.rootTurnId && rootTurnId) existing.rootTurnId = rootTurnId
+      return existing
+    }
+    const created: CodexTurnSegment = {
+      turnId,
+      rootTurnId,
+      firstLine: lineIndex,
+      lastLine: lineIndex,
+      startedAt: timestamp,
+      endedAt: undefined,
+      exactDurationMs: undefined,
+      ttftMs: undefined,
+      settled: false,
+      status: 'completed',
+      cwd: latestCwd,
+      workspaceRoots: latestWorkspaceRoots,
+      model: latestModel,
+      effort: latestEffort,
+      lastBoundaryTs: timestamp,
+      requests: [],
+      seenResponseIds: new Set(),
+    }
+    byTurnId.set(turnId, created)
+    segments.push(created)
+    return created
+  }
+
+  for (const { index, entry } of lines) {
+    const ts = toValidIsoTimestamp(entry.timestamp)
+
+    if (entry.type === 'turn_context' && entry.payload) {
+      const payload = entry.payload as CodexTurnContextPayload
+      const model = readNonEmptyString(payload.model) ?? readNonEmptyString(payload.collaboration_mode?.settings?.model)
+      const effort =
+        readNonEmptyString(payload.effort) ??
+        readNonEmptyString(payload.collaboration_mode?.settings?.reasoning_effort)
+      const cwd = readNonEmptyString(payload.cwd)
+      const workspaceRoots = readStringArray(payload.workspace_roots)
+      if (model) latestModel = model
+      if (effort) latestEffort = effort.toLowerCase()
+      if (cwd) latestCwd = cwd
+      if (workspaceRoots.length > 0) latestWorkspaceRoots = workspaceRoots
+
+      const turnId = readNonEmptyString(payload.turn_id)
+      if (turnId) {
+        const seg = getOrCreateTurn(turnId, index, ts, readNonEmptyString(payload.root_turn_id))
+        if (model) seg.model = model
+        if (effort) seg.effort = effort.toLowerCase()
+        if (cwd) seg.cwd = cwd
+        if (workspaceRoots.length > 0) seg.workspaceRoots = workspaceRoots
+        if (!seg.startedAt && ts) seg.startedAt = ts
+        if (!seg.lastBoundaryTs && ts) seg.lastBoundaryTs = ts
+        activeTurn = seg
+      }
+      continue
+    }
+
+    if (entry.type === 'event_msg' && entry.payload) {
+      const payload = entry.payload as CodexEventMsgPayload
+      const msgType = readNonEmptyString(payload.type)
+
+      if (msgType === 'task_started') {
+        const turnId = readNonEmptyString(payload.turn_id) ?? `line:${index}`
+        const startedAt = epochSecondsToIso(payload.started_at) ?? ts
+        const seg = getOrCreateTurn(turnId, index, startedAt, readNonEmptyString(payload.root_turn_id))
+        if (startedAt && !seg.startedAt) seg.startedAt = startedAt
+        if (ts) seg.lastBoundaryTs = ts
+        activeTurn = seg
+        continue
+      }
+
+      if (msgType === 'task_complete') {
+        const turnId = readNonEmptyString(payload.turn_id) ?? activeTurn?.turnId
+        if (turnId) {
+          const seg = getOrCreateTurn(turnId, index, ts, readNonEmptyString(payload.root_turn_id))
+          seg.settled = true
+          seg.status = 'completed'
+          const startedAt = epochSecondsToIso(payload.started_at)
+          const completedAt = epochSecondsToIso(payload.completed_at) ?? ts
+          if (startedAt && !seg.startedAt) seg.startedAt = startedAt
+          if (completedAt) seg.endedAt = completedAt
+          if (isNonNegativeFinite(payload.duration_ms)) {
+            seg.exactDurationMs = Math.round(payload.duration_ms)
+          }
+          if (isNonNegativeFinite(payload.time_to_first_token_ms)) {
+            seg.ttftMs = Math.round(payload.time_to_first_token_ms)
+          }
+          seg.lastLine = Math.max(seg.lastLine, index)
+        }
+        continue
+      }
+
+      if (msgType === 'turn_aborted') {
+        const turnId = readNonEmptyString(payload.turn_id) ?? activeTurn?.turnId
+        if (turnId) {
+          const seg = getOrCreateTurn(turnId, index, ts, readNonEmptyString(payload.root_turn_id))
+          seg.settled = true
+          const reason = readNonEmptyString(payload.reason)?.toLowerCase()
+          seg.status =
+            reason === 'interrupted' || reason === 'user' || reason === 'cancelled'
+              ? 'cancelled'
+              : 'error'
+          const startedAt = epochSecondsToIso(payload.started_at)
+          const completedAt = epochSecondsToIso(payload.completed_at) ?? ts
+          if (startedAt && !seg.startedAt) seg.startedAt = startedAt
+          if (completedAt) seg.endedAt = completedAt
+          if (isNonNegativeFinite(payload.duration_ms)) {
+            seg.exactDurationMs = Math.round(payload.duration_ms)
+          }
+          seg.lastLine = Math.max(seg.lastLine, index)
+        }
+        continue
+      }
+
+      if (msgType === 'token_count' && !hasExplicitRecords) {
+        const info = payload.info
+        const lastUsage = info?.last_token_usage
+        if (!lastUsage || !hasPositiveTokens(lastUsage)) continue
+        const totalUsage = info?.total_token_usage
+        const fp = totalUsage ? usageFingerprint(totalUsage) : undefined
+        if (fp && fp === lastTokenCountFingerprint) {
+          continue
+        }
+        if (fp) lastTokenCountFingerprint = fp
+
+        const seg = activeTurn ?? getOrCreateTurn(`line:${index}`, index, ts)
+        seg.requests.push({
+          lineIndex: index,
+          responseId: undefined,
+          timestamp: ts,
+          prevBoundaryTs: seg.lastBoundaryTs,
+          model: seg.model ?? latestModel,
+          effort: seg.effort ?? latestEffort,
+          usage: lastUsage,
+        })
+        seg.lastLine = Math.max(seg.lastLine, index)
+        if (ts) seg.lastBoundaryTs = ts
+        continue
+      }
+
+      if (activeTurn) {
+        activeTurn.lastLine = Math.max(activeTurn.lastLine, index)
+        // Tool/item completion inside the same turn advances the boundary before the next LLM request.
+        if (msgType === 'item_completed' && ts) {
+          activeTurn.lastBoundaryTs = ts
+        }
+      }
+      continue
+    }
+
+    if (entry.type === 'token_usage_record' && entry.payload) {
+      const payload = entry.payload as CodexTokenUsageRecordPayload
+      const usage = payload.usage
+      if (!usage || !hasPositiveTokens(usage)) continue
+
+      const turnId = readNonEmptyString(payload.turn_id) ?? activeTurn?.turnId ?? `line:${index}`
+      const rootTurnId = readNonEmptyString(payload.root_turn_id)
+      const seg = getOrCreateTurn(turnId, index, ts, rootTurnId)
+      const responseId = readNonEmptyString(payload.response_id)
+      if (responseId && seg.seenResponseIds.has(responseId)) {
+        seg.lastLine = Math.max(seg.lastLine, index)
+        continue
+      }
+      if (responseId) seg.seenResponseIds.add(responseId)
+
+      seg.requests.push({
+        lineIndex: index,
+        responseId,
+        timestamp: ts,
+        prevBoundaryTs: seg.lastBoundaryTs,
+        model: readNonEmptyString(payload.model) ?? seg.model ?? latestModel,
+        effort: readNonEmptyString(payload.effort)?.toLowerCase() ?? seg.effort ?? latestEffort,
+        usage,
+      })
+      seg.lastLine = Math.max(seg.lastLine, index)
+      if (ts) seg.lastBoundaryTs = ts
+      activeTurn = seg
+      continue
+    }
+
+    if (activeTurn) {
+      activeTurn.lastLine = Math.max(activeTurn.lastLine, index)
+    }
+  }
+
+  const after = options.afterLineIndex ?? -1
+  const turns: TelemetryTurnIngestInput[] = []
+  let highest: number | null = null
+  let pendingTurns = 0
+
+  for (const [segIdx, seg] of segments.entries()) {
+    const isLast = segIdx === segments.length - 1
+    if (isLast && !options.finalizeLastTurn && !seg.settled) {
+      pendingTurns += 1
+      break
+    }
+
+    const fresh = seg.requests.filter((req) => req.lineIndex > after)
+    if (fresh.length > 0 || seg.settled) {
+      if (seg.lastLine > after) {
+        highest = Math.max(highest ?? -1, seg.lastLine)
+      }
+    }
+    if (fresh.length === 0) continue
+
+    const isContinuation = seg.requests.some((req) => req.lineIndex <= after)
+    turns.push(buildTurn(seg, fresh, sessionId, meta, isContinuation, options))
+  }
+
+  return {
+    meta,
+    turns,
+    highestReportedLineIndex: highest,
+    pendingTurns,
+  }
+}
+
+function buildTurn(
+  seg: CodexTurnSegment,
+  fresh: readonly CodexRequestDraft[],
+  sessionId: string,
+  meta: ParsedCodexSessionMeta,
+  isContinuation: boolean,
+  options: ExtractCodexTurnsOptions
+): TelemetryTurnIngestInput {
+  const first = fresh[0]!
+  const last = fresh[fresh.length - 1]!
+  const baseTurnId = `${sessionId}:${seg.turnId}`
+  const turnId = isContinuation ? `${baseTurnId}:cont:${first.lineIndex}` : baseTurnId
+
+  const startedAt = isContinuation ? (first.prevBoundaryTs ?? first.timestamp) : (seg.startedAt ?? first.timestamp)
+  const endedAt = seg.endedAt ?? last.timestamp ?? startedAt ?? new Date().toISOString()
+
+  let durationMs = 0
+  if (!isContinuation && seg.exactDurationMs !== undefined) {
+    durationMs = seg.exactDurationMs
+  } else {
+    const span = diffMs(startedAt, endedAt)
+    if (span !== undefined && span <= MAX_FALLBACK_DURATION_MS) {
+      durationMs = span
+    }
+  }
+
+  const projectKey = resolveProjectKey(
+    seg.workspaceRoots.length > 0 ? seg.workspaceRoots : meta.workspaceRoots,
+    seg.cwd ?? meta.cwd ?? options.fallbackCwd
+  )
+  const harnessVersion = meta.cliVersion ?? options.fallbackHarnessVersion
+  const explicitProvider =
+    meta.modelProvider && CANONICAL_PROVIDERS.has(meta.modelProvider.toLowerCase())
+      ? meta.modelProvider.toLowerCase()
+      : undefined
+  const subagentRole = options.subagentRole ?? meta.subagentRole
+  const parentTurnId =
+    options.parentTurnId ??
+    (seg.rootTurnId && seg.rootTurnId !== seg.turnId ? `${sessionId}:${seg.rootTurnId}` : undefined)
+
+  const requests: TelemetryRequestInput[] = fresh.map((draft, sequence) => {
+    const normalized = normalizeModelIdentifier(
+      draft.model ?? 'unknown',
+      explicitProvider,
+      draft.effort
+    )
+
+    let reqDurationMs = 0
+    if (!isContinuation && fresh.length === 1 && seg.exactDurationMs !== undefined) {
+      reqDurationMs = Math.min(seg.exactDurationMs, MAX_REQUEST_DURATION_MS)
+    } else {
+      const span = diffMs(draft.prevBoundaryTs, draft.timestamp)
+      if (span !== undefined && span <= MAX_FALLBACK_DURATION_MS) {
+        reqDurationMs = span
+      }
+    }
+
+    const ttftMs =
+      !isContinuation &&
+      sequence === 0 &&
+      seg.ttftMs !== undefined &&
+      (reqDurationMs === 0 || seg.ttftMs <= reqDurationMs)
+        ? seg.ttftMs
+        : undefined
+
+    const requestType = meta.isSubagent || Boolean(subagentRole) ? 'subagent' : 'main'
+    const requestId = draft.responseId
+      ? `${sessionId}:${draft.responseId}`
+      : `${baseTurnId}:line:${draft.lineIndex}`
+
+    return {
+      requestId,
+      sequence,
+      model: normalized.model,
+      ...(normalized.provider ? { provider: normalized.provider } : {}),
+      type: requestType,
+      ...(requestType === 'subagent' && subagentRole ? { subagentRole } : {}),
+      ...(normalized.reasoningEffort ? { reasoningEffort: normalized.reasoningEffort } : {}),
+      status: 'ok',
+      streaming: true,
+      ...(draft.prevBoundaryTs ? { startedAt: draft.prevBoundaryTs } : draft.timestamp ? { startedAt: draft.timestamp } : {}),
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      durationMs: reqDurationMs,
+      usage: mapCodexUsage(draft.usage),
+    }
+  })
+
+  const tags: Record<string, string> = {}
+  if (meta.originator) tags.originator = meta.originator
+  if (meta.sourceLabel) tags.source = meta.sourceLabel
+  if (meta.parentThreadId) tags.parentThreadId = meta.parentThreadId
+
+  return {
+    sessionId,
+    turnId,
+    ...(parentTurnId ? { parentTurnId } : {}),
+    harness: meta.harness,
+    ...(harnessVersion ? { harnessVersion } : {}),
+    ...(projectKey ? { projectKey } : {}),
+    status: seg.status,
+    ...(startedAt ? { startedAt } : {}),
+    endedAt,
+    durationMs,
+    requests,
+    ...(Object.keys(tags).length > 0 ? { tags } : {}),
+  }
+}
+
+export function extractSessionMeta(
+  lines: readonly CodexRolloutLine[],
+  options: Pick<ExtractCodexTurnsOptions, 'fallbackSessionId' | 'fallbackCwd' | 'fallbackModel'> = {}
+): ParsedCodexSessionMeta {
+  for (const { entry } of lines) {
+    if (entry.type !== 'session_meta' || !entry.payload) continue
+    const payload = entry.payload as CodexSessionMetaPayload
+    const sessionId =
+      readNonEmptyString(payload.id) ??
+      readNonEmptyString(payload.session_id) ??
+      options.fallbackSessionId
+    const originator = readNonEmptyString(payload.originator)
+    const cliVersion = readNonEmptyString(payload.cli_version)
+    const cwd = readNonEmptyString(payload.cwd) ?? options.fallbackCwd
+    const workspaceRoots = [
+      ...readStringArray(payload.runtime_workspace_roots),
+      ...readStringArray(payload.workspace_roots),
+    ]
+    const modelProvider = readNonEmptyString(payload.model_provider)
+    const model = readNonEmptyString(payload.model) ?? options.fallbackModel
+    const subagent = parseSubagentSource(payload.source)
+    const sourceLabel =
+      typeof payload.source === 'string'
+        ? payload.source.trim()
+        : subagent.isSubagent
+          ? 'subagent'
+          : undefined
+
+    return {
+      ...(sessionId ? { sessionId } : {}),
+      harness: classifyCodexHarness(payload.source, originator),
+      ...(cliVersion ? { cliVersion } : {}),
+      ...(cwd ? { cwd } : {}),
+      workspaceRoots,
+      ...(originator ? { originator } : {}),
+      ...(sourceLabel ? { sourceLabel } : {}),
+      ...(modelProvider ? { modelProvider } : {}),
+      ...(model ? { model } : {}),
+      isSubagent: subagent.isSubagent,
+      ...(subagent.subagentRole ? { subagentRole: subagent.subagentRole } : {}),
+      ...(subagent.parentThreadId ? { parentThreadId: subagent.parentThreadId } : {}),
+    }
+  }
+
+  return {
+    ...(options.fallbackSessionId ? { sessionId: options.fallbackSessionId } : {}),
+    harness: CODEX_CLI_HARNESS_ID,
+    ...(options.fallbackCwd ? { cwd: options.fallbackCwd } : {}),
+    workspaceRoots: [],
+    ...(options.fallbackModel ? { model: options.fallbackModel } : {}),
+    isSubagent: false,
+  }
+}
+
+function parseSubagentSource(source: string | Record<string, unknown> | undefined): {
+  isSubagent: boolean
+  subagentRole?: string
+  parentThreadId?: string
+} {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return { isSubagent: false }
+  }
+  const rawSub = source.subagent
+  if (typeof rawSub === 'string' && rawSub.trim()) {
+    return { isSubagent: true, subagentRole: rawSub.trim() }
+  }
+  if (rawSub && typeof rawSub === 'object' && !Array.isArray(rawSub)) {
+    const subObj = rawSub as Record<string, unknown>
+    const spawn =
+      subObj.thread_spawn && typeof subObj.thread_spawn === 'object' && !Array.isArray(subObj.thread_spawn)
+        ? (subObj.thread_spawn as Record<string, unknown>)
+        : subObj
+    const role =
+      readNonEmptyString(spawn.agent_role) ??
+      readNonEmptyString(spawn.agent_nickname) ??
+      readNonEmptyString(spawn.role)
+    const parentThreadId =
+      readNonEmptyString(spawn.parent_thread_id) ?? readNonEmptyString(spawn.parent_session_id)
+    return {
+      isSubagent: true,
+      ...(role ? { subagentRole: role } : {}),
+      ...(parentThreadId ? { parentThreadId } : {}),
+    }
+  }
+  return { isSubagent: false }
+}
+
+function hasPositiveTokens(usage: CodexTokenUsage): boolean {
+  return (
+    (usage.input_tokens ?? 0) > 0 ||
+    (usage.output_tokens ?? 0) > 0 ||
+    (usage.cached_input_tokens ?? 0) > 0 ||
+    (usage.cache_write_input_tokens ?? 0) > 0 ||
+    (usage.total_tokens ?? 0) > 0
+  )
+}
+
+function usageFingerprint(usage: CodexTokenUsage): string {
+  return [
+    usage.input_tokens ?? 0,
+    usage.cached_input_tokens ?? 0,
+    usage.cache_write_input_tokens ?? 0,
+    usage.output_tokens ?? 0,
+    usage.reasoning_output_tokens ?? 0,
+    usage.total_tokens ?? 0,
+  ].join(':')
+}
+
+function epochSecondsToIso(seconds: number | undefined): string | undefined {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return undefined
+  const ms = seconds > 1e12 ? seconds : seconds * 1000
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+function diffMs(from: string | undefined, to: string | undefined): number | undefined {
+  if (!from || !to) return undefined
+  const delta = Date.parse(to) - Date.parse(from)
+  return Number.isFinite(delta) && delta >= 0 ? Math.round(delta) : undefined
+}
+
+function isNonNegativeFinite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+}

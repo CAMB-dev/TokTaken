@@ -50,6 +50,33 @@ Antigravity 的 `transcript.jsonl` 仅记录每个 step 的 `created_at`（不�
 2. 缺失时仅在**当前 Turn 分段（`segment.steps`）内**查找紧邻下一步的 `created_at`（若为最新分段最后一条请求且来自实时 `Stop` hook，则允许回退到 `latestEndedAtIso`）。
 3. 仅当 `0 <= delta <= 30 分钟`（`MAX_FALLBACK_DURATION_MS`）时采纳该差值，否则记 `0`。
 
+### 2.3 Codex（CLI / App）适配器实现细节
+
+代码位置：
+- `packages/harness-codex/src/rollout-parser.ts`
+- `packages/harness-codex/src/adapter.ts`
+
+1. **Turn 运行时长**：优先使用 rollout 中 `event_msg:task_complete` 或 `event_msg:turn_aborted` 携带的精确 `duration_ms`（及 `time_to_first_token_ms`）。当缺失时，仅在同一 Turn 边界内计算 `endedAt - startedAt`，且受 `30 分钟`（`MAX_FALLBACK_DURATION_MS`）封顶；若仅实时 `Stop`/`SubagentStop`/`SessionEnd` hook 提供了可靠结束时钟且满足 `0 <= delta <= 30 分钟` 方可采纳，历史扫描无可靠结束时间时记 `0`。
+2. **单条请求耗时**：当 Turn 内仅有 1 条请求且 Turn 拥有精确 `duration_ms` 时继承该值（及 `ttftMs`）；多请求场景下仅使用同一 Turn 内的相邻时间戳差值且受 30 分钟上限约束，不跨 Turn 边界，缺失时记 `0`。
+
+### 2.4 Pi 适配器实现细节
+
+代码位置：
+- `packages/harness-pi/src/session-parser.ts`
+- `packages/harness-pi/src/adapter.ts`
+
+1. **单条请求耗时**：优先采纳 `assistant` 消息自带的精确 `message.durationMs`；旧版会话未记录 `durationMs` 时，回退计算 `Date.parse(entry.timestamp) - message.timestamp`（即写入完成时间减消息开始时间），仅在 `0 < delta <= 30 分钟` 内采纳，否则记 `0`。
+2. **Turn 运行时长**：当 Turn 内请求耗时可靠时优先计算同 Turn 内的起止跨度（若超过 30 分钟则回退为有效请求耗时之和）；无可靠结束时间时记 `0`，不跨用户 Turn 边界。
+
+### 2.5 OpenCode 适配器实现细节
+
+代码位置：
+- `packages/harness-opencode/src/db-reader.ts`
+- `packages/harness-opencode/src/session-parser.ts`
+
+1. **单条请求耗时与 TTFT**：优先使用 `session_message`（v2）或 `message`（v1）中精确的 `time.completed - time.created` 作为 `durationMs`，并以 `time.streamed - time.created` 计算 `ttftMs`（均受 `0 < delta <= 30 分钟` 合理性校验；无 `completed` 时间戳记 `0`）。
+2. **Turn 运行时长**：以同一 Turn 内所有助手请求的最早 `created` 到最晚 `completed`（或同 Turn `idle` 边界）计算，超过 30 分钟时回退为有效请求耗时之和；无可靠完成时间时记 `0`。
+
 ---
 
 ## 3. 查询契约与存储驱动规则

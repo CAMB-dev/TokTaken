@@ -391,6 +391,31 @@ importers:
       '@toktaken/harness-claude-code':
         specifier: workspace:*
         version: link:../harness-claude-code
+      '@toktaken/harness-codex':
+        specifier: workspace:*
+        version: link:../harness-codex
+      '@toktaken/harness-core':
+        specifier: workspace:*
+        version: link:../harness-core
+      '@toktaken/harness-opencode':
+        specifier: workspace:*
+        version: link:../harness-opencode
+      '@toktaken/harness-pi':
+        specifier: workspace:*
+        version: link:../harness-pi
+      '@toktaken/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: ~26.6.11
+        version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/harness-codex:
+    dependencies:
       '@toktaken/harness-core':
         specifier: workspace:*
         version: link:../harness-core
@@ -407,6 +432,38 @@ importers:
 
   packages/harness-core:
     dependencies:
+      '@toktaken/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: ~26.6.11
+        version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/harness-opencode:
+    dependencies:
+      '@toktaken/harness-core':
+        specifier: workspace:*
+        version: link:../harness-core
+      '@toktaken/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: ~26.6.11
+        version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/harness-pi:
+    dependencies:
+      '@toktaken/harness-core':
+        specifier: workspace:*
+        version: link:../harness-core
       '@toktaken/shared':
         specifier: workspace:*
         version: link:../shared

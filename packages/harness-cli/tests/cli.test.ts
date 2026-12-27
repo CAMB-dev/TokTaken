@@ -226,4 +226,91 @@ describe('toktaken CLI', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('registers codex (with codex-cli/codex-app aliases), pi, and opencode and supports install/uninstall/list', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-new-adapters-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      // Verify registry canonical IDs and Codex aliases
+      const ids = registry.list().map((adapter) => adapter.id)
+      assert.deepEqual(ids, ['antigravity-cli', 'claude-code', 'codex', 'pi', 'opencode'])
+      assert.equal(registry.get('codex-cli')?.id, 'codex')
+      assert.equal(registry.get('codex-app')?.id, 'codex')
+      assert.equal(registry.get('pi')?.id, 'pi')
+      assert.equal(registry.get('opencode')?.id, 'opencode')
+
+      let listOut = ''
+      const listCode = await runCli({
+        argv: ['list'],
+        registry,
+        paths,
+        env,
+        stdout: (chunk) => {
+          listOut += chunk
+        },
+      })
+      assert.equal(listCode, 0)
+      assert.match(listOut, /codex-cli, codex-app/)
+      assert.match(listOut, /\bpi\b/)
+      assert.match(listOut, /\bopencode\b/)
+
+      // Install via alias `codex-app` resolves to `codex`
+      let codexInstallOut = ''
+      const codexInstallCode = await runCli({
+        argv: ['install', 'codex-app'],
+        registry,
+        paths,
+        env,
+        cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
+        stdout: (chunk) => {
+          codexInstallOut += chunk
+        },
+      })
+      assert.equal(codexInstallCode, 0)
+      assert.match(codexInstallOut, /\[codex\] Installed/)
+
+      // Install & uninstall pi and opencode
+      for (const harnessId of ['pi', 'opencode']) {
+        let out = ''
+        const installCode = await runCli({
+          argv: ['install', harnessId],
+          registry,
+          paths,
+          env,
+          cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
+          stdout: (chunk) => {
+            out += chunk
+          },
+        })
+        assert.equal(installCode, 0)
+        assert.match(out, new RegExp(`\\[${harnessId}\\] Installed`))
+
+        const uninstallCode = await runCli({
+          argv: ['uninstall', harnessId],
+          registry,
+          paths,
+          env,
+          stdout: () => {},
+        })
+        assert.equal(uninstallCode, 0)
+      }
+
+      const codexUninstallCode = await runCli({
+        argv: ['uninstall', 'codex-cli'],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+      assert.equal(codexUninstallCode, 0)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

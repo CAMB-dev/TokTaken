@@ -168,7 +168,9 @@ async function handleSetup(
 function handleList(registry: HarnessRegistry, writeOut: (s: string) => void): number {
   writeOut('Registered harnesses:\n')
   for (const adapter of registry.list()) {
-    writeOut(`  - ${adapter.id.padEnd(18)} ${adapter.displayName} — ${adapter.description}\n`)
+    const aliasText =
+      adapter.aliases && adapter.aliases.length > 0 ? ` [aliases: ${adapter.aliases.join(', ')}]` : ''
+    writeOut(`  - ${adapter.id.padEnd(18)} ${adapter.displayName}${aliasText} — ${adapter.description}\n`)
   }
   return 0
 }

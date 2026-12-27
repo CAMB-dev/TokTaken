@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, it } from 'node:test'
+import { FileCursorStore, type ReporterLogger, type ResolvedReporterConfig } from '@toktaken/harness-core'
+import {
+  createOpenCodeAdapter,
+  extractTurnsFromOpenCodeSession,
+  mapOpenCodeUsage,
+  OPENCODE_PLUGIN_MARKER,
+} from '../src/index.js'
+
+const noopLogger: ReporterLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+}
+
+const dummyConfig: ResolvedReporterConfig = {
+  apiUrl: 'http://127.0.0.1:3333',
+  deviceKey: 'tt_dev_test',
+  disabled: false,
+  debug: false,
+  timeoutMs: 3000,
+  harnessOptions: {},
+  sources: { apiUrl: 'default', deviceKey: 'file' },
+}
+
+describe('@toktaken/harness-opencode', () => {
+  it('adds reasoning into canonical outputTokens so reasoningTokens <= outputTokens', () => {
+    const mapped = mapOpenCodeUsage({
+      input: 2964,
+      output: 128,
+      reasoning: 215,
+      cache: { read: 4352, write: 100 },
+    })
+    assert.deepEqual(mapped, {
+      inputTokens: 2964,
+      outputTokens: 343,
+      cacheReadTokens: 4352,
+      cacheWriteTokens: 100,
+      reasoningTokens: 215,
+    })
+  })
+
+  it('groups OpenCode v2 user/assistant/idle messages into turns with subagent metadata', () => {
+    const extracted = extractTurnsFromOpenCodeSession(
+      {
+        id: 'ses_sub_1',
+        parentId: 'ses_parent_1',
+        directory: '/tmp/oc-project',
+        version: '2.0.18',
+        agent: 'general',
+        timeIdle: 1790086615000,
+      },
+      [
+        {
+          id: 'm_user_1',
+          sessionId: 'ses_sub_1',
+          type: 'user',
+          seq: 1,
+          timeCreated: 1790086600000,
+        },
+        {
+          id: 'm_asst_1',
+          sessionId: 'ses_sub_1',
+          type: 'assistant',
+          seq: 2,
+          timeCreated: 1790086600200,
+          timeCompleted: 1790086605600,
+          agent: 'general',
+          model: { id: 'kimi-for-coding', providerID: 'kimi-code-plan-cn', variant: 'high' },
+          finish: 'tool-calls',
+          tokens: { input: 7764, output: 136, reasoning: 16, cache: { read: 512, write: 0 } },
+        },
+        {
+          id: 'm_asst_2',
+          sessionId: 'ses_sub_1',
+          type: 'assistant',
+          seq: 5,
+          timeCreated: 1790086606000,
+          timeCompleted: 1790086614000,
+          agent: 'general',
+          model: { id: 'kimi-for-coding', providerID: 'kimi-code-plan-cn', variant: 'high' },
+          finish: 'stop',
+          tokens: { input: 1000, output: 200, reasoning: 300, cache: { read: 8000, write: 0 } },
+        },
+        {
+          id: 'm_idle_1',
+          sessionId: 'ses_sub_1',
+          type: 'idle',
+          seq: 6,
+          timeCreated: 1790086615000,
+          outcome: 'succeeded',
+        },
+      ]
+    )
+
+    assert.equal(extracted.turns.length, 1)
+    const turn = extracted.turns[0]!
+    assert.equal(turn.harness, 'opencode')
+    assert.equal(turn.harnessVersion, '2.0.18')
+    assert.equal(turn.status, 'completed')
+    assert.equal(turn.durationMs, 15000)
+    assert.equal(turn.requests.length, 2)
+    assert.equal(turn.requests[0]?.type, 'subagent')
+    assert.equal(turn.requests[0]?.subagentRole, 'general')
+    assert.equal(turn.requests[0]?.provider, 'moonshot')
+    assert.equal(turn.requests[0]?.reasoningEffort, 'high')
+    assert.equal(turn.requests[0]?.stopReason, 'tool_use')
+    assert.equal(turn.requests[0]?.durationMs, 5400)
+    assert.equal(turn.requests[0]?.usage.outputTokens, 152)
+    assert.equal(turn.requests[1]?.usage.outputTokens, 500)
+    assert.equal(turn.requests[1]?.usage.reasoningTokens, 300)
+    assert.equal(turn.requests[1]?.stopReason, 'end_turn')
+    assert.equal(turn.tags?.parentSessionId, 'ses_parent_1')
+  })
+
+  it('installs/uninstalls JSONC opencode.json plugin, handles SQLite hook and offline sync', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-opencode-test-'))
+    try {
+      const configDir = path.join(tmpDir, '.config', 'opencode')
+      const dataDir = path.join(tmpDir, '.local', 'share', 'opencode')
+      await mkdir(configDir, { recursive: true })
+      await mkdir(dataDir, { recursive: true })
+
+      // Write real-world OpenCode JSONC config with trailing comma and existing user plugin.
+      const configPath = path.join(configDir, 'opencode.json')
+      await writeFile(
+        configPath,
+        `{\n  "$schema": "https://opencode.ai/config.json",\n  "plugins": ["custom-user-plugin"],\n}\n`,
+        'utf8'
+      )
+
+      // Seed a real OpenCode v2 SQLite DB.
+      const dbPath = path.join(dataDir, 'opencode.db')
+      const db = new DatabaseSync(dbPath)
+      db.exec(`
+        CREATE TABLE session_v2 (
+          id TEXT PRIMARY KEY,
+          parent_id TEXT,
+          directory TEXT NOT NULL,
+          version TEXT NOT NULL,
+          agent TEXT,
+          model TEXT,
+          time_created INTEGER NOT NULL,
+          time_updated INTEGER NOT NULL,
+          time_idle INTEGER,
+          idle_outcome TEXT
+        );
+        CREATE TABLE session_message (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          time_created INTEGER NOT NULL,
+          time_updated INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+      `)
+      db.prepare(
+        `INSERT INTO session_v2 (id, parent_id, directory, version, agent, model, time_created, time_updated, time_idle, idle_outcome)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        'ses_live_1',
+        '/tmp/oc-demo',
+        '2.0.18',
+        'build',
+        JSON.stringify({ id: 'gpt-6.1-sol', providerID: 'openai', variant: 'high' }),
+        1791356760000,
+        1791356765000,
+        1791356765000,
+        'succeeded'
+      )
+      db.prepare(
+        `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        'msg_u1',
+        'ses_live_1',
+        'user',
+        1,
+        1791356760000,
+        1791356760000,
+        JSON.stringify({ time: { created: 1791356760000 }, text: 'hello' })
+      )
+      db.prepare(
+        `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        'msg_a1',
+        'ses_live_1',
+        'assistant',
+        2,
+        1791356760500,
+        1791356764500,
+        JSON.stringify({
+          time: { created: 1791356760500, completed: 1791356764500 },
+          agent: 'build',
+          model: { id: 'gpt-6.1-sol', providerID: 'openai', variant: 'high' },
+          finish: 'stop',
+          tokens: { input: 500, output: 100, reasoning: 40, cache: { read: 1000, write: 0 } },
+        })
+      )
+      db.prepare(
+        `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        'msg_i1',
+        'ses_live_1',
+        'idle',
+        3,
+        1791356765000,
+        1791356765000,
+        JSON.stringify({ time: { created: 1791356765000 }, outcome: 'succeeded' })
+      )
+      db.close()
+
+      const adapter = createOpenCodeAdapter({ configDir, dataDir, binaryName: null })
+      const installRes = await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+      })
+      assert.equal(installRes.installed, true)
+      assert.ok(existsSync(adapter.getPluginPath()))
+      const pluginCode = await readFile(adapter.getPluginPath(), 'utf8')
+      assert.ok(pluginCode.includes(OPENCODE_PLUGIN_MARKER))
+
+      const savedConfig = JSON.parse(await readFile(configPath, 'utf8')) as { plugins: string[] }
+      assert.equal(savedConfig.plugins.length, 2)
+      assert.equal(savedConfig.plugins[0], 'custom-user-plugin')
+      assert.equal(savedConfig.plugins[1], adapter.getPluginPath())
+
+      const status = await adapter.getStatus()
+      assert.equal(status.installed, true)
+      assert.equal(status.detected, true)
+
+      const cursorStore = new FileCursorStore(path.join(tmpDir, 'cursors'))
+      const hookOut = await adapter.handleHook({
+        event: 'session.idle',
+        rawStdin: JSON.stringify({ event: 'session.idle', sessionId: 'ses_live_1', dbPath }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: path.join(tmpDir, 'bin.js') },
+        config: dummyConfig,
+        cursorStore,
+        logger: noopLogger,
+        now: new Date('2026-12-27T02:00:00.000Z'),
+      })
+      assert.deepEqual(hookOut.stdoutJson, {})
+      assert.equal(hookOut.turns.length, 1)
+      assert.equal(hookOut.turns[0]?.harness, 'opencode')
+      assert.equal(hookOut.turns[0]?.requests[0]?.usage.outputTokens, 140)
+      assert.equal(hookOut.turns[0]?.requests[0]?.usage.reasoningTokens, 40)
+      await cursorStore.setSessions(adapter.id, hookOut.cursorUpdates!)
+
+      // Offline sync skips already reported turns unless includeReported=true.
+      const syncEmpty = await adapter.collectTurns({}, { cursorStore, logger: noopLogger })
+      assert.equal(syncEmpty.scannedSessions, 1)
+      assert.equal(syncEmpty.turns.length, 0)
+
+      const syncAll = await adapter.collectTurns({ includeReported: true }, { cursorStore, logger: noopLogger })
+      assert.equal(syncAll.turns.length, 1)
+
+      const uninstallRes = await adapter.uninstall()
+      assert.equal(uninstallRes.removed, true)
+      assert.equal(existsSync(adapter.getPluginPath()), false)
+      const afterUninstall = JSON.parse(await readFile(configPath, 'utf8')) as { plugins: string[] }
+      assert.deepEqual(afterUninstall.plugins, ['custom-user-plugin'])
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
