@@ -18,6 +18,7 @@ import { DateTime } from 'luxon'
 import { PublicProfileNotFoundException } from '#exceptions/public_profile_exception'
 import type User from '#models/user'
 import type UserRepository from '#repositories/user_repository'
+import PublicProfileIdCodec from '#services/public_profile_id_codec'
 import PublicProfileService from '#services/public_profile_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
@@ -111,26 +112,33 @@ function makeUser(overrides: Partial<User> = {}): User {
 }
 
 test.group('PublicProfileService (unit)', () => {
-  test('throws PublicProfileNotFoundException when slug is missing or user is private', async ({
+  const idCodec = new PublicProfileIdCodec('test-public-profile-secret-key-32!')
+
+  test('throws PublicProfileNotFoundException when slug is invalid, username-like, or user is private', async ({
     assert,
   }) => {
     const repo = {
-      findPublicBySlug: async () => null,
+      findPublicById: async () => null,
       updateVisibility: async () => makeUser({ isPublic: false }),
     } as unknown as UserRepository
     const store = new StubTelemetryStore()
-    const service = new PublicProfileService(repo, store)
+    const service = new PublicProfileService(repo, store, idCodec)
 
     await assert.rejects(() => service.getPublicProfile('mohan'), PublicProfileNotFoundException)
     await assert.rejects(() => service.getPublicProfile('   '), PublicProfileNotFoundException)
+    await assert.rejects(
+      () => service.getPublicProfile(idCodec.encode(42)),
+      PublicProfileNotFoundException
+    )
   })
 
-  test('aggregates privacy-safe public telemetry, enforces 30m turn duration cap, and strips private fields', async ({
+  test('decodes symmetric short ID, aggregates privacy-safe telemetry, enforces 30m turn duration cap, and strips private fields', async ({
     assert,
   }) => {
-    const user = makeUser()
+    const user = makeUser({ id: 42, personalSlug: 'legacy-username-slug' })
+    const expectedShortId = idCodec.encode(42)
     const repo = {
-      findPublicBySlug: async (slug: string) => (slug === 'mohan' ? user : null),
+      findPublicById: async (userId: number) => (userId === 42 ? user : null),
       updateVisibility: async (_userId: number, isPublic: boolean) => makeUser({ isPublic }),
     } as unknown as UserRepository
 
@@ -234,8 +242,8 @@ test.group('PublicProfileService (unit)', () => {
       },
     })
 
-    const service = new PublicProfileService(repo, store)
-    const response = await service.getPublicProfile('MoHan', {
+    const service = new PublicProfileService(repo, store, idCodec)
+    const response = await service.getPublicProfile(expectedShortId.toUpperCase(), {
       range: 'last_7d',
       tzOffsetMinutes: 480,
     })
@@ -244,7 +252,8 @@ test.group('PublicProfileService (unit)', () => {
     assert.deepEqual(store.lastSummaryQuery?.filters, { ownerUserIds: [42] })
     assert.equal(response.range, 'last_7d')
     assert.equal(response.profile.displayName, 'Mo Han')
-    assert.equal(response.profile.personalSlug, 'mohan')
+    assert.equal(response.profile.personalSlug, expectedShortId)
+    assert.notEqual(response.profile.personalSlug, 'legacy-username-slug')
     assert.equal(response.summary.totalTokens, 1_500_000)
     assert.equal(response.summary.normalOutputTokens, 180_000)
     assert.equal(response.summary.reasoningTokens, 120_000)
@@ -258,21 +267,25 @@ test.group('PublicProfileService (unit)', () => {
     const serialized = JSON.stringify(response)
     assert.notInclude(serialized, 'secret@example.com')
     assert.notInclude(serialized, '+8613800000000')
+    assert.notInclude(serialized, 'legacy-username-slug')
     assert.notInclude(serialized, 'estimatedCostUsd')
     assert.notInclude(serialized, 'errorCount')
   })
 
-  test('updates user visibility flag via repository', async ({ assert }) => {
+  test('updates user visibility flag via repository and returns encoded short ID', async ({
+    assert,
+  }) => {
+    const expectedShortId = idCodec.encode(42)
     const repo = {
-      findPublicBySlug: async () => null,
+      findPublicById: async () => null,
       updateVisibility: async (_userId: number, isPublic: boolean) => makeUser({ isPublic }),
     } as unknown as UserRepository
-    const service = new PublicProfileService(repo, new StubTelemetryStore())
+    const service = new PublicProfileService(repo, new StubTelemetryStore(), idCodec)
 
     const enabled = await service.updateVisibility(42, true)
-    assert.deepEqual(enabled, { isPublic: true, personalSlug: 'mohan' })
+    assert.deepEqual(enabled, { isPublic: true, personalSlug: expectedShortId })
 
     const disabled = await service.updateVisibility(42, false)
-    assert.deepEqual(disabled, { isPublic: false, personalSlug: 'mohan' })
+    assert.deepEqual(disabled, { isPublic: false, personalSlug: expectedShortId })
   })
 })

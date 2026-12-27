@@ -4,10 +4,17 @@ import {
   PUBLIC_PROFILE_RANGES,
 } from '@toktaken/shared'
 import vine from '@vinejs/vine'
+import { PUBLIC_PROFILE_ID_PATTERN } from '#services/public_profile_id_codec'
 
 export const updateProfileVisibilityValidator = vine.compile(
   vine.object({
     isPublic: vine.boolean(),
+  })
+)
+
+export const publicProfileParamsValidator = vine.compile(
+  vine.object({
+    slug: vine.string().trim().toLowerCase().regex(PUBLIC_PROFILE_ID_PATTERN),
   })
 )
 

@@ -10,23 +10,26 @@ import OAuthManager from '#auth/oauth/oauth_manager'
 import type User from '#models/user'
 import OrganizationRepository from '#repositories/organization_repository'
 import UserRepository from '#repositories/user_repository'
+import PublicProfileIdCodec from '#services/public_profile_id_codec'
 
 @inject()
 export default class AuthSessionService {
   constructor(
     private readonly oauthManager: OAuthManager,
     private readonly userRepository: UserRepository,
-    private readonly organizationRepository: OrganizationRepository
+    private readonly organizationRepository: OrganizationRepository,
+    private readonly publicProfileIdCodec: PublicProfileIdCodec
   ) {}
 
   async buildUserProfile(user: User, requestedScope?: string | null): Promise<AuthUserProfile> {
     const hydratedUser = (await this.userRepository.findByIdWithIdentities(user.id)) ?? user
     const organizations = await this.organizationRepository.listForUser(hydratedUser.id)
+    const publicProfileId = this.publicProfileIdCodec.encode(hydratedUser.id)
 
     const personalScope: AnalyticsScopeRef = {
       type: 'personal',
       id: String(hydratedUser.id),
-      slug: hydratedUser.personalSlug ?? 'personal',
+      slug: publicProfileId,
       name: hydratedUser.displayName,
       avatarUrl: hydratedUser.avatarUrl,
     }
@@ -60,7 +63,7 @@ export default class AuthSessionService {
       email: hydratedUser.email,
       phoneNumber: hydratedUser.phoneNumber,
       avatarUrl: hydratedUser.avatarUrl,
-      personalSlug: hydratedUser.personalSlug,
+      personalSlug: publicProfileId,
       isPublic: Boolean(hydratedUser.isPublic),
       initials: hydratedUser.initials,
       identities,

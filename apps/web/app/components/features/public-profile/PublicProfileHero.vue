@@ -131,10 +131,11 @@ function handleShareLink() {
       {{ profile.displayName }}
     </h1>
 
-    <p class="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 text-[14px] text-muted-foreground">
-      <span>@{{ profile.personalSlug }}</span>
-      <span v-if="memberSinceLabel" aria-hidden="true">·</span>
-      <span v-if="memberSinceLabel">加入于 {{ memberSinceLabel }}</span>
+    <p
+      v-if="memberSinceLabel"
+      class="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 text-[14px] text-muted-foreground"
+    >
+      <span>加入于 {{ memberSinceLabel }}</span>
     </p>
 
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2" role="group" aria-label="统计周期与分享">

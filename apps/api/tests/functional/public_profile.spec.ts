@@ -9,6 +9,7 @@ import type {
   UpdateProfileVisibilityResponse,
 } from '@toktaken/shared'
 import User from '#models/user'
+import PublicProfileIdCodec, { PUBLIC_PROFILE_ID_PATTERN } from '#services/public_profile_id_codec'
 
 function unwrapData<T>(body: unknown): T {
   return (body as { data: T }).data
@@ -20,9 +21,11 @@ function getErrorCode(body: unknown): string {
 
 test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (group) => {
   const suffix = randomUUID().slice(0, 8)
-  const slug = `pub-user-${suffix}`
+  const legacySlug = `pub-user-${suffix}`
   const createdDeviceIds: string[] = []
+  const idCodec = new PublicProfileIdCodec()
   let owner: User
+  let publicId: string
 
   group.setup(async () => {
     owner = await User.create({
@@ -30,9 +33,10 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
       email: `pub-${suffix}@toktaken.test`,
       phoneNumber: '+8613900001234',
       avatarUrl: null,
-      personalSlug: slug,
+      personalSlug: legacySlug,
       isPublic: false,
     })
+    publicId = idCodec.encode(owner.id)
   })
 
   group.teardown(async () => {
@@ -51,9 +55,14 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     assert,
   }) => {
     // 1. Default private state returns 404 to unauthenticated visitors
-    const initialPublicRes = await client.get(`/api/v1/public/profiles/${slug}`)
+    const initialPublicRes = await client.get(`/api/v1/public/profiles/${publicId}`)
     initialPublicRes.assertStatus(404)
     assert.equal(getErrorCode(initialPublicRes.body()), 'E_PUBLIC_PROFILE_NOT_FOUND')
+
+    // Legacy username slug is always rejected with 404
+    const legacySlugRes = await client.get(`/api/v1/public/profiles/${legacySlug}`)
+    legacySlugRes.assertStatus(404)
+    assert.equal(getErrorCode(legacySlugRes.body()), 'E_PUBLIC_PROFILE_NOT_FOUND')
 
     // 2. Unauthenticated visibility toggle is rejected with 401
     const unauthToggle = await client
@@ -111,21 +120,24 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     enableRes.assertStatus(200)
     const enabled = unwrapData<UpdateProfileVisibilityResponse>(enableRes.body())
     assert.isTrue(enabled.isPublic)
-    assert.equal(enabled.personalSlug, slug)
+    assert.equal(enabled.personalSlug, publicId)
+    assert.match(enabled.personalSlug ?? '', PUBLIC_PROFILE_ID_PATTERN)
+    assert.notEqual(enabled.personalSlug, legacySlug)
 
-    // Session reflects isPublic: true
+    // Session reflects isPublic: true and encrypted public profile ID
     const sessionRes = await client.get('/api/v1/auth/session').loginAs(owner)
     sessionRes.assertStatus(200)
     const session = unwrapData<AuthSessionResponse>(sessionRes.body())
     assert.isTrue(session.user?.isPublic)
+    assert.equal(session.user?.personalSlug, publicId)
 
-    // 5. Unauthenticated visitor can now read public profile showcase
-    const publicRes = await client.get(`/api/v1/public/profiles/${slug}?range=last_30d`)
+    // 5. Unauthenticated visitor can now read public profile showcase via encrypted short ID
+    const publicRes = await client.get(`/api/v1/public/profiles/${publicId}?range=last_30d`)
     publicRes.assertStatus(200)
     const showcase = unwrapData<PublicProfileResponse>(publicRes.body())
 
     assert.equal(showcase.profile.displayName, owner.displayName)
-    assert.equal(showcase.profile.personalSlug, slug)
+    assert.equal(showcase.profile.personalSlug, publicId)
     assert.equal(showcase.summary.totalTokens, 6000)
     assert.equal(showcase.summary.turnCount, 1)
     assert.equal(showcase.summary.requestCount, 1)
@@ -136,27 +148,29 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     assert.equal(showcase.heatmap.days.length, 365)
     assert.isAtLeast(showcase.heatmap.summary.activeDays, 1)
 
-    // Strictly verify zero sensitive/private data leakage
+    // Strictly verify zero sensitive/private data leakage (including legacy username slug)
     const serialized = JSON.stringify(showcase)
     assert.notInclude(serialized, owner.email!)
     assert.notInclude(serialized, owner.phoneNumber!)
+    assert.notInclude(serialized, legacySlug)
     assert.notInclude(serialized, 'Secret Laptop Name')
     assert.notInclude(serialized, 'secret-internal-project')
     assert.notInclude(serialized, 'estimatedCostUsd')
 
-    // 5b. Unauthenticated public leaderboard includes the opted-in public user
+    // 5b. Unauthenticated public leaderboard includes the opted-in public user with encrypted short ID
     const boardWhilePublicRes = await client.get(
       '/api/v1/public/leaderboard?range=last_30d&sortBy=tokens'
     )
     boardWhilePublicRes.assertStatus(200)
     const boardWhilePublic = unwrapData<PublicLeaderboardResponse>(boardWhilePublicRes.body())
-    const foundEntry = boardWhilePublic.entries.find((item) => item.personalSlug === slug)
+    const foundEntry = boardWhilePublic.entries.find((item) => item.personalSlug === publicId)
     assert.isDefined(foundEntry)
     assert.equal(foundEntry?.totalTokens, 6000)
     assert.equal(foundEntry?.topModel, 'claude-sonnet-4-5')
     assert.equal(foundEntry?.topHarness, 'claude-code')
     const boardSerialized = JSON.stringify(boardWhilePublic)
     assert.notInclude(boardSerialized, owner.email!)
+    assert.notInclude(boardSerialized, legacySlug)
     assert.notInclude(boardSerialized, 'estimatedCostUsd')
 
     // 6. Disabling visibility immediately returns 404 again and removes user from leaderboard
@@ -166,7 +180,7 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
       .json({ isPublic: false })
     disableRes.assertStatus(200)
 
-    const afterDisableRes = await client.get(`/api/v1/public/profiles/${slug}`)
+    const afterDisableRes = await client.get(`/api/v1/public/profiles/${publicId}`)
     afterDisableRes.assertStatus(404)
     assert.equal(getErrorCode(afterDisableRes.body()), 'E_PUBLIC_PROFILE_NOT_FOUND')
 
@@ -175,6 +189,6 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
     )
     boardAfterDisableRes.assertStatus(200)
     const boardAfterDisable = unwrapData<PublicLeaderboardResponse>(boardAfterDisableRes.body())
-    assert.isUndefined(boardAfterDisable.entries.find((item) => item.personalSlug === slug))
+    assert.isUndefined(boardAfterDisable.entries.find((item) => item.personalSlug === publicId))
   })
 })

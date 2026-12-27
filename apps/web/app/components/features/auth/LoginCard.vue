@@ -18,8 +18,8 @@ const errorProvider = computed(() =>
 
 const nextPath = computed(() => (typeof route.query.next === 'string' ? route.query.next : '/'))
 const isFromShare = computed(() => route.query.from === 'share')
-const referralSlug = computed(() =>
-  typeof route.query.ref === 'string' && route.query.ref.trim() ? route.query.ref.trim() : null
+const hasReferral = computed(
+  () => typeof route.query.ref === 'string' && route.query.ref.trim().length > 0
 )
 
 function handleSelectProvider(provider: AuthProviderDescriptor) {
@@ -42,8 +42,8 @@ function handleSelectProvider(provider: AuthProviderDescriptor) {
       <GoogleIcon name="auto_awesome" :size="18" :filled="true" class="mt-0.5 shrink-0" />
       <span>
         {{
-          referralSlug
-            ? `来自 @${referralSlug} 的公开主页分享。登录后即可接入设备，生成你的专属 2:3 分享图。`
+          hasReferral
+            ? '通过好友分享的 TokTaken 公开主页进入。登录后即可接入设备，生成你的专属 2:3 分享图。'
             : '登录后即可接入设备，追踪多工具 Token 消耗并生成专属 2:3 分享图。'
         }}
       </span>

@@ -1,10 +1,28 @@
 import { test } from '@japa/runner'
-import type { TelemetryBreakdownItem } from '@toktaken/shared'
-import {
+import type {
+  HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
+  TelemetrySummaryMetrics,
+  TelemetrySummaryQuery,
+  TelemetryTimeSeriesPoint,
+  TelemetryTimeSeriesQuery,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
+} from '@toktaken/shared'
+import type User from '#models/user'
+import type UserRepository from '#repositories/user_repository'
+import PublicLeaderboardService, {
   buildPublicLeaderboardData,
   CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS,
   type PublicLeaderboardUserMeta,
 } from '#services/public_leaderboard_service'
+import PublicProfileIdCodec from '#services/public_profile_id_codec'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 function makeRow(
   overrides: Partial<TelemetryBreakdownItem> & { key: string }
@@ -149,5 +167,75 @@ test.group('PublicLeaderboardService aggregator (unit)', () => {
       byReasoning.entries.map((e) => e.personalSlug),
       ['bob', 'carol', 'alice']
     )
+  })
+
+  test('PublicLeaderboardService encodes public user IDs via codec even when DB personalSlug is null', async ({
+    assert,
+  }) => {
+    const idCodec = new PublicProfileIdCodec('test-leaderboard-codec-secret-32!')
+    const repo = {
+      listPublicProfiles: async () =>
+        [
+          {
+            id: 7,
+            personalSlug: null,
+            displayName: 'Null Slug Dev',
+            initials: 'NS',
+            avatarUrl: null,
+          },
+          {
+            id: 8,
+            personalSlug: 'legacy-username',
+            displayName: 'Legacy Slug Dev',
+            initials: 'LS',
+            avatarUrl: null,
+          },
+        ] as unknown as User[],
+    } as unknown as UserRepository
+
+    class StubStore extends TelemetryStoreContract {
+      readonly driverName = 'postgres'
+      async ingestTurn(_record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+        throw new Error('not used')
+      }
+      async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
+        throw new Error('not used')
+      }
+      async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
+        return []
+      }
+      async queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+        if (query.dimension === 'ownerUserId' && !query.secondaryDimension) {
+          return [
+            makeRow({ key: '7', totalTokens: 300_000 }),
+            makeRow({ key: '8', totalTokens: 150_000 }),
+          ]
+        }
+        return []
+      }
+      async queryRecentTurns(
+        _query: TelemetryRecentTurnsQuery
+      ): Promise<TelemetryRecentTurnItem[]> {
+        return []
+      }
+      async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+        return { models: [], harnesses: [], deviceIds: [], requestTypes: [], reasoningEfforts: [] }
+      }
+      async deleteByDevice(_deviceId: string) {
+        return { deletedRequests: 0, deletedTurns: 0 }
+      }
+      async healthCheck(): Promise<HealthDependencyStatus> {
+        return { status: 'up', driver: 'postgres', latencyMs: 1 }
+      }
+    }
+
+    const service = new PublicLeaderboardService(repo, new StubStore(), idCodec)
+    const response = await service.getLeaderboard({ range: 'last_7d', sortBy: 'tokens' })
+
+    assert.equal(response.summary.publicProfileCount, 2)
+    assert.equal(response.entries.length, 2)
+    assert.equal(response.entries[0]?.personalSlug, idCodec.encode(7))
+    assert.equal(response.entries[1]?.personalSlug, idCodec.encode(8))
+    assert.notInclude(JSON.stringify(response), 'legacy-username')
   })
 })

@@ -1,9 +1,11 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
+import { PublicProfileNotFoundException } from '#exceptions/public_profile_exception'
 import PublicLeaderboardService from '#services/public_leaderboard_service'
 import PublicProfileService from '#services/public_profile_service'
 import {
   publicLeaderboardQueryValidator,
+  publicProfileParamsValidator,
   publicProfileQueryValidator,
 } from '#validators/public_profile'
 
@@ -15,11 +17,16 @@ export default class PublicProfilesController {
   ) {}
 
   async show({ params, request, serialize }: HttpContext) {
+    const rawSlug = String(params.slug ?? '')
+    const [slugError, routeParams] = await publicProfileParamsValidator.tryValidate({
+      slug: rawSlug,
+    })
+    if (slugError) {
+      throw new PublicProfileNotFoundException(rawSlug)
+    }
+
     const query = await publicProfileQueryValidator.validate(request.qs())
-    const profile = await this.publicProfileService.getPublicProfile(
-      String(params.slug ?? ''),
-      query
-    )
+    const profile = await this.publicProfileService.getPublicProfile(routeParams.slug, query)
     return serialize(profile)
   }
 

@@ -99,7 +99,6 @@ function rankBadgeClass(rank: number): string {
                       我
                     </span>
                   </div>
-                  <p class="ds-micro truncate text-muted-foreground">@{{ row.personalSlug }}</p>
                 </div>
               </NuxtLink>
             </td>

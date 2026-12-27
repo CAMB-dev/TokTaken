@@ -354,7 +354,7 @@ export async function renderPublicProfilePosterBlob(
   ctx.fillText(truncateText(ctx, data.profile.displayName, INNER_W), W / 2, 444)
 
   const since = formatMemberSince(data.profile.memberSince)
-  const subLine = since ? `@${data.profile.personalSlug}  ·  ${since}` : `@${data.profile.personalSlug}`
+  const subLine = since ? `TokTaken 开发者  ·  ${since}` : 'TokTaken 开发者'
   ctx.fillStyle = p.inkMuted
   ctx.font = `400 24px ${p.fontFamily}`
   ctx.fillText(truncateText(ctx, subLine, INNER_W), W / 2, 492)

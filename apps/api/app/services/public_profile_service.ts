@@ -24,6 +24,7 @@ import {
   formatLocalTrendBucketLabel,
   resolveOverviewTrendWindow,
 } from '#services/overview_trend_windows'
+import PublicProfileIdCodec from '#services/public_profile_id_codec'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -220,7 +221,8 @@ function buildPublicReasoningEfforts(
 export default class PublicProfileService {
   constructor(
     private readonly userRepository: UserRepository,
-    private readonly telemetryStore: TelemetryStoreContract
+    private readonly telemetryStore: TelemetryStoreContract,
+    private readonly idCodec: PublicProfileIdCodec
   ) {}
 
   async updateVisibility(
@@ -230,7 +232,7 @@ export default class PublicProfileService {
     const updatedUser = await this.userRepository.updateVisibility(userId, isPublic)
     return {
       isPublic: Boolean(updatedUser.isPublic),
-      personalSlug: updatedUser.personalSlug,
+      personalSlug: this.idCodec.encode(updatedUser.id),
     }
   }
 
@@ -239,14 +241,17 @@ export default class PublicProfileService {
     params: PublicProfileQueryParams = {}
   ): Promise<PublicProfileResponse> {
     const normalizedSlug = slug.trim().toLowerCase()
-    if (!normalizedSlug) {
-      throw new PublicProfileNotFoundException(slug)
+    const userId = this.idCodec.decode(normalizedSlug)
+    if (userId === null) {
+      throw new PublicProfileNotFoundException(normalizedSlug || slug)
     }
 
-    const user = await this.userRepository.findPublicBySlug(normalizedSlug)
-    if (!user || !user.personalSlug) {
+    const user = await this.userRepository.findPublicById(userId)
+    if (!user) {
       throw new PublicProfileNotFoundException(normalizedSlug)
     }
+
+    const publicId = this.idCodec.encode(user.id)
 
     const range: PublicProfileRange = params.range ?? 'last_30d'
     const tzOffsetMinutes = normalizeTzOffsetMinutes(params.tzOffsetMinutes)
@@ -363,7 +368,7 @@ export default class PublicProfileService {
         displayName: user.displayName,
         initials: user.initials,
         avatarUrl: user.avatarUrl,
-        personalSlug: user.personalSlug,
+        personalSlug: publicId,
         memberSince: user.createdAt.toISO() ?? trendWindow.generatedAt,
       },
       summary,

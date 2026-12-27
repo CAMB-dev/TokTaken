@@ -11,6 +11,7 @@ import type {
 } from '@toktaken/shared'
 import UserRepository from '#repositories/user_repository'
 import { resolveOverviewTrendWindow } from '#services/overview_trend_windows'
+import PublicProfileIdCodec from '#services/public_profile_id_codec'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 const DEFAULT_LEADERBOARD_LIMIT = 50
@@ -240,7 +241,8 @@ export function buildPublicLeaderboardData(options: {
 export default class PublicLeaderboardService {
   constructor(
     private readonly userRepository: UserRepository,
-    private readonly telemetryStore: TelemetryStoreContract
+    private readonly telemetryStore: TelemetryStoreContract,
+    private readonly idCodec: PublicProfileIdCodec
   ) {}
 
   async getLeaderboard(
@@ -256,15 +258,13 @@ export default class PublicLeaderboardService {
 
     const window = resolveOverviewTrendWindow(range, tzOffsetMinutes)
     const publicUserModels = await this.userRepository.listPublicProfiles()
-    const publicUsers: PublicLeaderboardUserMeta[] = publicUserModels
-      .filter((u) => Boolean(u.personalSlug))
-      .map((u) => ({
-        id: u.id,
-        personalSlug: u.personalSlug!,
-        displayName: u.displayName,
-        initials: u.initials,
-        avatarUrl: u.avatarUrl,
-      }))
+    const publicUsers: PublicLeaderboardUserMeta[] = publicUserModels.map((u) => ({
+      id: u.id,
+      personalSlug: this.idCodec.encode(u.id),
+      displayName: u.displayName,
+      initials: u.initials,
+      avatarUrl: u.avatarUrl,
+    }))
 
     if (publicUsers.length === 0) {
       return {

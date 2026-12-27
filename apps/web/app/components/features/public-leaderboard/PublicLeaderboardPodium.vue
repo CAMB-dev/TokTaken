@@ -103,7 +103,6 @@ function isViewer(slug: string): boolean {
           我
         </span>
       </div>
-      <p class="ds-micro truncate text-muted-foreground">@{{ slot.entry.personalSlug }}</p>
 
       <div class="mt-4 w-full rounded-[14px] bg-(--md-sys-color-surface-container-low) px-3 py-2.5">
         <p class="ds-micro text-muted-foreground">{{ leaderboardSortLabel(sortBy) }}</p>
