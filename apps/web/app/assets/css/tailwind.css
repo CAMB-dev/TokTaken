@@ -858,6 +858,10 @@ html.ds,
 }
 
 /* M3 开关（用于公开个人主页设置等单布尔开关） */
+.ds-switch[role='switch']::before {
+  content: none;
+}
+
 .ds-switch {
   position: relative;
   display: inline-flex;
