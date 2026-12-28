@@ -1,0 +1,563 @@
+import { existsSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
+import {
+  createReporterLogger,
+  DiskSpoolStore,
+  loadReporterConfig,
+  maskDeviceKey,
+  RelayClient,
+  TelemetryReporter,
+  TokTakenIngestClient,
+  type FlushSummary,
+  type HarnessRegistry,
+  type RelayPingResponse,
+  type ReporterPaths,
+  type ResolvedReporterConfig,
+} from '@toktaken/harness-core'
+import { formatFlushSummary } from './sync-runner.js'
+import { CLI_VERSION, type CliUi, type KeyValueRow } from './ui.js'
+
+export function formatRelayStatusBadge(ping: RelayPingResponse | null): string {
+  if (!ping) {
+    return 'stopped (on-demand)'
+  }
+  const enabledUpstreams = ping.upstreams.filter((u) => u.enabled).length
+  return `running (pid=${ping.pid}, upstreams=${enabledUpstreams})`
+}
+
+export function renderHarnessList(
+  registry: HarnessRegistry,
+  writeOut: (s: string) => void,
+  ui: CliUi
+): void {
+  const adapters = registry.list()
+  writeOut(`${ui.section(`Registered harnesses (${adapters.length})`)}\n`)
+  for (const adapter of adapters) {
+    const aliasText =
+      adapter.aliases && adapter.aliases.length > 0
+        ? ` ${ui.dim(`[aliases: ${adapter.aliases.join(', ')}]`)}`
+        : ''
+    writeOut(
+      `  ${ui.cyan('•')} ${ui.bold(adapter.id.padEnd(18))} ${adapter.displayName}${aliasText} ${ui.dim(`— ${adapter.description}`)}\n`
+    )
+  }
+}
+
+export async function renderConfigShow(
+  paths: ReporterPaths,
+  env: NodeJS.ProcessEnv,
+  writeOut: (s: string) => void,
+  ui: CliUi
+): Promise<ResolvedReporterConfig> {
+  const config = await loadReporterConfig({ paths, env })
+  writeOut(`${ui.section('当前连接与全局配置')}\n`)
+  writeOut(
+    `${ui.kvRows([
+      { key: 'Config file', value: paths.configFile },
+      { key: 'API URL', value: `${config.apiUrl} ${ui.dim(`(${config.sources.apiUrl})`)}` },
+      {
+        key: 'Device Key',
+        value: `${maskDeviceKey(config.deviceKey)} ${ui.dim(`(${config.sources.deviceKey})`)}`,
+      },
+      { key: 'Disabled', value: String(config.disabled) },
+      { key: 'Debug', value: String(config.debug) },
+      { key: 'Timeout', value: `${config.timeoutMs}ms` },
+    ])}\n`
+  )
+
+  if (config.upstreams.length > 1) {
+    writeOut(
+      `\n${ui.section(`Upstreams (${config.upstreams.length} configured, source=${config.sources.upstreams})`)}\n`
+    )
+    for (const upstream of config.upstreams) {
+      const stateLabel = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
+      const badge = ui.badge(stateLabel, upstream.enabled ? 'success' : 'muted')
+      writeOut(
+        `  ${ui.cyan('•')} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}`)}\n`
+      )
+    }
+  }
+
+  return config
+}
+
+export async function renderUpstreamList(options: {
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  writeOut: (s: string) => void
+  ui: CliUi
+  asJson?: boolean
+}): Promise<ResolvedReporterConfig> {
+  const { paths, env, writeOut, ui, asJson } = options
+  const config = await loadReporterConfig({ paths, env })
+
+  if (asJson) {
+    writeOut(
+      `${JSON.stringify(
+        {
+          source: config.sources.upstreams,
+          upstreams: config.upstreams.map((u) => ({
+            name: u.name,
+            apiUrl: u.apiUrl,
+            deviceKey: maskDeviceKey(u.deviceKey),
+            hasDeviceKey: Boolean(u.deviceKey),
+            enabled: u.enabled,
+            primary: Boolean(u.primary),
+            timeoutMs: u.timeoutMs,
+            source: u.source,
+          })),
+        },
+        null,
+        2
+      )}\n`
+    )
+    return config
+  }
+
+  writeOut(
+    `${ui.section(`Configured upstreams (${config.upstreams.length}, source=${config.sources.upstreams})`)}\n`
+  )
+  for (const upstream of config.upstreams) {
+    const label = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
+    const badge = ui.badge(label, upstream.enabled ? 'success' : 'muted')
+    const dot = upstream.enabled ? ui.green('●') : ui.dim('○')
+    writeOut(
+      `  ${dot} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms`)}\n`
+    )
+  }
+
+  return config
+}
+
+export async function renderStatusReport(options: {
+  registry: HarnessRegistry
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  writeOut: (s: string) => void
+  ui: CliUi
+  asJson?: boolean
+  fetchImpl?: typeof fetch
+}): Promise<{
+  config: ResolvedReporterConfig
+  pendingSpool: number
+  relayPing: RelayPingResponse | null
+}> {
+  const { registry, paths, env, writeOut, ui, asJson, fetchImpl } = options
+  const config = await loadReporterConfig({ paths, env })
+  const spool = new DiskSpoolStore({
+    spoolDir: paths.spoolDir,
+    deadLetterDir: paths.deadLetterDir,
+  })
+
+  const upstreamNames = config.upstreams.map((u) => u.name)
+  const relayClient = new RelayClient({ socketPath: paths.relaySocketPath })
+
+  const [upstreamHealths, pendingSpool, pendingByUpstream, harnesses, relayPing] =
+    await Promise.all([
+      Promise.all(
+        config.upstreams.map(async (upstream) => {
+          const client = new TokTakenIngestClient({
+            apiUrl: upstream.apiUrl,
+            deviceKey: upstream.deviceKey,
+            timeoutMs: Math.min(upstream.timeoutMs, 3_000),
+            ...(fetchImpl ? { fetchImpl } : {}),
+          })
+          const health = await client.checkHealth()
+          return { upstream, health }
+        })
+      ),
+      spool.count(),
+      spool.countPendingByUpstream(upstreamNames),
+      Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+      relayClient.ping(),
+    ])
+
+  const primaryEntry =
+    upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
+  const health = primaryEntry?.health ?? { ok: false, error: 'No upstream configured' }
+
+  if (asJson) {
+    writeOut(
+      `${JSON.stringify(
+        {
+          config: {
+            apiUrl: config.apiUrl,
+            deviceKey: maskDeviceKey(config.deviceKey),
+            hasDeviceKey: Boolean(config.deviceKey),
+            disabled: config.disabled,
+            sources: config.sources,
+          },
+          health,
+          relay: relayPing
+            ? {
+                running: true,
+                pid: relayPing.pid,
+                startedAt: relayPing.startedAt,
+                socketPath: paths.relaySocketPath,
+                upstreams: relayPing.upstreams,
+                pendingRealtimeCount: relayPing.pendingRealtimeCount,
+              }
+            : {
+                running: false,
+                socketPath: paths.relaySocketPath,
+              },
+          upstreams: upstreamHealths.map(({ upstream, health: h }) => ({
+            name: upstream.name,
+            apiUrl: upstream.apiUrl,
+            deviceKey: maskDeviceKey(upstream.deviceKey),
+            hasDeviceKey: Boolean(upstream.deviceKey),
+            enabled: upstream.enabled,
+            primary: Boolean(upstream.primary),
+            source: upstream.source,
+            timeoutMs: upstream.timeoutMs,
+            health: h,
+            pendingSpool: pendingByUpstream[upstream.name] ?? 0,
+          })),
+          spool: {
+            pending: pendingSpool,
+            byUpstream: pendingByUpstream,
+          },
+          harnesses,
+        },
+        null,
+        2
+      )}\n`
+    )
+    return { config, pendingSpool, relayPing }
+  }
+
+  const relaySummaryText = formatRelayStatusBadge(relayPing)
+  writeOut(
+    `${ui.banner(
+      `TokTaken Harness Reporter v${CLI_VERSION} · 运行状态`,
+      '多上游连接可达性 · 本地待发队列 · 实时中继与插件状态'
+    )}\n`
+  )
+  writeOut(`\n${ui.section('连接与队列概览')}\n`)
+
+  if (upstreamHealths.length <= 1) {
+    const healthText = health.ok
+      ? ui.green('reachable')
+      : ui.red(`unreachable: ${health.error ?? 'error'}`)
+    writeOut(
+      `${ui.kvRows([
+        { key: 'API URL', value: `${config.apiUrl} (${healthText})` },
+        {
+          key: 'DeviceKey',
+          value: `${maskDeviceKey(config.deviceKey)} ${ui.dim(`(${config.sources.deviceKey})`)}`,
+        },
+        {
+          key: 'Reporting',
+          value: config.disabled ? ui.yellow('paused (disabled=true)') : ui.green('active'),
+        },
+        { key: 'Spool', value: `${pendingSpool} pending turn(s)` },
+        { key: 'Relay', value: relaySummaryText },
+      ])}\n`
+    )
+  } else {
+    const enabledCount = config.upstreams.filter((u) => u.enabled).length
+    writeOut(
+      `${ui.kvRows([
+        {
+          key: 'Reporting',
+          value: config.disabled ? ui.yellow('paused (disabled=true)') : ui.green('active'),
+        },
+        { key: 'Spool', value: `${pendingSpool} pending turn(s)` },
+        { key: 'Relay', value: relaySummaryText },
+      ])}\n`
+    )
+    writeOut(
+      `\n${ui.section(`Upstreams (${enabledCount}/${config.upstreams.length} enabled)`)}\n`
+    )
+    for (const { upstream, health: h } of upstreamHealths) {
+      const stateBadge = ui.badge(
+        upstream.enabled ? 'enabled' : 'disabled',
+        upstream.enabled ? 'success' : 'muted'
+      )
+      const healthBadge = h.ok
+        ? ui.green('reachable')
+        : ui.red(`unreachable: ${h.error ?? 'error'}`)
+      const pending = pendingByUpstream[upstream.name] ?? 0
+      writeOut(
+        `  ${upstream.enabled ? ui.green('●') : ui.dim('○')} ${ui.bold(upstream.name.padEnd(14))} ${stateBadge} ${upstream.apiUrl} (${healthBadge}) | key=${maskDeviceKey(upstream.deviceKey)} | pending=${pending}\n`
+      )
+    }
+  }
+
+  writeOut(`\n${ui.section('Harnesses')}\n`)
+  for (const item of harnesses) {
+    const badge = item.installed
+      ? ui.badge('installed', 'success')
+      : item.detected
+        ? ui.badge('detected', 'info')
+        : ui.badge('not found', 'muted')
+    const dot = item.installed ? ui.green('●') : item.detected ? ui.cyan('•') : ui.dim('○')
+    writeOut(
+      `  ${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' | '))}\n`
+    )
+  }
+
+  return { config, pendingSpool, relayPing }
+}
+
+export async function renderDoctorReport(options: {
+  registry: HarnessRegistry
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  writeOut: (s: string) => void
+  ui: CliUi
+  fetchImpl?: typeof fetch
+}): Promise<void> {
+  const { registry, paths, env, writeOut, ui, fetchImpl } = options
+  const config = await loadReporterConfig({ paths, env })
+  const spool = new DiskSpoolStore({
+    spoolDir: paths.spoolDir,
+    deadLetterDir: paths.deadLetterDir,
+  })
+  const upstreamNames = config.upstreams.map((u) => u.name)
+  const relayClient = new RelayClient({ socketPath: paths.relaySocketPath })
+
+  const [upstreamHealths, pendingSpool, pendingByUpstream, deadLetters, statuses, relayPing] =
+    await Promise.all([
+      Promise.all(
+        config.upstreams.map(async (upstream) => {
+          const client = new TokTakenIngestClient({
+            apiUrl: upstream.apiUrl,
+            deviceKey: upstream.deviceKey,
+            timeoutMs: Math.min(upstream.timeoutMs, 3_000),
+            ...(fetchImpl ? { fetchImpl } : {}),
+          })
+          return { upstream, health: await client.checkHealth() }
+        })
+      ),
+      spool.count(),
+      spool.countPendingByUpstream(upstreamNames),
+      countJsonFiles(paths.deadLetterDir),
+      Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+      relayClient.ping(),
+    ])
+
+  const primary = upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
+  const primaryHealth = primary?.health ?? { ok: false, error: 'unreachable' }
+
+  writeOut(
+    `${ui.banner(
+      `TokTaken Reporter Doctor v${CLI_VERSION} · 本机健康诊断`,
+      '配置文件 · 遥测驱动连通性 · 死信队列 · 适配器健康自检'
+    )}\n`
+  )
+  writeOut(`\n${ui.section('核心配置与连通性')}\n`)
+
+  const rows: KeyValueRow[] = [
+    {
+      key: 'Config file',
+      value: `${paths.configFile}${existsSync(paths.configFile) ? '' : ui.dim(' (not created yet)')}`,
+    },
+    { key: 'State dir', value: paths.stateDir },
+  ]
+
+  if (upstreamHealths.length <= 1) {
+    rows.push({
+      key: 'API endpoint',
+      value: `${config.apiUrl} -> ${
+        primaryHealth.ok
+          ? ui.green(
+              `OK (${primaryHealth.service ?? 'api'}, driver=${primaryHealth.telemetryDriver ?? 'unknown'})`
+            )
+          : ui.red(`FAIL (${primaryHealth.error ?? 'unreachable'})`)
+      }`,
+    })
+    rows.push({
+      key: 'Device key',
+      value: config.deviceKey
+        ? `${maskDeviceKey(config.deviceKey)} ${ui.dim(`(${config.sources.deviceKey})`)}`
+        : ui.yellow(
+            'MISSING — run `toktaken setup` or `toktaken config set --device-key <key>`'
+          ),
+    })
+  } else {
+    rows.push({
+      key: 'Upstreams',
+      value: `${upstreamHealths.length} configured (${config.sources.upstreams})`,
+    })
+  }
+
+  rows.push({
+    key: 'Spool queue',
+    value: `${pendingSpool} pending, ${deadLetters} dead-letter`,
+  })
+  rows.push({
+    key: 'Relay',
+    value: `${formatRelayStatusBadge(relayPing)} ${ui.dim(`(${paths.relaySocketPath})`)}`,
+  })
+
+  writeOut(`${ui.kvRows(rows, { minKeyWidth: 13 })}\n`)
+
+  if (upstreamHealths.length > 1) {
+    for (const { upstream, health } of upstreamHealths) {
+      const stateBadge = ui.badge(
+        upstream.enabled ? 'ON' : 'OFF',
+        upstream.enabled ? 'success' : 'muted'
+      )
+      const healthText = health.ok
+        ? ui.green(`OK (${health.service ?? 'api'}, driver=${health.telemetryDriver ?? 'unknown'})`)
+        : ui.red(`FAIL (${health.error ?? 'unreachable'})`)
+      const keyText = upstream.deviceKey ? maskDeviceKey(upstream.deviceKey) : ui.yellow('MISSING')
+      const pending = pendingByUpstream[upstream.name] ?? 0
+      writeOut(
+        `    ${stateBadge} ${ui.bold(upstream.name)} -> ${upstream.apiUrl} | ${healthText} | key=${keyText} | pending=${pending}\n`
+      )
+    }
+  }
+
+  writeOut(`\n${ui.section('Harnesses')}\n`)
+  for (const status of statuses) {
+    const badge = status.installed
+      ? ui.badge('OK', 'success')
+      : status.detected
+        ? ui.badge('UNINSTALLED', 'warn')
+        : ui.badge('ABSENT', 'muted')
+    writeOut(`  ${badge} ${ui.bold(status.harness)} ${ui.dim(`(${status.displayName})`)}\n`)
+    for (const detail of status.details) {
+      writeOut(`      ${ui.dim('│')} ${detail}\n`)
+    }
+  }
+
+  if (existsSync(paths.logFile)) {
+    const logContent = await readFile(paths.logFile, 'utf8').catch(() => '')
+    const tail = logContent.trim().split('\n').filter(Boolean).slice(-5)
+    if (tail.length > 0) {
+      writeOut(`\n${ui.section('Recent logs')}\n`)
+      for (const line of tail) {
+        writeOut(`  ${ui.dim('│')} ${line}\n`)
+      }
+    }
+  }
+}
+
+export async function executeSpoolFlush(options: {
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  writeOut: (s: string) => void
+  ui: CliUi
+  quiet?: boolean
+  upstream?: string
+  maxItems?: number
+  fetchImpl?: typeof fetch
+}): Promise<FlushSummary> {
+  const { paths, env, writeOut, ui, quiet, upstream, maxItems, fetchImpl } = options
+  const config = await loadReporterConfig({ paths, env })
+  const logger = createReporterLogger({ logFile: paths.logFile, debug: config.debug })
+  const spool = new DiskSpoolStore({
+    spoolDir: paths.spoolDir,
+    deadLetterDir: paths.deadLetterDir,
+  })
+  const reporter = new TelemetryReporter({
+    config,
+    spool,
+    logger,
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
+  const relayClient = new RelayClient({
+    socketPath: paths.relaySocketPath,
+    logger,
+  })
+  const flushResult = await relayClient.requestFlush({
+    wait: true,
+    ...(maxItems ? { maxItems } : {}),
+    ...(upstream ? { upstream } : {}),
+    fallback: { reporter },
+  })
+  const summary =
+    flushResult.summary ??
+    (await reporter.flush({
+      ...(maxItems ? { maxItems } : {}),
+      ...(upstream ? { upstream } : {}),
+    }))
+
+  if (!quiet) {
+    writeOut(formatFlushSummary('Flushed spool', summary, ui))
+  }
+  return summary
+}
+
+export async function renderRelayStatus(options: {
+  paths: ReporterPaths
+  writeOut: (s: string) => void
+  ui: CliUi
+  asJson?: boolean
+}): Promise<RelayPingResponse | null> {
+  const { paths, writeOut, ui, asJson } = options
+  const client = new RelayClient({ socketPath: paths.relaySocketPath })
+  const ping = await client.ping()
+
+  if (asJson) {
+    writeOut(
+      `${JSON.stringify(
+        ping
+          ? {
+              running: true,
+              pid: ping.pid,
+              startedAt: ping.startedAt,
+              socketPath: paths.relaySocketPath,
+              upstreams: ping.upstreams,
+              pendingRealtimeCount: ping.pendingRealtimeCount,
+            }
+          : {
+              running: false,
+              socketPath: paths.relaySocketPath,
+            },
+        null,
+        2
+      )}\n`
+    )
+    return ping
+  }
+
+  writeOut(`${ui.section('本机多路复用实时中继 (Relay)')}\n`)
+  const rows: KeyValueRow[] = [
+    { key: 'Relay', value: formatRelayStatusBadge(ping) },
+    { key: 'Socket', value: paths.relaySocketPath },
+  ]
+  if (ping) {
+    rows.push({ key: 'Started', value: ping.startedAt })
+    rows.push({ key: 'Queued RT', value: `${ping.pendingRealtimeCount} request(s)` })
+  }
+  writeOut(`${ui.kvRows(rows, { minKeyWidth: 9 })}\n`)
+  return ping
+}
+
+export async function stopRelayService(options: {
+  paths: ReporterPaths
+  writeOut: (s: string) => void
+  ui: CliUi
+  quiet?: boolean
+  asJson?: boolean
+}): Promise<boolean> {
+  const { paths, writeOut, ui, quiet, asJson } = options
+  const client = new RelayClient({ socketPath: paths.relaySocketPath })
+  const stopped = await client.stop()
+
+  if (asJson) {
+    writeOut(`${JSON.stringify({ stopped, socketPath: paths.relaySocketPath }, null, 2)}\n`)
+    return stopped
+  }
+
+  if (!quiet) {
+    writeOut(
+      stopped
+        ? `${ui.statusLine('success', `Stopped relay (${paths.relaySocketPath})`)}\n`
+        : `${ui.statusLine('info', 'Relay is not running')}\n`
+    )
+  }
+  return stopped
+}
+
+async function countJsonFiles(dirPath: string): Promise<number> {
+  try {
+    const entries = await readdir(dirPath)
+    return entries.filter((name) => name.endsWith('.json')).length
+  } catch {
+    return 0
+  }
+}

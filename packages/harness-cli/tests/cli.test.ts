@@ -754,4 +754,167 @@ describe('toktaken CLI', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('supports `toktaken sync all` across all sync-capable harnesses', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-sync-all-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await runCli({
+        argv: [
+          'config',
+          'set',
+          '--api-url',
+          'https://sync.example.com',
+          '--device-key',
+          'tt_dev_sync_all_key_123456',
+        ],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+
+      // Seed both Antigravity CLI and Claude Code sessions
+      const convId = 'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff'
+      const agyLogsDir = path.join(
+        tmpDir,
+        '.gemini',
+        'antigravity-cli',
+        'brain',
+        convId,
+        '.system_generated',
+        'logs'
+      )
+      await mkdir(agyLogsDir, { recursive: true })
+      await writeFile(
+        path.join(agyLogsDir, 'transcript.jsonl'),
+        [
+          JSON.stringify({
+            step_index: 0,
+            type: 'USER_INPUT',
+            status: 'DONE',
+            created_at: '2026-12-27T08:00:00Z',
+          }),
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: '2026-12-27T08:00:02Z',
+            model: 'gemini-4-neon-high',
+            input_tokens: 300,
+            output_tokens: 80,
+          }),
+        ].join('\n'),
+        'utf8'
+      )
+
+      const ccSessionId = '99999999-8888-7777-6666-555555555555'
+      const ccProjectDir = path.join(tmpDir, '.claude', 'projects', '-tmp-sync-all')
+      await mkdir(ccProjectDir, { recursive: true })
+      await writeFile(
+        path.join(ccProjectDir, `${ccSessionId}.jsonl`),
+        [
+          JSON.stringify({
+            type: 'user',
+            uuid: 'u-sa-1',
+            sessionId: ccSessionId,
+            timestamp: '2026-12-27T09:00:00.000Z',
+            cwd: '/tmp/sync-all',
+            version: '2.1.358',
+            message: { role: 'user', content: 'sync all' },
+          }),
+          JSON.stringify({
+            type: 'assistant',
+            uuid: 'a-sa-1',
+            sessionId: ccSessionId,
+            timestamp: '2026-12-27T09:00:02.000Z',
+            message: {
+              id: 'msg_sa_1',
+              model: 'claude-opus-5-5',
+              stop_reason: 'end_turn',
+              usage: { input_tokens: 150, output_tokens: 70 },
+            },
+          }),
+        ].join('\n'),
+        'utf8'
+      )
+
+      const receivedHarnesses: string[] = []
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+
+        if (url.endsWith('/api/v1/ingest/turns/batch')) {
+          const turns = (body.turns as Array<{ harness: string; turnId: string; sessionId: string; requests: unknown[] }>) ?? []
+          for (const t of turns) receivedHarnesses.push(t.harness)
+          return new Response(
+            JSON.stringify({
+              data: {
+                totalTurns: turns.length,
+                acceptedTurns: turns.length,
+                duplicateTurns: 0,
+                acceptedRequests: turns.length,
+                driver: 'postgres',
+                results: turns.map((t) => ({
+                  turnId: t.turnId,
+                  sessionId: t.sessionId,
+                  deviceId: 'dev_sync_all',
+                  acceptedRequests: t.requests.length,
+                  duplicate: false,
+                })),
+              },
+            }),
+            { status: 201 }
+          )
+        }
+
+        const single = body as { harness: string; turnId: string; sessionId: string; requests: unknown[] }
+        receivedHarnesses.push(single.harness)
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: single.turnId,
+              sessionId: single.sessionId,
+              deviceId: 'dev_sync_all',
+              acceptedRequests: single.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      let syncAllOut = ''
+      const code = await runCli({
+        argv: ['sync', 'all'],
+        registry,
+        paths,
+        env,
+        fetchImpl: mockFetch,
+        stdout: (chunk) => {
+          syncAllOut += chunk
+        },
+      })
+
+      assert.equal(code, 0)
+      assert.match(syncAllOut, /\[antigravity-cli\] Scanned 1 session/)
+      assert.match(syncAllOut, /\[claude-code\] Scanned 1 session/)
+      assert.match(syncAllOut, /Flush result: sent=2/)
+      assert.deepEqual(receivedHarnesses.sort(), ['antigravity-cli', 'claude-code'])
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

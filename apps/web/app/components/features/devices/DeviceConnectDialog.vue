@@ -19,7 +19,7 @@ const CONNECT_STEPS = [
   },
   {
     title: '粘贴凭证并选择 Harness',
-    detail: '将凭证粘贴回终端完成密钥下发，按空格勾选要上报的 Harness 后回车确认。',
+    detail: '将凭证粘贴回终端完成密钥下发，勾选要启用的 Harness 并按需同步本机历史数据。',
   },
 ] as const
 

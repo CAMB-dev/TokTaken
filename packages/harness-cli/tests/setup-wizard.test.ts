@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -10,13 +10,17 @@ import {
   resolveReporterPaths,
   updateStoredConfig,
 } from '@toktaken/harness-core'
+import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
   createDefaultHarnessRegistry,
+  PromptCancelledError,
   runCli,
   runConfirmPrompt,
   runMultiSelectPrompt,
+  runSelectPrompt,
   type MultiSelectPromptOptions,
   type PromptAdapter,
+  type SelectPromptOptions,
   type TerminalInputStream,
   type TerminalOutputStream,
 } from '../src/index.js'
@@ -24,17 +28,21 @@ import {
 interface ScriptedPromptOptions {
   texts?: string[]
   confirms?: boolean[]
+  selects?: string[]
   multiSelects?: string[][]
+  isInteractive?: boolean
 }
 
 function createScriptedPrompts(script: ScriptedPromptOptions) {
   const textQueue = [...(script.texts ?? [])]
   const confirmQueue = [...(script.confirms ?? [])]
+  const selectQueue = [...(script.selects ?? [])]
   const multiSelectQueue = [...(script.multiSelects ?? [])]
+  const seenSelectOptions: SelectPromptOptions<string>[] = []
   const seenMultiSelectOptions: MultiSelectPromptOptions<string>[] = []
 
   const adapter: PromptAdapter = {
-    isInteractive: true,
+    isInteractive: script.isInteractive ?? true,
     async text(options) {
       const next = textQueue.shift()
       if (next === undefined) {
@@ -54,6 +62,20 @@ function createScriptedPrompts(script: ScriptedPromptOptions) {
       }
       return next
     },
+    async select<T extends string = string>(options: SelectPromptOptions<T>) {
+      seenSelectOptions.push(options as unknown as SelectPromptOptions<string>)
+      const next = selectQueue.shift()
+      if (next === undefined) {
+        throw new Error(`Unexpected select prompt: ${options.message}`)
+      }
+      const valid = options.options.some((item) => item.value === next)
+      if (!valid) {
+        throw new Error(
+          `Scripted select value "${next}" is not in options [${options.options.map((o) => o.value).join(', ')}] for "${options.message}"`
+        )
+      }
+      return next as T
+    },
     async multiSelect<T extends string = string>(options: MultiSelectPromptOptions<T>) {
       seenMultiSelectOptions.push(options as unknown as MultiSelectPromptOptions<string>)
       const next = multiSelectQueue.shift()
@@ -64,10 +86,10 @@ function createScriptedPrompts(script: ScriptedPromptOptions) {
     },
   }
 
-  return { adapter, seenMultiSelectOptions }
+  return { adapter, seenSelectOptions, seenMultiSelectOptions }
 }
 
-function createMockDeviceAuthFetch(options: {
+function createMockDeviceAuthAndIngestFetch(options: {
   expectedCode: string
   deviceKey: string
   deviceName?: string
@@ -75,11 +97,19 @@ function createMockDeviceAuthFetch(options: {
   let savedChallenge = ''
   let savedToken = ''
   const calls: Array<{ url: string; body: Record<string, unknown> }> = []
+  const ingestedTurns: TelemetryTurnIngestInput[] = []
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
     calls.push({ url, body })
+
+    if (url.endsWith('/api/v1/health')) {
+      return new Response(
+        JSON.stringify({ data: { service: 'toktaken-api', telemetryDriver: 'postgres' } }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
 
     if (url.endsWith('/api/v1/device-auth/sessions')) {
       savedChallenge = String(body.codeChallenge ?? '')
@@ -101,7 +131,11 @@ function createMockDeviceAuthFetch(options: {
       const verifier = String(body.codeVerifier ?? '')
       const challengeCheck = createHash('sha256').update(verifier, 'utf8').digest('base64url')
       const code = String(body.authorizationCode ?? '')
-      if (body.sessionToken !== savedToken || challengeCheck !== savedChallenge || code !== options.expectedCode) {
+      if (
+        body.sessionToken !== savedToken ||
+        challengeCheck !== savedChallenge ||
+        code !== options.expectedCode
+      ) {
         return new Response(
           JSON.stringify({
             error: {
@@ -138,43 +172,155 @@ function createMockDeviceAuthFetch(options: {
       )
     }
 
+    if (url.endsWith('/api/v1/ingest/turns/batch')) {
+      const turns = (body.turns as TelemetryTurnIngestInput[]) ?? []
+      ingestedTurns.push(...turns)
+      return new Response(
+        JSON.stringify({
+          data: {
+            totalTurns: turns.length,
+            acceptedTurns: turns.length,
+            duplicateTurns: 0,
+            acceptedRequests: turns.reduce((acc, t) => acc + t.requests.length, 0),
+            driver: 'postgres',
+            results: turns.map((t) => ({
+              turnId: t.turnId,
+              sessionId: t.sessionId,
+              deviceId: '11111111-2222-3333-4444-555555555555',
+              acceptedRequests: t.requests.length,
+              duplicate: false,
+            })),
+          },
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } }
+      )
+    }
+
+    if (url.endsWith('/api/v1/ingest/turns')) {
+      const turn = body as unknown as TelemetryTurnIngestInput
+      ingestedTurns.push(turn)
+      return new Response(
+        JSON.stringify({
+          data: {
+            turnId: turn.turnId,
+            sessionId: turn.sessionId,
+            deviceId: '11111111-2222-3333-4444-555555555555',
+            acceptedRequests: turn.requests?.length ?? 1,
+            duplicate: false,
+            driver: 'postgres',
+          },
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } }
+      )
+    }
+
     return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Not found' } }), {
       status: 404,
       headers: { 'content-type': 'application/json' },
     })
   }
 
-  return { fetchImpl, calls }
+  return { fetchImpl, calls, ingestedTurns }
 }
 
-describe('toktaken interactive OAuth setup wizard', () => {
-  it('runs first-time OAuth URL generation, retries bad code, exchanges real key, and installs selected harnesses', async () => {
+async function seedHistoricalSessions(homeDir: string): Promise<void> {
+  // 1. Seed an Antigravity CLI transcript
+  const convId = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
+  const agyLogsDir = path.join(
+    homeDir,
+    '.gemini',
+    'antigravity-cli',
+    'brain',
+    convId,
+    '.system_generated',
+    'logs'
+  )
+  await mkdir(agyLogsDir, { recursive: true })
+  await writeFile(
+    path.join(agyLogsDir, 'transcript.jsonl'),
+    [
+      JSON.stringify({
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-25T10:00:00Z',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-25T10:00:02Z',
+        model: 'gemini-4-neon-high',
+        input_tokens: 400,
+        output_tokens: 90,
+      }),
+    ].join('\n'),
+    'utf8'
+  )
+
+  // 2. Seed a Claude Code transcript
+  const ccSessionId = 'cccccccc-1111-2222-3333-dddddddddddd'
+  const ccProjectDir = path.join(homeDir, '.claude', 'projects', '-tmp-history-demo')
+  await mkdir(ccProjectDir, { recursive: true })
+  await writeFile(
+    path.join(ccProjectDir, `${ccSessionId}.jsonl`),
+    [
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-hist-1',
+        sessionId: ccSessionId,
+        timestamp: '2026-12-25T11:00:00.000Z',
+        cwd: '/tmp/history-demo',
+        version: '2.1.358',
+        message: { role: 'user', content: 'analyze code' },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'a-hist-1',
+        sessionId: ccSessionId,
+        timestamp: '2026-12-25T11:00:03.000Z',
+        message: {
+          id: 'msg_hist_1',
+          model: 'claude-opus-5-5',
+          stop_reason: 'end_turn',
+          usage: { input_tokens: 200, output_tokens: 120 },
+        },
+      }),
+    ].join('\n'),
+    'utf8'
+  )
+}
+
+describe('toktaken interactive OAuth setup wizard, historical sync & Main Control Hub', () => {
+  it('first-time `toktaken setup` defaults historical sync select to "all" and syncs all enabled harnesses', async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-first-'))
     try {
+      await seedHistoricalSessions(tmpDir)
       const env = {
         TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
         TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
       }
       const paths = resolveReporterPaths({ env })
       const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
-      const mock = createMockDeviceAuthFetch({
+      const mock = createMockDeviceAuthAndIngestFetch({
         expectedCode: 'tt_auth_valid_one_time_code_1234',
         deviceKey: 'tt_dev_real_secret_key_from_exchange_9876543210',
         deviceName: 'My Dev Box',
       })
-      const { adapter: prompts } = createScriptedPrompts({
+      const { adapter: prompts, seenSelectOptions } = createScriptedPrompts({
         texts: [
           'http://127.0.0.1:3333',
           'tt_auth_typo_code_00000000',
           'tt_auth_valid_one_time_code_1234',
         ],
         multiSelects: [['antigravity-cli', 'claude-code']],
+        selects: ['all'],
       })
 
       let stdout = ''
       let stderr = ''
       const exitCode = await runCli({
-        argv: [],
+        argv: ['setup'],
         registry,
         paths,
         env,
@@ -195,23 +341,37 @@ describe('toktaken interactive OAuth setup wizard', () => {
       assert.match(stdout, /My Dev Box/)
       assert.match(stdout, /\[antigravity-cli\] 已配置/)
       assert.match(stdout, /\[claude-code\] 已配置/)
+      assert.match(stdout, /Flush result: sent=2/)
+
+      // Verify first-time user (!hadPreviouslyInstalled) defaulted historical sync select to 'all'
+      assert.equal(seenSelectOptions.length, 1)
+      assert.equal(seenSelectOptions[0]?.defaultValue, 'all')
+      assert.deepEqual(
+        seenSelectOptions[0]?.options.map((o) => o.value),
+        ['all', 'partial', 'none']
+      )
+
+      // Both antigravity-cli and claude-code historical turns were uploaded
+      assert.deepEqual(
+        mock.ingestedTurns.map((t) => t.harness).sort(),
+        ['antigravity-cli', 'claude-code']
+      )
 
       const saved = await readStoredConfig(paths)
       assert.equal(saved.apiUrl, 'http://127.0.0.1:3333')
       assert.equal(saved.deviceKey, 'tt_dev_real_secret_key_from_exchange_9876543210')
 
-      const agyStatus = await registry.require('antigravity-cli').getStatus()
-      const ccStatus = await registry.require('claude-code').getStatus()
-      assert.equal(agyStatus.installed, true)
-      assert.equal(ccStatus.installed, true)
+      assert.equal((await registry.require('antigravity-cli').getStatus()).installed, true)
+      assert.equal((await registry.require('claude-code').getStatus()).installed, true)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
 
-  it('asks whether to replace existing credentials on re-run; keeping them jumps directly to harness multi-select', async () => {
+  it('returning user (`hadPreviouslyInstalled`) defaults historical sync select to "none" and skips upload when chosen', async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-keep-'))
     try {
+      await seedHistoricalSessions(tmpDir)
       const env = {
         TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
         TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
@@ -231,16 +391,19 @@ describe('toktaken interactive OAuth setup wizard', () => {
         cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
       })
 
-      const mock = createMockDeviceAuthFetch({
+      const mock = createMockDeviceAuthAndIngestFetch({
         expectedCode: 'unused',
         deviceKey: 'unused',
       })
 
-      // Answer "No" (false) to replacing credentials, then uncheck antigravity-cli and select claude-code
-      const { adapter: prompts, seenMultiSelectOptions } = createScriptedPrompts({
-        confirms: [false],
-        multiSelects: [['claude-code']],
-      })
+      // Answer "No" (false) to replacing credentials, uncheck antigravity-cli, enable claude-code, choose 'none'
+      const { adapter: prompts, seenSelectOptions, seenMultiSelectOptions } = createScriptedPrompts(
+        {
+          confirms: [false],
+          multiSelects: [['claude-code']],
+          selects: ['none'],
+        }
+      )
 
       let stdout = ''
       const exitCode = await runCli({
@@ -258,7 +421,13 @@ describe('toktaken interactive OAuth setup wizard', () => {
 
       assert.equal(exitCode, 0)
       assert.equal(mock.calls.length, 0)
+      assert.equal(mock.ingestedTurns.length, 0)
       assert.match(stdout, /保留当前凭证/)
+      assert.match(stdout, /已跳过历史数据同步/)
+
+      // Verify returning user (hadPreviouslyInstalled) defaulted historical sync select to 'none'
+      assert.equal(seenSelectOptions.length, 1)
+      assert.equal(seenSelectOptions[0]?.defaultValue, 'none')
 
       // Verify previously installed harness was pre-checked in the multi-select UI
       const agyOpt = seenMultiSelectOptions[0]?.options.find((o) => o.value === 'antigravity-cli')
@@ -272,6 +441,59 @@ describe('toktaken interactive OAuth setup wizard', () => {
 
       const saved = await readStoredConfig(paths)
       assert.equal(saved.deviceKey, 'tt_dev_existing_persistent_key_1234567890abcdef')
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('supports choosing "partial" (部分上报) in `toktaken setup` to sync only a user-selected subset of harnesses', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-partial-'))
+    try {
+      await seedHistoricalSessions(tmpDir)
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+      const mock = createMockDeviceAuthAndIngestFetch({
+        expectedCode: 'tt_auth_partial_code_7777',
+        deviceKey: 'tt_dev_partial_device_key_7777777777',
+        deviceName: 'Partial Sync Box',
+      })
+
+      const { adapter: prompts, seenSelectOptions, seenMultiSelectOptions } = createScriptedPrompts(
+        {
+          texts: ['tt_auth_partial_code_7777'],
+          // 1st multiSelect: install both antigravity-cli and claude-code
+          // 2nd multiSelect (partial historical sync): pick ONLY claude-code
+          multiSelects: [['antigravity-cli', 'claude-code'], ['claude-code']],
+          selects: ['partial'],
+        }
+      )
+
+      let stdout = ''
+      const exitCode = await runCli({
+        argv: ['setup', '--api-url', 'http://127.0.0.1:3333'],
+        registry,
+        paths,
+        env,
+        prompts,
+        fetchImpl: mock.fetchImpl,
+        cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
+        stdout: (chunk) => {
+          stdout += chunk
+        },
+      })
+
+      assert.equal(exitCode, 0)
+      assert.equal(seenSelectOptions[0]?.defaultValue, 'all')
+      assert.equal(seenMultiSelectOptions.length, 2)
+      assert.match(stdout, /Flush result: sent=1/)
+
+      // Only claude-code historical turns should have been uploaded
+      assert.equal(mock.ingestedTurns.length, 1)
+      assert.equal(mock.ingestedTurns[0]?.harness, 'claude-code')
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
@@ -295,7 +517,7 @@ describe('toktaken interactive OAuth setup wizard', () => {
         paths
       )
 
-      const mock = createMockDeviceAuthFetch({
+      const mock = createMockDeviceAuthAndIngestFetch({
         expectedCode: 'tt_auth_new_exchange_code_9999',
         deviceKey: 'tt_dev_new_replaced_device_key_9999999999',
         deviceName: 'Replaced Device',
@@ -305,6 +527,7 @@ describe('toktaken interactive OAuth setup wizard', () => {
         confirms: [true],
         texts: ['https://telemetry.example.com', 'tt_auth_new_exchange_code_9999'],
         multiSelects: [['claude-code']],
+        selects: ['none'],
       })
 
       const exitCode = await runCli({
@@ -327,13 +550,164 @@ describe('toktaken interactive OAuth setup wizard', () => {
     }
   })
 
-  it('handles Space toggle, arrow navigation, and Enter confirm in terminal multi-select and confirm prompts', async () => {
+  it('opens Interactive Main Control Hub when invoked with no arguments (`argv: []`), runs sync/config/harnesses flows, and exits cleanly', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-hub-interactive-'))
+    try {
+      await seedHistoricalSessions(tmpDir)
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await updateStoredConfig(
+        {
+          apiUrl: 'http://127.0.0.1:3333',
+          deviceKey: 'tt_dev_hub_test_key_1234567890abcdef',
+        },
+        paths
+      )
+
+      const mock = createMockDeviceAuthAndIngestFetch({
+        expectedCode: 'unused',
+        deviceKey: 'unused',
+      })
+
+      // Scripted Main Hub navigation:
+      // 1. Root menu -> 'harnesses' -> enable ['claude-code'] -> historical sync select 'none'
+      // 2. Root menu -> 'sync' -> scope 'all' -> range 'all' -> mode 'reupload' (re-reports historical data)
+      // 3. Root menu -> 'config' -> 'toggle-debug' -> 'back'
+      // 4. Root menu -> 'exit'
+      const { adapter: prompts, seenSelectOptions } = createScriptedPrompts({
+        selects: [
+          'harnesses',
+          'none',
+          'sync',
+          'all',
+          'all',
+          'reupload',
+          'config',
+          'toggle-debug',
+          'back',
+          'exit',
+        ],
+        multiSelects: [['claude-code']],
+      })
+
+      let stdout = ''
+      const exitCode = await runCli({
+        argv: [],
+        registry,
+        paths,
+        env,
+        prompts,
+        fetchImpl: mock.fetchImpl,
+        cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
+        stdout: (chunk) => {
+          stdout += chunk
+        },
+      })
+
+      assert.equal(exitCode, 0)
+      assert.match(stdout, /总控控制台/)
+      assert.match(stdout, /当前运行概览/)
+      assert.match(stdout, /Flush result: sent=2/)
+      assert.match(stdout, /已退出 TokTaken 控制台/)
+
+      // Verify initial root menu defaultValue was 'harnesses' (since deviceKey existed but 0 harnesses were installed initially)
+      assert.equal(seenSelectOptions[0]?.defaultValue, 'harnesses')
+
+      // Both historical sessions (antigravity-cli + claude-code) were synced via Hub's `sync -> all -> reupload`
+      assert.equal(mock.ingestedTurns.length, 2)
+
+      // Config debug flag was toggled on via Hub's `config -> toggle-debug`
+      const saved = await readStoredConfig(paths)
+      assert.equal(saved.debug, true)
+      assert.equal((await registry.require('claude-code').getStatus()).installed, true)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('prints help text and exits 0 when invoked with no arguments (`argv: []`) in non-interactive mode', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-noninteractive-help-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+      const { adapter: prompts } = createScriptedPrompts({ isInteractive: false })
+
+      let stdout = ''
+      const exitCode = await runCli({
+        argv: [],
+        registry,
+        paths,
+        env,
+        prompts,
+        stdout: (chunk) => {
+          stdout += chunk
+        },
+      })
+
+      assert.equal(exitCode, 0)
+      assert.match(stdout, /TokTaken Harness Telemetry Reporter/)
+      assert.match(stdout, /Usage/)
+      assert.match(stdout, /sync <harness\|all>/)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('handles select radio navigation (defaultValue, ↑/↓, j/k, number jump, Enter, Esc cancel) plus multi-select and confirm prompts', async () => {
     const input = new PassThrough() as PassThrough & TerminalInputStream
     const output = new PassThrough() as PassThrough & TerminalOutputStream
     input.isTTY = true
     output.isTTY = false
     input.setRawMode = () => {}
 
+    // 1. Test `runSelectPrompt` starting at `defaultValue: 'none'` (index 2), navigating with ↑ and j, then Enter
+    const selectPromise = runSelectPrompt(
+      {
+        message: '历史数据同步策略',
+        defaultValue: 'none',
+        options: [
+          { value: 'all', label: '全部上报', hint: '推荐' },
+          { value: 'partial', label: '部分上报' },
+          { value: 'none', label: '完全不上报' },
+        ],
+      },
+      { input, output }
+    )
+
+    // Starts at index 2 ('none') -> Up ('partial', idx 1) -> Up ('all', idx 0) -> 'j' ('partial', idx 1) -> '3' ('none', idx 2) -> 'k' ('partial', idx 1) -> Enter
+    input.write('\x1b[A')
+    input.write('\x1b[A')
+    input.write('j')
+    input.write('3')
+    input.write('k')
+    input.write('\r')
+    const chosen = await selectPromise
+    assert.equal(chosen, 'partial')
+
+    // 2. Test `runSelectPrompt` cancellation on Ctrl+C (`\x03`)
+    const cancelPromise = runSelectPrompt(
+      {
+        message: '取消测试',
+        options: [
+          { value: 'a', label: 'Option A' },
+          { value: 'b', label: 'Option B' },
+        ],
+      },
+      { input, output }
+    )
+    input.write('\x03')
+    await assert.rejects(cancelPromise, PromptCancelledError)
+
+    // 3. Test `runMultiSelectPrompt` Space toggle, arrow navigation, and Enter confirm
     const multiPromise = runMultiSelectPrompt(
       {
         message: 'Select harnesses',
@@ -346,7 +720,6 @@ describe('toktaken interactive OAuth setup wizard', () => {
       { input, output }
     )
 
-    // Uncheck first (Space), move down, check second (Space), move down, check third (Space), Enter
     input.write(' ')
     input.write('\x1b[B')
     input.write(' ')
@@ -357,11 +730,12 @@ describe('toktaken interactive OAuth setup wizard', () => {
     const selected = await multiPromise
     assert.deepEqual(selected, ['claude-code', 'codex-cli'])
 
+    // 4. Test `runConfirmPrompt`
     const confirmPromise = runConfirmPrompt(
       { message: 'Replace existing credentials?', defaultValue: false },
       { input, output }
     )
-    input.write('\x1b[C') // right arrow toggles false -> true
+    input.write('\x1b[C')
     input.write('\r')
     const confirmed = await confirmPromise
     assert.equal(confirmed, true)
@@ -385,7 +759,7 @@ describe('toktaken interactive OAuth setup wizard', () => {
         paths
       )
 
-      const mock = createMockDeviceAuthFetch({
+      const mock = createMockDeviceAuthAndIngestFetch({
         expectedCode: 'tt_auth_staging_code_5555',
         deviceKey: 'tt_dev_staging_exchanged_key_5555555555',
         deviceName: 'Staging Box',

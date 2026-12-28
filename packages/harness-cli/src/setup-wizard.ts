@@ -15,6 +15,14 @@ import {
   type ReporterPaths,
 } from '@toktaken/harness-core'
 import { PromptCancelledError, type PromptAdapter } from './prompts.js'
+import {
+  isSyncCapableAdapter,
+  runHistoricalSync,
+  type HistoricalSyncResult,
+} from './sync-runner.js'
+import { CLI_VERSION, createCliUi, type CliUi } from './ui.js'
+
+export type HistoricalSyncChoice = 'all' | 'partial' | 'none'
 
 export interface SetupWizardOptions {
   registry: HarnessRegistry
@@ -24,8 +32,23 @@ export interface SetupWizardOptions {
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   writeErr: (chunk: string) => void
+  ui?: CliUi
   apiUrlOverride?: string
   forceReauth?: boolean
+  suppressFooterHint?: boolean
+  fetchImpl?: typeof fetch
+  hostname?: string
+}
+
+export interface PrimaryAuthFlowOptions {
+  defaultApiUrl?: string
+  skipApiUrlPrompt?: boolean
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  prompts: PromptAdapter
+  writeOut: (chunk: string) => void
+  writeErr: (chunk: string) => void
+  ui?: CliUi
   fetchImpl?: typeof fetch
   hostname?: string
 }
@@ -41,8 +64,22 @@ export interface UpstreamAuthFlowOptions {
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   writeErr: (chunk: string) => void
+  ui?: CliUi
   fetchImpl?: typeof fetch
   hostname?: string
+}
+
+export interface HarnessConfigurationStepOptions {
+  registry: HarnessRegistry
+  paths: ReporterPaths
+  env: NodeJS.ProcessEnv
+  cliEntryPath: string
+  prompts: PromptAdapter
+  writeOut: (chunk: string) => void
+  ui?: CliUi
+  didAuthorizeNewCredentials?: boolean
+  suppressFooterHint?: boolean
+  fetchImpl?: typeof fetch
 }
 
 const TERMINAL_EXCHANGE_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -56,6 +93,7 @@ const TERMINAL_EXCHANGE_ERROR_CODES: ReadonlySet<string> = new Set([
 
 export async function runSetupWizard(options: SetupWizardOptions): Promise<number> {
   const { registry, paths, env, cliEntryPath, prompts, writeOut, writeErr } = options
+  const ui = options.ui ?? createCliUi({ useColor: false })
 
   if (!prompts.isInteractive) {
     writeErr(
@@ -65,22 +103,38 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
   }
 
   try {
-    writeOut('\nTokTaken 本机配置向导\n')
+    writeOut(
+      `\n${ui.banner(
+        `TokTaken CLI v${CLI_VERSION} · 本机接入与配置向导`,
+        '设备浏览器安全授权 · Harness 插件安装 · 历史会话同步'
+      )}\n`
+    )
 
     const config = await loadReporterConfig({ paths, env })
     const hasExistingAuth = Boolean(config.deviceKey && config.apiUrl)
     let needsAuth = !hasExistingAuth || Boolean(options.forceReauth)
+    let didAuthorizeNewCredentials = false
 
     if (hasExistingAuth && !options.forceReauth) {
-      writeOut('\n当前已保存的连接配置：\n')
-      writeOut(`  服务器地址 : ${config.apiUrl} (${config.sources.apiUrl})\n`)
-      writeOut(`  设备密钥   : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n`)
+      writeOut(`\n${ui.section('当前已保存的连接配置')}\n`)
+      const kv = [
+        { key: '服务器地址', value: `${config.apiUrl} ${ui.dim(`(${config.sources.apiUrl})`)}` },
+        {
+          key: '设备密钥',
+          value: `${maskDeviceKey(config.deviceKey)} ${ui.dim(`(${config.sources.deviceKey})`)}`,
+        },
+      ]
       if (config.upstreams.length > 1) {
-        writeOut(`  已配置上游 : ${config.upstreams.length} 个\n`)
+        kv.push({ key: '已配置上游', value: `${config.upstreams.length} 个` })
+      }
+      writeOut(`${ui.kvRows(kv)}\n`)
+      if (config.upstreams.length > 1) {
         for (const upstream of config.upstreams) {
-          const state = upstream.enabled ? 'enabled' : 'disabled'
+          const stateBadge = upstream.enabled
+            ? ui.badge('enabled', 'success')
+            : ui.badge('disabled', 'muted')
           writeOut(
-            `    - ${upstream.name} [${state}] ${upstream.apiUrl} (${maskDeviceKey(upstream.deviceKey)})\n`
+            `    ${ui.dim('•')} ${upstream.name.padEnd(14)} ${stateBadge} ${upstream.apiUrl} ${ui.dim(`(${maskDeviceKey(upstream.deviceKey)})`)}\n`
           )
         }
       }
@@ -98,23 +152,31 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
         needsAuth = true
         if (config.sources.apiUrl === 'env' || config.sources.deviceKey === 'env') {
           writeOut(
-            '  ! 提示：当前环境变量 TOKTAKEN_API_URL / TOKTAKEN_DEVICE_KEY 优先级高于配置文件，更换后请同步更新环境变量。\n'
+            `${ui.statusLine(
+              'warn',
+              '提示：当前环境变量 TOKTAKEN_API_URL / TOKTAKEN_DEVICE_KEY 优先级高于配置文件，更换后请同步更新环境变量。',
+              2
+            )}\n`
           )
         }
       } else {
-        writeOut('\n保留当前凭证，直接进入 Harness 配置界面。\n')
+        writeOut(`\n${ui.statusLine('info', '保留当前凭证，直接进入 Harness 配置界面。')}\n`)
       }
     }
 
     if (needsAuth) {
+      writeOut(`\n${ui.section('设备连接授权')}\n`)
       const authorized = await runAuthorizationFlow({
         defaultApiUrl: options.apiUrlOverride ?? config.apiUrl ?? DEFAULT_API_URL,
-        skipApiUrlPrompt: Boolean(options.apiUrlOverride && normalizeApiUrl(options.apiUrlOverride)),
+        skipApiUrlPrompt: Boolean(
+          options.apiUrlOverride && normalizeApiUrl(options.apiUrlOverride)
+        ),
         paths,
         env,
         prompts,
         writeOut,
         writeErr,
+        ui,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.hostname ? { hostname: options.hostname } : {}),
         onAuthorized: async ({ apiUrl, deviceKey }) => {
@@ -125,23 +187,60 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
       if (!authorized) {
         return 1
       }
+      didAuthorizeNewCredentials = true
     }
 
     await runHarnessConfigurationStep({
       registry,
+      paths,
+      env,
       cliEntryPath,
       prompts,
       writeOut,
+      ui,
+      didAuthorizeNewCredentials,
+      ...(options.suppressFooterHint ? { suppressFooterHint: true } : {}),
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     })
 
     return 0
   } catch (error) {
     if (error instanceof PromptCancelledError) {
-      writeOut('\n已取消配置。\n')
+      writeOut(`\n${ui.statusLine('warn', '已取消配置。')}\n`)
       return 130
     }
     throw error
   }
+}
+
+/**
+ * Interactive PKCE device authorization flow for updating the primary stored credentials
+ * without re-running the full Harness configuration wizard.
+ */
+export async function runPrimaryAuthorizationWizard(
+  options: PrimaryAuthFlowOptions
+): Promise<boolean> {
+  const ui = options.ui ?? createCliUi({ useColor: false })
+  const config = await loadReporterConfig({ paths: options.paths, env: options.env })
+  options.writeOut(`\n${ui.section('浏览器设备重新授权')}\n`)
+
+  return runAuthorizationFlow({
+    defaultApiUrl: options.defaultApiUrl ?? config.apiUrl ?? DEFAULT_API_URL,
+    skipApiUrlPrompt: Boolean(
+      options.skipApiUrlPrompt && normalizeApiUrl(options.defaultApiUrl)
+    ),
+    paths: options.paths,
+    env: options.env,
+    prompts: options.prompts,
+    writeOut: options.writeOut,
+    writeErr: options.writeErr,
+    ui,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.hostname ? { hostname: options.hostname } : {}),
+    onAuthorized: async ({ apiUrl, deviceKey }) => {
+      await updateStoredConfig({ apiUrl, deviceKey }, options.paths)
+    },
+  })
 }
 
 /**
@@ -152,6 +251,7 @@ export async function runUpstreamAuthorizationWizard(
   options: UpstreamAuthFlowOptions
 ): Promise<number> {
   const { name, paths, env, prompts, writeOut, writeErr } = options
+  const ui = options.ui ?? createCliUi({ useColor: false })
 
   if (!prompts.isInteractive) {
     writeErr(
@@ -161,7 +261,7 @@ export async function runUpstreamAuthorizationWizard(
   }
 
   try {
-    writeOut(`\nTokTaken 上游授权配置：${name}\n`)
+    writeOut(`\n${ui.section(`TokTaken 上游授权配置 · ${name}`)}\n`)
     const authorized = await runAuthorizationFlow({
       defaultApiUrl: options.defaultApiUrl ?? DEFAULT_API_URL,
       skipApiUrlPrompt: Boolean(options.skipApiUrlPrompt && normalizeApiUrl(options.defaultApiUrl)),
@@ -170,6 +270,7 @@ export async function runUpstreamAuthorizationWizard(
       prompts,
       writeOut,
       writeErr,
+      ui,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       ...(options.hostname ? { hostname: options.hostname } : {}),
       onAuthorized: async ({ apiUrl, deviceKey }) => {
@@ -190,15 +291,202 @@ export async function runUpstreamAuthorizationWizard(
       return 1
     }
 
-    writeOut(`  上游名称   : ${name}\n`)
-    writeOut('  后续上报将自动同步推送到所有已启用的上游。运行 `toktaken status` 查看状态。\n')
+    writeOut(`${ui.kvRows([{ key: '上游名称', value: name }], { minKeyWidth: 10 })}\n`)
+    writeOut(
+      `${ui.statusLine(
+        'info',
+        '后续上报将自动同步推送到所有已启用的上游。运行 `toktaken status` 查看状态。',
+        2
+      )}\n`
+    )
     return 0
   } catch (error) {
     if (error instanceof PromptCancelledError) {
-      writeOut('\n已取消配置。\n')
+      writeOut(`\n${ui.statusLine('warn', '已取消配置。')}\n`)
       return 130
     }
     throw error
+  }
+}
+
+export async function runHarnessConfigurationStep(
+  options: HarnessConfigurationStepOptions
+): Promise<void> {
+  const { registry, paths, env, cliEntryPath, prompts, writeOut } = options
+  const ui = options.ui ?? createCliUi({ useColor: false })
+
+  const adapters = registry.list()
+  const statuses = await Promise.all(adapters.map((adapter) => adapter.getStatus()))
+  const statusMap = new Map<string, HarnessStatusInfo>(
+    statuses.map((status) => [status.harness, status])
+  )
+
+  // Capture whether ANY Harness was already installed BEFORE mutating hook/plugin state.
+  const hadPreviouslyInstalled = statuses.some((item) => item.installed)
+
+  writeOut(`\n${ui.section('Harness 上报插件配置')}\n`)
+  const selectedIds = await prompts.multiSelect({
+    message: '请选择要配置上报插件的 Harness',
+    hint: '  ↑/↓ 移动 · 空格 选中/取消 · A 全选/全不选 · 回车 确认',
+    options: adapters.map((adapter) => {
+      const status = statusMap.get(adapter.id)
+      const installed = Boolean(status?.installed)
+      const detected = Boolean(status?.detected)
+      const badge = installed ? '已安装' : detected ? '已检测到' : '未检测到'
+      return {
+        value: adapter.id,
+        label: `${adapter.displayName} (${adapter.id})`,
+        hint: badge,
+        checked: hadPreviouslyInstalled ? installed : detected,
+      }
+    }),
+  })
+
+  const selectedSet = new Set(selectedIds)
+  let installedCount = 0
+  let removedCount = 0
+
+  writeOut('\n')
+
+  for (const adapter of adapters) {
+    const wasInstalled = Boolean(statusMap.get(adapter.id)?.installed)
+
+    if (selectedSet.has(adapter.id)) {
+      const result = await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath,
+      })
+      installedCount += 1
+      writeOut(
+        `${ui.statusLine('success', `[${result.harness}] 已配置：${result.targetPath}`, 2)}\n`
+      )
+      for (const warning of result.warnings ?? []) {
+        writeOut(`${ui.statusLine('warn', warning, 4)}\n`)
+      }
+    } else if (wasInstalled) {
+      const result = await adapter.uninstall()
+      if (result.removed) {
+        removedCount += 1
+        writeOut(
+          `${ui.statusLine(
+            'info',
+            `[${result.harness}] 已取消配置（移除插件）：${result.targetPath}`,
+            2
+          )}\n`
+        )
+      }
+    }
+  }
+
+  if (installedCount === 0 && removedCount === 0) {
+    writeOut(`${ui.statusLine('muted', '未选择任何 Harness，未作变更。', 2)}\n`)
+  } else {
+    writeOut(
+      `\n${ui.statusLine(
+        'success',
+        `配置完成：已启用 ${installedCount} 个 Harness${removedCount > 0 ? `，已移除 ${removedCount} 个` : ''}。`
+      )}\n`
+    )
+  }
+
+  const selectedAdaptersWithSync = adapters.filter(
+    (adapter) => selectedSet.has(adapter.id) && isSyncCapableAdapter(adapter)
+  )
+
+  if (selectedAdaptersWithSync.length > 0) {
+    writeOut(`\n${ui.section('历史会话数据同步')}\n`)
+    const defaultSyncChoice: HistoricalSyncChoice = hadPreviouslyInstalled ? 'none' : 'all'
+
+    const syncChoice = await prompts.select<HistoricalSyncChoice>({
+      message: '是否同步本机已有的历史会话数据？',
+      hint: '  ↑/↓ 移动 · 回车 确认 · Esc 取消',
+      defaultValue: defaultSyncChoice,
+      options: [
+        {
+          value: 'all',
+          label: '全部上报',
+          hint: `扫描并同步所有已启用 Harness 的本机历史会话数据${!hadPreviouslyInstalled ? '（首次接入推荐）' : ''}`,
+        },
+        {
+          value: 'partial',
+          label: '部分上报',
+          hint: '自行挑选需要同步历史数据的 Harness',
+        },
+        {
+          value: 'none',
+          label: '完全不上报',
+          hint: `跳过历史数据，仅上报后续新产生的会话${hadPreviouslyInstalled ? '（默认）' : ''}`,
+        },
+      ],
+    })
+
+    const includeReported = Boolean(options.didAuthorizeNewCredentials)
+
+    if (syncChoice === 'none') {
+      writeOut(
+        `${ui.statusLine('info', '已跳过历史数据同步，后续新会话将自动实时上报。', 2)}\n`
+      )
+    } else if (syncChoice === 'all') {
+      writeOut('\n')
+      const syncResult = await runHistoricalSync({
+        adapters: selectedAdaptersWithSync,
+        paths,
+        env,
+        writeOut,
+        ui,
+        includeReported,
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      })
+      writePostSyncSummary(syncResult, writeOut, ui)
+    } else if (syncChoice === 'partial') {
+      const partialCandidates = adapters.filter(
+        (adapter) =>
+          isSyncCapableAdapter(adapter) &&
+          (selectedSet.has(adapter.id) || Boolean(statusMap.get(adapter.id)?.detected))
+      )
+
+      writeOut('\n')
+      const chosenIds = await prompts.multiSelect({
+        message: '请选择需要同步历史数据的 Harness',
+        hint: '  ↑/↓ 移动 · 空格 选中/取消 · A 全选/全不选 · 回车 确认',
+        options: partialCandidates.map((adapter) => {
+          const isEnabledNow = selectedSet.has(adapter.id)
+          return {
+            value: adapter.id,
+            label: `${adapter.displayName} (${adapter.id})`,
+            hint: isEnabledNow ? '已启用' : '已检测到',
+            checked: isEnabledNow,
+          }
+        }),
+      })
+
+      const chosenSet = new Set(chosenIds)
+      const chosenAdapters = partialCandidates.filter((adapter) => chosenSet.has(adapter.id))
+
+      if (chosenAdapters.length === 0) {
+        writeOut(
+          `${ui.statusLine('info', '未选择需要同步的 Harness，已跳过历史数据同步。', 2)}\n`
+        )
+      } else {
+        writeOut('\n')
+        const syncResult = await runHistoricalSync({
+          adapters: chosenAdapters,
+          paths,
+          env,
+          writeOut,
+          ui,
+          includeReported,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        })
+        writePostSyncSummary(syncResult, writeOut, ui)
+      }
+    }
+  }
+
+  if (!options.suppressFooterHint) {
+    writeOut(
+      `\n${ui.dim('提示：运行 `toktaken` 打开交互式总控面板，或运行 `toktaken status` 查看连接与上报状态。')}\n`
+    )
   }
 }
 
@@ -210,11 +498,12 @@ async function runAuthorizationFlow(options: {
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   writeErr: (chunk: string) => void
+  ui: CliUi
   fetchImpl?: typeof fetch
   hostname?: string
   onAuthorized: (result: { apiUrl: string; deviceKey: string }) => Promise<void>
 }): Promise<boolean> {
-  const { paths, env, prompts, writeOut, writeErr, onAuthorized } = options
+  const { paths, env, prompts, writeOut, writeErr, ui, onAuthorized } = options
   let currentApiUrl = normalizeApiUrl(options.defaultApiUrl) ?? DEFAULT_API_URL
   let askApiUrl = !options.skipApiUrlPrompt
 
@@ -238,7 +527,7 @@ async function runAuthorizationFlow(options: {
     const suggestedName = (options.hostname ?? os.hostname()).trim() || 'my-device'
     const suggestedKind = inferLocalDeviceKind(process.platform, env)
 
-    writeOut('\n正在向服务端请求授权链接…\n')
+    writeOut(`\n${ui.statusLine('info', `正在向服务端 (${currentApiUrl}) 请求授权链接…`, 2)}\n`)
 
     let session: Awaited<ReturnType<TokTakenDeviceAuthClient['createSession']>>
     try {
@@ -246,11 +535,13 @@ async function runAuthorizationFlow(options: {
         suggestedName,
         suggestedKind,
         codeChallenge: pkce.codeChallenge,
-        clientName: 'toktaken-cli/0.2.0',
+        clientName: `toktaken-cli/${CLI_VERSION}`,
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      writeErr(`  ! 无法生成授权链接（${currentApiUrl}）：${message}\n`)
+      writeErr(
+        `${ui.statusLine('error', `无法生成授权链接（${currentApiUrl}）：${message}`, 2)}\n`
+      )
       const retry = await prompts.confirm({
         message: '是否重新输入服务器地址并重试？',
         defaultValue: true,
@@ -261,10 +552,19 @@ async function runAuthorizationFlow(options: {
     }
 
     const expiresText = formatExpiryTime(session.expiresAt)
-    writeOut('\n请在浏览器中打开以下链接完成授权并创建设备：\n\n')
-    writeOut(`  ${session.authorizeUrl}\n\n`)
-    writeOut(`  链接有效期至：${expiresText}\n`)
-    writeOut('  在网页填写设备名称并点击「授权并创建设备」后，将获得一串授权凭证。\n\n')
+    writeOut(
+      `\n${ui.box(
+        [
+          '请在浏览器中打开以下链接完成授权并创建设备：',
+          '',
+          session.authorizeUrl,
+          '',
+          `链接有效期至：${expiresText}`,
+          '在网页填写设备名称并点击「授权并创建设备」后，复制生成的一次性授权凭证。',
+        ],
+        { title: '浏览器设备授权', tone: 'cyan' }
+      )}\n\n`
+    )
 
     let restartSession = false
 
@@ -289,14 +589,22 @@ async function runAuthorizationFlow(options: {
           deviceKey: exchanged.deviceKey,
         })
 
-        writeOut(`\n✓ 设备授权成功！\n`)
-        writeOut(`  设备名称   : ${exchanged.device.name}\n`)
-        writeOut(`  本机密钥   : ${maskDeviceKey(exchanged.deviceKey)}\n`)
-        writeOut(`  配置文件   : ${paths.configFile}\n`)
+        writeOut(`\n${ui.statusLine('success', ui.bold('设备授权成功！'))}\n`)
+        writeOut(
+          `${ui.kvRows(
+            [
+              { key: '设备名称', value: exchanged.device.name },
+              { key: '服务器地址', value: currentApiUrl },
+              { key: '本机密钥', value: maskDeviceKey(exchanged.deviceKey) },
+              { key: '配置文件', value: paths.configFile },
+            ],
+            { minKeyWidth: 10 }
+          )}\n`
+        )
         return true
       } catch (error) {
         if (error instanceof DeviceAuthHttpError) {
-          writeErr(`  ! ${formatExchangeError(error)}\n`)
+          writeErr(`${ui.statusLine('error', formatExchangeError(error), 2)}\n`)
           if (TERMINAL_EXCHANGE_ERROR_CODES.has(error.code)) {
             const regenerate = await prompts.confirm({
               message: '是否重新生成新的授权链接？',
@@ -320,75 +628,37 @@ async function runAuthorizationFlow(options: {
   }
 }
 
-async function runHarnessConfigurationStep(options: {
-  registry: HarnessRegistry
-  cliEntryPath: string
-  prompts: PromptAdapter
-  writeOut: (chunk: string) => void
-}): Promise<void> {
-  const { registry, cliEntryPath, prompts, writeOut } = options
-  const adapters = registry.list()
-  const statuses = await Promise.all(adapters.map((adapter) => adapter.getStatus()))
-  const statusMap = new Map<string, HarnessStatusInfo>(
-    statuses.map((status) => [status.harness, status])
-  )
-
-  const hasAnyInstalled = statuses.some((item) => item.installed)
-
-  writeOut('\n')
-  const selectedIds = await prompts.multiSelect({
-    message: '请选择要配置上报插件的 Harness',
-    hint: '  ↑/↓ 移动 · 空格 选中/取消 · A 全选/全不选 · 回车 确认',
-    options: adapters.map((adapter) => {
-      const status = statusMap.get(adapter.id)
-      const installed = Boolean(status?.installed)
-      const detected = Boolean(status?.detected)
-      const badge = installed ? '已安装' : detected ? '已检测到' : '未检测到'
-      return {
-        value: adapter.id,
-        label: `${adapter.displayName} (${adapter.id})`,
-        hint: badge,
-        checked: hasAnyInstalled ? installed : detected,
-      }
-    }),
-  })
-
-  const selectedSet = new Set(selectedIds)
-  let installedCount = 0
-  let removedCount = 0
-
-  writeOut('\n')
-
-  for (const adapter of adapters) {
-    const wasInstalled = Boolean(statusMap.get(adapter.id)?.installed)
-
-    if (selectedSet.has(adapter.id)) {
-      const result = await adapter.install({
-        nodePath: process.execPath,
-        cliEntryPath,
-      })
-      installedCount += 1
-      writeOut(`[${result.harness}] 已配置：${result.targetPath}\n`)
-      for (const warning of result.warnings ?? []) {
-        writeOut(`  ! ${warning}\n`)
-      }
-    } else if (wasInstalled) {
-      const result = await adapter.uninstall()
-      if (result.removed) {
-        removedCount += 1
-        writeOut(`[${result.harness}] 已取消配置（移除插件）：${result.targetPath}\n`)
-      }
-    }
-  }
-
-  if (installedCount === 0 && removedCount === 0) {
-    writeOut('未选择任何 Harness，未作变更。\n')
-  } else {
+function writePostSyncSummary(
+  result: HistoricalSyncResult,
+  writeOut: (chunk: string) => void,
+  ui: CliUi
+): void {
+  if (result.totalTurns === 0) {
     writeOut(
-      `\n配置完成：已启用 ${installedCount} 个 Harness${removedCount > 0 ? `，已移除 ${removedCount} 个` : ''}。\n`
+      `${ui.statusLine('info', '未发现需要同步的本机历史会话数据，后续新会话将自动实时上报。', 2)}\n`
     )
-    writeOut('你可以运行 `toktaken status` 查看连接与上报状态，或 `toktaken upstream add <name>` 添加更多上报上游。\n')
+    return
   }
+
+  const deferred = result.flushSummary?.deferred ?? 0
+  if (deferred > 0) {
+    writeOut(
+      `${ui.statusLine(
+        'warn',
+        `历史数据扫描完成，部分记录 (${deferred} 条) 已暂存至本地待发队列，稍后将自动重传。`,
+        2
+      )}\n`
+    )
+    return
+  }
+
+  writeOut(
+    `${ui.statusLine(
+      'success',
+      `历史会话数据同步完成（共扫描 ${result.totalSessions} 个会话，处理 ${result.totalTurns} 轮对话）。`,
+      2
+    )}\n`
+  )
 }
 
 function formatExchangeError(error: DeviceAuthHttpError): string {

@@ -19,6 +19,19 @@ export interface ConfirmPromptOptions {
   defaultValue?: boolean
 }
 
+export interface SelectOption<T extends string = string> {
+  value: T
+  label: string
+  hint?: string
+}
+
+export interface SelectPromptOptions<T extends string = string> {
+  message: string
+  hint?: string
+  options: SelectOption<T>[]
+  defaultValue?: T
+}
+
 export interface MultiSelectOption<T extends string = string> {
   value: T
   label: string
@@ -36,6 +49,7 @@ export interface PromptAdapter {
   readonly isInteractive: boolean
   text(options: TextPromptOptions): Promise<string>
   confirm(options: ConfirmPromptOptions): Promise<boolean>
+  select<T extends string = string>(options: SelectPromptOptions<T>): Promise<T>
   multiSelect<T extends string = string>(options: MultiSelectPromptOptions<T>): Promise<T[]>
 }
 
@@ -75,6 +89,7 @@ export function createTerminalPromptAdapter(streams: TerminalPromptStreams = {})
     isInteractive,
     text: (options) => runTextPrompt(options, { input, output }),
     confirm: (options) => runConfirmPrompt(options, { input, output }),
+    select: (options) => runSelectPrompt(options, { input, output }),
     multiSelect: (options) => runMultiSelectPrompt(options, { input, output }),
   }
 }
@@ -101,7 +116,7 @@ export async function runTextPrompt(
     if (options.validate) {
       const err = options.validate(resolved)
       if (err) {
-        output.write(`  ${paint(useColor, ANSI.red, `! ${err}`)}\n`)
+        output.write(`  ${paint(useColor, ANSI.red, `✖ ${err}`)}\n`)
         continue
       }
     }
@@ -148,7 +163,7 @@ export async function runConfirmPrompt(
         ? paint(useColor, ANSI.cyan + ANSI.bold, '● 否 (N)')
         : paint(useColor, ANSI.dim, '○ 否 (N)')
       const header = `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}  ${yesPill}   ${noPill}`
-      const help = paint(useColor, ANSI.dim, '  ←/→ 切换 · Y/N 快捷选择 · 回车 确认')
+      const help = paint(useColor, ANSI.dim, '  ←/→ 切换 · Y/N 快捷选择 · 回车 确认 · Esc 取消')
       output.write(`${header}\n${help}\n`)
       renderedLines = 2
     }
@@ -208,6 +223,126 @@ export async function runConfirmPrompt(
       ) {
         value = !value
         render()
+      }
+    }
+
+    input.on('keypress', onKeypress)
+    render()
+  })
+}
+
+export async function runSelectPrompt<T extends string = string>(
+  options: SelectPromptOptions<T>,
+  streams: TerminalPromptStreams = {}
+): Promise<T> {
+  const input: TerminalInputStream = streams.input ?? process.stdin
+  const output: TerminalOutputStream = streams.output ?? process.stdout
+  const useColor = shouldUseColor(output)
+
+  if (options.options.length === 0) {
+    throw new Error('Select prompt requires at least one option.')
+  }
+
+  const initialIdx =
+    options.defaultValue !== undefined
+      ? options.options.findIndex((item) => item.value === options.defaultValue)
+      : -1
+  let cursor = initialIdx >= 0 ? initialIdx : 0
+
+  return new Promise<T>((resolve, reject) => {
+    emitKeypressEvents(input)
+    const wasRaw = Boolean(input.isRaw)
+    if (typeof input.setRawMode === 'function') {
+      input.setRawMode(true)
+    }
+    input.resume()
+    if (output.isTTY) {
+      output.write(ANSI.hideCursor)
+    }
+
+    let renderedLines = 0
+
+    const clearRendered = () => {
+      if (renderedLines > 0) {
+        output.write(`\x1b[${renderedLines}A\r\x1b[J`)
+        renderedLines = 0
+      }
+    }
+
+    const render = () => {
+      clearRendered()
+      const lines: string[] = []
+      lines.push(
+        `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}`
+      )
+      lines.push(
+        paint(useColor, ANSI.dim, options.hint ?? '  ↑/↓ 移动 · 回车 确认 · Esc 取消')
+      )
+
+      for (const [idx, item] of options.options.entries()) {
+        const isActive = idx === cursor
+        const pointer = isActive ? paint(useColor, ANSI.cyan + ANSI.bold, '❯') : ' '
+        const radio = isActive
+          ? paint(useColor, ANSI.cyan + ANSI.bold, '●')
+          : paint(useColor, ANSI.dim, '○')
+        const label = isActive ? paint(useColor, ANSI.bold, item.label) : item.label
+        const hintText = item.hint ? ` ${paint(useColor, ANSI.dim, `· ${item.hint}`)}` : ''
+        lines.push(`  ${pointer} ${radio} ${label}${hintText}`)
+      }
+
+      output.write(`${lines.join('\n')}\n`)
+      renderedLines = lines.length
+    }
+
+    const cleanup = () => {
+      input.removeListener('keypress', onKeypress)
+      if (typeof input.setRawMode === 'function') {
+        input.setRawMode(wasRaw)
+      }
+      if (output.isTTY) {
+        output.write(ANSI.showCursor)
+      }
+      input.pause()
+    }
+
+    const onKeypress = (str: string | undefined, key: Key | undefined) => {
+      if ((key?.ctrl && key.name === 'c') || key?.name === 'escape') {
+        clearRendered()
+        cleanup()
+        output.write('\n')
+        reject(new PromptCancelledError())
+        return
+      }
+
+      if (key?.name === 'up' || str === 'k') {
+        cursor = (cursor - 1 + options.options.length) % options.options.length
+        render()
+        return
+      }
+
+      if (key?.name === 'down' || str === 'j') {
+        cursor = (cursor + 1) % options.options.length
+        render()
+        return
+      }
+
+      if (str && /^[1-9]$/.test(str)) {
+        const jumpIdx = Number(str) - 1
+        if (jumpIdx < options.options.length) {
+          cursor = jumpIdx
+          render()
+        }
+        return
+      }
+
+      if (key?.name === 'return' || key?.name === 'enter' || str === '\r' || str === '\n') {
+        const selected = options.options[cursor]!
+        clearRendered()
+        cleanup()
+        output.write(
+          `${paint(useColor, ANSI.green, '✔')} ${paint(useColor, ANSI.bold, options.message)} ${paint(useColor, ANSI.cyan, selected.label)}\n`
+        )
+        resolve(selected.value)
       }
     }
 
