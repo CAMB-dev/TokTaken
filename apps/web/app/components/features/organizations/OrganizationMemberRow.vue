@@ -28,6 +28,16 @@ const emit = defineEmits<{
 }>()
 
 const isSelf = computed(() => props.currentUserId === props.member.userId)
+
+const roleBadgeClass = computed(() => {
+  if (props.member.role === 'owner') {
+    return 'bg-(--md-sys-color-secondary-container)/75 font-medium text-(--md-sys-color-on-secondary-container)'
+  }
+  if (props.member.role === 'admin') {
+    return 'bg-(--md-sys-color-surface-container-high) font-medium text-foreground'
+  }
+  return 'bg-(--md-sys-color-surface-container-low) text-muted-foreground'
+})
 </script>
 
 <template>
@@ -41,15 +51,30 @@ const isSelf = computed(() => props.currentUserId === props.member.userId)
           :tone="toneForId(member.userId)"
         />
         <div class="min-w-0">
-          <p class="ds-cell-main">
-            {{ member.displayName }}<span v-if="isSelf" class="font-normal text-muted-foreground">（我）</span>
-          </p>
-          <p class="ds-cell-sub">{{ member.email ?? member.phoneNumber ?? '—' }}</p>
+          <div class="flex items-center gap-1.5">
+            <p class="ds-cell-main truncate">{{ member.displayName }}</p>
+            <span
+              v-if="isSelf"
+              class="inline-flex h-5 shrink-0 items-center rounded-full bg-(--md-sys-color-secondary-container) px-2 text-[11px] font-medium text-(--md-sys-color-on-secondary-container)"
+            >
+              我
+            </span>
+          </div>
+          <p class="ds-cell-sub truncate">{{ member.email ?? member.phoneNumber ?? '—' }}</p>
         </div>
       </div>
     </td>
-    <td>{{ getOrganizationRoleLabel(member.role) }}</td>
-    <td class="ds-num">{{ formatZhDate(member.joinedAt) ?? '—' }}</td>
+    <td>
+      <span
+        :class="[
+          'inline-flex h-6 items-center rounded-full px-2.5 text-[12px]',
+          roleBadgeClass,
+        ]"
+      >
+        {{ getOrganizationRoleLabel(member.role) }}
+      </span>
+    </td>
+    <td class="ds-num text-muted-foreground">{{ formatZhDate(member.joinedAt) ?? '—' }}</td>
     <td class="w-16 text-right">
       <OrganizationMemberActionMenu
         :member="member"
