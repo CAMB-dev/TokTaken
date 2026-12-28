@@ -2,20 +2,14 @@
 withDefaults(
   defineProps<{
     isAuthenticated: boolean
-    isOwner?: boolean
     activeSection?: 'profile' | 'leaderboard'
     referralSlug?: string | null
   }>(),
   {
-    isOwner: false,
     activeSection: 'profile',
     referralSlug: null,
   }
 )
-
-const emit = defineEmits<{
-  openSettings: []
-}>()
 </script>
 
 <template>
@@ -44,18 +38,9 @@ const emit = defineEmits<{
       </div>
 
       <div class="flex items-center gap-2">
-        <button
-          v-if="isOwner"
-          type="button"
-          class="ds-btn ds-btn--text ds-btn--sm"
-          @click="emit('openSettings')"
-        >
-          <GoogleIcon name="tune" :size="18" />
-          <span>公开设置</span>
-        </button>
-
         <NuxtLink v-if="isAuthenticated" to="/" class="ds-btn ds-btn--tonal ds-btn--sm">
-          <span>进入控制台</span>
+          <GoogleIcon name="space_dashboard" :size="17" />
+          <span>控制台</span>
         </NuxtLink>
         <NuxtLink
           v-else

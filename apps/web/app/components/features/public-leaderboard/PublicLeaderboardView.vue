@@ -62,9 +62,7 @@ useHead({
   <div class="min-h-dvh bg-background text-foreground">
     <PublicProfileHeader
       :is-authenticated="isAuthenticated"
-      :is-owner="isAuthenticated"
       active-section="leaderboard"
-      @open-settings="openSettingsDialog('public-profile')"
     />
 
     <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
