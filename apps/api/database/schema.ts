@@ -33,7 +33,7 @@ export class AuthAccessTokenSchema extends BaseModel {
 }
 
 export class DeviceAuthSessionSchema extends BaseModel {
-  static $columns = ['approvedAt', 'approvedByUserId', 'authorizationCodeHash', 'clientName', 'codeChallenge', 'codeExpiresAt', 'createdAt', 'deniedAt', 'deviceId', 'encryptedDeviceKey', 'exchangeAttempts', 'exchangedAt', 'expiresAt', 'id', 'sessionToken', 'status', 'suggestedKind', 'suggestedName', 'updatedAt'] as const
+  static $columns = ['approvedAt', 'approvedByUserId', 'authorizationCodeHash', 'clientName', 'codeChallenge', 'codeExpiresAt', 'createdAt', 'deniedAt', 'deviceId', 'encryptedDeviceKey', 'exchangeAttempts', 'exchangedAt', 'expiresAt', 'id', 'pollTokenHash', 'sessionToken', 'status', 'suggestedKind', 'suggestedName', 'updatedAt'] as const
   $columns = DeviceAuthSessionSchema.$columns
   @column.dateTime()
   declare approvedAt: DateTime | null
@@ -63,6 +63,8 @@ export class DeviceAuthSessionSchema extends BaseModel {
   declare expiresAt: DateTime
   @column({ isPrimary: true })
   declare id: string
+  @column()
+  declare pollTokenHash: string | null
   @column()
   declare sessionToken: string
   @column()

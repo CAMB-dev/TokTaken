@@ -12,6 +12,7 @@ import {
   type HarnessRegistry,
   type ReporterPaths,
 } from '@toktaken/harness-core'
+import type { OpenBrowserFn } from './browser.js'
 import {
   executeSpoolFlush,
   renderConfigShow,
@@ -46,6 +47,8 @@ export interface InteractiveHubOptions {
   writeErr: (chunk: string) => void
   ui?: CliUi
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
+  hasCustomStdout?: boolean
 }
 
 type RootMenuAction =
@@ -60,7 +63,18 @@ type RootMenuAction =
   | 'exit'
 
 export async function runInteractiveHub(options: InteractiveHubOptions): Promise<number> {
-  const { registry, paths, env, cliEntryPath, prompts, writeOut, writeErr, fetchImpl } = options
+  const {
+    registry,
+    paths,
+    env,
+    cliEntryPath,
+    prompts,
+    writeOut,
+    writeErr,
+    fetchImpl,
+    openBrowser,
+    hasCustomStdout,
+  } = options
   const ui = options.ui ?? createCliUi({ useColor: false })
 
   writeOut(
@@ -201,6 +215,8 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
             ui,
             suppressFooterHint: true,
             ...(fetchImpl ? { fetchImpl } : {}),
+            ...(openBrowser !== undefined ? { openBrowser } : {}),
+            ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
           })
           break
         case 'harnesses':
@@ -224,10 +240,30 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
           await runHubStatusFlow({ registry, paths, env, prompts, writeOut, ui, fetchImpl })
           break
         case 'upstreams':
-          await runHubUpstreamsFlow({ paths, env, prompts, writeOut, writeErr, ui, fetchImpl })
+          await runHubUpstreamsFlow({
+            paths,
+            env,
+            prompts,
+            writeOut,
+            writeErr,
+            ui,
+            fetchImpl,
+            openBrowser,
+            hasCustomStdout,
+          })
           break
         case 'config':
-          await runHubConfigFlow({ paths, env, prompts, writeOut, writeErr, ui, fetchImpl })
+          await runHubConfigFlow({
+            paths,
+            env,
+            prompts,
+            writeOut,
+            writeErr,
+            ui,
+            fetchImpl,
+            openBrowser,
+            hasCustomStdout,
+          })
           break
         case 'relay':
           await runHubRelayFlow({ paths, prompts, writeOut, ui })
@@ -528,8 +564,11 @@ async function runHubUpstreamsFlow(options: {
   writeErr: (chunk: string) => void
   ui: CliUi
   fetchImpl: typeof fetch | undefined
+  openBrowser: OpenBrowserFn | false | undefined
+  hasCustomStdout: boolean | undefined
 }): Promise<void> {
-  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl } = options
+  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl, openBrowser, hasCustomStdout } =
+    options
 
   while (true) {
     writeOut('\n')
@@ -594,6 +633,8 @@ async function runHubUpstreamsFlow(options: {
         writeErr,
         ui,
         ...(fetchImpl ? { fetchImpl } : {}),
+        ...(openBrowser !== undefined ? { openBrowser } : {}),
+        ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
       continue
     }
@@ -707,6 +748,8 @@ async function runHubUpstreamsFlow(options: {
           writeErr,
           ui,
           ...(fetchImpl ? { fetchImpl } : {}),
+          ...(openBrowser !== undefined ? { openBrowser } : {}),
+          ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
         })
       } else if (editMode === 'manual') {
         const nextUrl = await prompts.text({
@@ -750,8 +793,11 @@ async function runHubConfigFlow(options: {
   writeErr: (chunk: string) => void
   ui: CliUi
   fetchImpl: typeof fetch | undefined
+  openBrowser: OpenBrowserFn | false | undefined
+  hasCustomStdout: boolean | undefined
 }): Promise<void> {
-  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl } = options
+  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl, openBrowser, hasCustomStdout } =
+    options
 
   while (true) {
     writeOut('\n')
@@ -810,6 +856,8 @@ async function runHubConfigFlow(options: {
         writeErr,
         ui,
         ...(fetchImpl ? { fetchImpl } : {}),
+        ...(openBrowser !== undefined ? { openBrowser } : {}),
+        ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
       continue
     }

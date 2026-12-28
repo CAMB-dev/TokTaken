@@ -98,6 +98,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"sessions"],[1,"token"],[0,"deny"]],
     types: placeholder as Registry['deviceAuth.sessions.deny']['types'],
   },
+  'deviceAuth.poll': {
+    methods: ["POST"],
+    pattern: '/api/v1/device-auth/poll',
+    tokens: [[0,"api"],[0,"v1"],[0,"device-auth"],[0,"poll"]],
+    types: placeholder as Registry['deviceAuth.poll']['types'],
+  },
   'deviceAuth.exchange': {
     methods: ["POST"],
     pattern: '/api/v1/device-auth/exchange',

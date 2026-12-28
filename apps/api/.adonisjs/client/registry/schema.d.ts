@@ -203,6 +203,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['deny']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'deviceAuth.poll': {
+    methods: ["POST"]
+    pattern: '/api/v1/device-auth/poll'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/device_auth').pollDeviceAuthSessionValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/device_auth').pollDeviceAuthSessionValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['poll']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['poll']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/device_auth_controller').default['poll']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'deviceAuth.exchange': {
     methods: ["POST"]
     pattern: '/api/v1/device-auth/exchange'

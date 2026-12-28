@@ -19,6 +19,7 @@ export type ScannedRoutes = {
     'deviceAuth.sessions.show': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'deviceAuth.sessions.approve': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'deviceAuth.sessions.deny': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.poll': { paramsTuple?: []; params?: {} }
     'deviceAuth.exchange': { paramsTuple?: []; params?: {} }
     'devices.index': { paramsTuple?: []; params?: {} }
     'devices.store': { paramsTuple?: []; params?: {} }
@@ -127,6 +128,7 @@ export type ScannedRoutes = {
     'deviceAuth.sessions.store': { paramsTuple?: []; params?: {} }
     'deviceAuth.sessions.approve': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'deviceAuth.sessions.deny': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'deviceAuth.poll': { paramsTuple?: []; params?: {} }
     'deviceAuth.exchange': { paramsTuple?: []; params?: {} }
     'devices.store': { paramsTuple?: []; params?: {} }
     'devices.rotateKey': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }

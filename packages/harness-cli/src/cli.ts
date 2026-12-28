@@ -19,6 +19,7 @@ import {
   type HarnessRegistry,
   type ReporterPaths,
 } from '@toktaken/harness-core'
+import type { OpenBrowserFn } from './browser.js'
 import {
   executeSpoolFlush,
   renderConfigShow,
@@ -49,6 +50,7 @@ export interface CliRunOptions {
   cliEntryPath?: string
   prompts?: PromptAdapter
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
   stdout?: (chunk: string) => void
   stderr?: (chunk: string) => void
   useColor?: boolean
@@ -62,12 +64,13 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   const writeOut = options.stdout ?? ((chunk: string) => process.stdout.write(chunk))
   const writeErr = options.stderr ?? ((chunk: string) => process.stderr.write(chunk))
   const cliEntryPath = options.cliEntryPath ?? resolveDefaultCliEntryPath()
+  const hasCustomStdout = Boolean(options.stdout)
   const ui = createCliUi({
     useColor:
       options.useColor ??
       resolveUseColor({
         env,
-        hasCustomStdout: Boolean(options.stdout),
+        hasCustomStdout,
       }),
   })
 
@@ -85,6 +88,8 @@ export async function runCli(options: CliRunOptions): Promise<number> {
         writeErr,
         ui,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.openBrowser !== undefined ? { openBrowser: options.openBrowser } : {}),
+        ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
     }
     writeOut(formatHelpText(registry, ui))
@@ -117,7 +122,9 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeOut,
           writeErr,
           ui,
-          options.fetchImpl
+          options.fetchImpl,
+          options.openBrowser,
+          hasCustomStdout
         )
       case 'list':
         renderHarnessList(registry, writeOut, ui)
@@ -133,7 +140,9 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeOut,
           writeErr,
           ui,
-          options.fetchImpl
+          options.fetchImpl,
+          options.openBrowser,
+          hasCustomStdout
         )
       case 'upstream':
       case 'upstreams':
@@ -145,7 +154,9 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeOut,
           writeErr,
           ui,
-          options.fetchImpl
+          options.fetchImpl,
+          options.openBrowser,
+          hasCustomStdout
         )
       case 'install':
         return await handleInstall(
@@ -158,7 +169,9 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeOut,
           writeErr,
           ui,
-          options.fetchImpl
+          options.fetchImpl,
+          options.openBrowser,
+          hasCustomStdout
         )
       case 'uninstall':
         return await handleUninstall(rest, registry, writeOut, writeErr, ui)
@@ -224,7 +237,9 @@ async function handleSetup(
   writeOut: (s: string) => void,
   writeErr: (s: string) => void,
   ui: CliUi,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  openBrowser?: OpenBrowserFn | false,
+  hasCustomStdout?: boolean
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const apiUrlOverride =
@@ -243,6 +258,8 @@ async function handleSetup(
     ...(apiUrlOverride ? { apiUrlOverride } : {}),
     ...(forceReauth ? { forceReauth } : {}),
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(openBrowser !== undefined ? { openBrowser } : {}),
+    ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
   })
 }
 
@@ -256,7 +273,9 @@ async function handleConfig(
   writeOut: (s: string) => void,
   writeErr: (s: string) => void,
   ui: CliUi,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  openBrowser?: OpenBrowserFn | false,
+  hasCustomStdout?: boolean
 ): Promise<number> {
   const [sub, ...rest] = args
 
@@ -271,6 +290,8 @@ async function handleConfig(
       writeErr,
       ui,
       ...(fetchImpl ? { fetchImpl } : {}),
+      ...(openBrowser !== undefined ? { openBrowser } : {}),
+      ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
     })
   }
 
@@ -352,7 +373,9 @@ async function handleUpstream(
   writeOut: (s: string) => void,
   writeErr: (s: string) => void,
   ui: CliUi,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  openBrowser?: OpenBrowserFn | false,
+  hasCustomStdout?: boolean
 ): Promise<number> {
   const [sub, ...rest] = args
 
@@ -409,6 +432,8 @@ async function handleUpstream(
         writeErr,
         ui,
         ...(fetchImpl ? { fetchImpl } : {}),
+        ...(openBrowser !== undefined ? { openBrowser } : {}),
+        ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
     }
 
@@ -565,7 +590,9 @@ async function handleInstall(
   writeOut: (s: string) => void,
   writeErr: (s: string) => void,
   ui: CliUi,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  openBrowser?: OpenBrowserFn | false,
+  hasCustomStdout?: boolean
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const target = parsed.positionals[0]
@@ -584,6 +611,8 @@ async function handleInstall(
         ui,
         ...(apiUrlOverride ? { apiUrlOverride } : {}),
         ...(fetchImpl ? { fetchImpl } : {}),
+        ...(openBrowser !== undefined ? { openBrowser } : {}),
+        ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
     }
     const names = registry.list().map((item) => item.id).join(' | ')

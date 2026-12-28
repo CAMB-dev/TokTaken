@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { emitKeypressEvents, type Key } from 'node:readline'
 import {
   DEFAULT_API_URL,
   DeviceAuthHttpError,
@@ -14,6 +15,7 @@ import {
   type HarnessStatusInfo,
   type ReporterPaths,
 } from '@toktaken/harness-core'
+import { tryOpenBrowser, type OpenBrowserFn } from './browser.js'
 import { PromptCancelledError, type PromptAdapter } from './prompts.js'
 import {
   isSyncCapableAdapter,
@@ -37,6 +39,8 @@ export interface SetupWizardOptions {
   forceReauth?: boolean
   suppressFooterHint?: boolean
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
+  hasCustomStdout?: boolean
   hostname?: string
 }
 
@@ -50,6 +54,8 @@ export interface PrimaryAuthFlowOptions {
   writeErr: (chunk: string) => void
   ui?: CliUi
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
+  hasCustomStdout?: boolean
   hostname?: string
 }
 
@@ -66,6 +72,8 @@ export interface UpstreamAuthFlowOptions {
   writeErr: (chunk: string) => void
   ui?: CliUi
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
+  hasCustomStdout?: boolean
   hostname?: string
 }
 
@@ -82,14 +90,10 @@ export interface HarnessConfigurationStepOptions {
   fetchImpl?: typeof fetch
 }
 
-const TERMINAL_EXCHANGE_ERROR_CODES: ReadonlySet<string> = new Set([
-  'E_DEVICE_AUTH_SESSION_NOT_FOUND',
-  'E_DEVICE_AUTH_SESSION_EXPIRED',
-  'E_DEVICE_AUTH_SESSION_DENIED',
-  'E_DEVICE_AUTH_SESSION_ALREADY_EXCHANGED',
-  'E_DEVICE_AUTH_CODE_EXPIRED',
-  'E_DEVICE_AUTH_TOO_MANY_ATTEMPTS',
-])
+const MIN_POLL_INTERVAL_MS = 10
+const MAX_POLL_INTERVAL_MS = 10_000
+const DEFAULT_POLL_INTERVAL_MS = 2000
+const DEFAULT_SESSION_TTL_MS = 10 * 60_000
 
 export async function runSetupWizard(options: SetupWizardOptions): Promise<number> {
   const { registry, paths, env, cliEntryPath, prompts, writeOut, writeErr } = options
@@ -178,6 +182,8 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
         writeErr,
         ui,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.openBrowser !== undefined ? { openBrowser: options.openBrowser } : {}),
+        ...(options.hasCustomStdout ? { hasCustomStdout: true } : {}),
         ...(options.hostname ? { hostname: options.hostname } : {}),
         onAuthorized: async ({ apiUrl, deviceKey }) => {
           await updateStoredConfig({ apiUrl, deviceKey }, paths)
@@ -236,6 +242,8 @@ export async function runPrimaryAuthorizationWizard(
     writeErr: options.writeErr,
     ui,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.openBrowser !== undefined ? { openBrowser: options.openBrowser } : {}),
+    ...(options.hasCustomStdout ? { hasCustomStdout: true } : {}),
     ...(options.hostname ? { hostname: options.hostname } : {}),
     onAuthorized: async ({ apiUrl, deviceKey }) => {
       await updateStoredConfig({ apiUrl, deviceKey }, options.paths)
@@ -272,6 +280,8 @@ export async function runUpstreamAuthorizationWizard(
       writeErr,
       ui,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.openBrowser !== undefined ? { openBrowser: options.openBrowser } : {}),
+      ...(options.hasCustomStdout ? { hasCustomStdout: true } : {}),
       ...(options.hostname ? { hostname: options.hostname } : {}),
       onAuthorized: async ({ apiUrl, deviceKey }) => {
         await upsertUpstreamConfig(
@@ -500,6 +510,8 @@ async function runAuthorizationFlow(options: {
   writeErr: (chunk: string) => void
   ui: CliUi
   fetchImpl?: typeof fetch
+  openBrowser?: OpenBrowserFn | false
+  hasCustomStdout?: boolean
   hostname?: string
   onAuthorized: (result: { apiUrl: string; deviceKey: string }) => Promise<void>
 }): Promise<boolean> {
@@ -555,77 +567,285 @@ async function runAuthorizationFlow(options: {
     writeOut(
       `\n${ui.box(
         [
-          '请在浏览器中打开以下链接完成授权并创建设备：',
+          '请在浏览器中打开链接确认设备名称并点击「授权并创建设备」，终端将自动完成绑定：',
           '',
           session.authorizeUrl,
           '',
           `链接有效期至：${expiresText}`,
-          '在网页填写设备名称并点击「授权并创建设备」后，复制生成的一次性授权凭证。',
         ],
         { title: '浏览器设备授权', tone: 'cyan' }
       )}\n\n`
     )
 
-    let restartSession = false
+    const shouldTryOpenBrowser =
+      options.openBrowser !== false &&
+      (typeof options.openBrowser === 'function' || !options.fetchImpl)
 
+    if (shouldTryOpenBrowser) {
+      let browserOpened = false
+      try {
+        const opener: OpenBrowserFn =
+          typeof options.openBrowser === 'function'
+            ? options.openBrowser
+            : (url) => tryOpenBrowser(url, env)
+        browserOpened = Boolean(await opener(session.authorizeUrl))
+      } catch {
+        browserOpened = false
+      }
+      if (browserOpened) {
+        writeOut(
+          `${ui.statusLine('info', '已尝试在默认浏览器打开授权页面；若未弹出请手动打开上方链接。', 2)}\n`
+        )
+      }
+    }
+
+    const useLiveTty =
+      Boolean(process.stdin.isTTY && process.stdout.isTTY) &&
+      !options.hasCustomStdout &&
+      !options.fetchImpl
+
+    const pollOutcome = await pollUntilTerminal({
+      authClient,
+      pollToken: session.pollToken,
+      codeVerifier: pkce.codeVerifier,
+      initialPollIntervalMs: session.pollIntervalMs,
+      initialExpiresAt: session.expiresAt,
+      useLiveTty,
+      writeOut,
+      ui,
+    })
+
+    if (pollOutcome.status === 'approved') {
+      await onAuthorized({
+        apiUrl: currentApiUrl,
+        deviceKey: pollOutcome.deviceKey,
+      })
+
+      writeOut(`\n${ui.statusLine('success', ui.bold('设备授权成功！'))}\n`)
+      writeOut(
+        `${ui.kvRows(
+          [
+            { key: '设备名称', value: pollOutcome.device.name },
+            { key: '服务器地址', value: currentApiUrl },
+            { key: '本机密钥', value: maskDeviceKey(pollOutcome.deviceKey) },
+            { key: '配置文件', value: paths.configFile },
+          ],
+          { minKeyWidth: 10 }
+        )}\n`
+      )
+      return true
+    }
+
+    const errorMessage = formatPollOutcomeError(pollOutcome)
+
+    writeErr(`${ui.statusLine('error', errorMessage, 2)}\n`)
+    const regenerate = await prompts.confirm({
+      message: '是否重新生成新的授权链接？',
+      defaultValue: true,
+    })
+    if (!regenerate) return false
+    askApiUrl = false
+  }
+}
+
+type PollLoopOutcome =
+  | {
+      status: 'approved'
+      device: { id: string; name: string }
+      deviceKey: string
+    }
+  | {
+      status: 'denied' | 'expired' | 'exchanged'
+    }
+  | {
+      status: 'error'
+      message: string
+    }
+
+async function pollUntilTerminal(options: {
+  authClient: TokTakenDeviceAuthClient
+  pollToken: string
+  codeVerifier: string
+  initialPollIntervalMs: number
+  initialExpiresAt: string
+  useLiveTty: boolean
+  writeOut: (chunk: string) => void
+  ui: CliUi
+}): Promise<PollLoopOutcome> {
+  const { authClient, pollToken, codeVerifier, useLiveTty, writeOut, ui } = options
+  let pollIntervalMs = clampPollInterval(options.initialPollIntervalMs)
+  let expiresAtMs = parseExpiryMs(options.initialExpiresAt, Date.now() + DEFAULT_SESSION_TTL_MS)
+
+  const waiter = createPollingWaiter({ useLiveTty, writeOut, ui })
+  try {
     while (true) {
-      const authorizationCode = (
-        await prompts.text({
-          message: '请粘贴网页获得的授权凭证',
-          placeholder: 'tt_auth_...',
-          validate: (value) => (value.trim().length > 0 ? null : '授权凭证不能为空'),
-        })
-      ).trim()
+      if (waiter.isCancelled()) {
+        throw new PromptCancelledError()
+      }
+      if (Date.now() >= expiresAtMs) {
+        return { status: 'expired' }
+      }
 
       try {
-        const exchanged = await authClient.exchangeCode({
-          sessionToken: session.sessionToken,
-          authorizationCode,
-          codeVerifier: pkce.codeVerifier,
+        const pollResult = await authClient.pollSession({
+          pollToken,
+          codeVerifier,
         })
 
-        await onAuthorized({
-          apiUrl: currentApiUrl,
-          deviceKey: exchanged.deviceKey,
-        })
+        if (waiter.isCancelled()) {
+          throw new PromptCancelledError()
+        }
 
-        writeOut(`\n${ui.statusLine('success', ui.bold('设备授权成功！'))}\n`)
-        writeOut(
-          `${ui.kvRows(
-            [
-              { key: '设备名称', value: exchanged.device.name },
-              { key: '服务器地址', value: currentApiUrl },
-              { key: '本机密钥', value: maskDeviceKey(exchanged.deviceKey) },
-              { key: '配置文件', value: paths.configFile },
-            ],
-            { minKeyWidth: 10 }
-          )}\n`
-        )
-        return true
-      } catch (error) {
-        if (error instanceof DeviceAuthHttpError) {
-          writeErr(`${ui.statusLine('error', formatExchangeError(error), 2)}\n`)
-          if (TERMINAL_EXCHANGE_ERROR_CODES.has(error.code)) {
-            const regenerate = await prompts.confirm({
-              message: '是否重新生成新的授权链接？',
-              defaultValue: true,
-            })
-            if (!regenerate) return false
-            restartSession = true
-            askApiUrl = false
-            break
+        if (pollResult.status === 'approved') {
+          return {
+            status: 'approved',
+            device: pollResult.device,
+            deviceKey: pollResult.deviceKey,
           }
-          // Non-terminal error (e.g. typo or not yet approved in browser): let user paste again.
-          continue
+        }
+
+        if (pollResult.status !== 'pending') {
+          return { status: pollResult.status }
+        }
+
+        pollIntervalMs = clampPollInterval(pollResult.pollIntervalMs ?? pollIntervalMs)
+        expiresAtMs = parseExpiryMs(pollResult.expiresAt, expiresAtMs)
+
+        const remainingMs = expiresAtMs - Date.now()
+        if (remainingMs <= 0) {
+          return { status: 'expired' }
+        }
+
+        await waiter.sleep(Math.min(pollIntervalMs, remainingMs))
+      } catch (error) {
+        if (error instanceof PromptCancelledError) {
+          throw error
+        }
+        if (error instanceof DeviceAuthHttpError) {
+          const isTransient = error.status === 0 || error.status >= 500
+          const remainingMs = expiresAtMs - Date.now()
+          if (isTransient && remainingMs > 0) {
+            const backoffMs = Math.min(pollIntervalMs * 2, 5000, remainingMs)
+            await waiter.sleep(Math.max(MIN_POLL_INTERVAL_MS, backoffMs))
+            continue
+          }
+          if (remainingMs <= 0) {
+            return { status: 'expired' }
+          }
+          return {
+            status: 'error',
+            message: formatPollError(error),
+          }
         }
         throw error
       }
     }
+  } finally {
+    waiter.cleanup()
+  }
+}
 
-    if (!restartSession) {
-      return false
+function createPollingWaiter(options: {
+  useLiveTty: boolean
+  writeOut: (chunk: string) => void
+  ui: CliUi
+}): {
+  isCancelled: () => boolean
+  sleep: (ms: number) => Promise<void>
+  cleanup: () => void
+} {
+  const { useLiveTty, writeOut, ui } = options
+
+  if (!useLiveTty) {
+    writeOut(`${ui.statusLine('info', '正在等待浏览器确认授权…', 2)}\n`)
+    return {
+      isCancelled: () => false,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      cleanup: () => {},
     }
   }
+
+  let cancelled = false
+  let pendingReject: ((err: Error) => void) | null = null
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null
+  let dotCount = 0
+
+  const renderLine = () => {
+    const dots = '.'.repeat((dotCount % 3) + 1).padEnd(3, ' ')
+    dotCount += 1
+    writeOut(`\r\x1b[2K  ⏳ 正在等待浏览器确认授权${dots} ${ui.dim('(按 Ctrl+C 或 Esc 取消)')}`)
+  }
+
+  const input = process.stdin
+  emitKeypressEvents(input)
+  const wasRaw = Boolean(input.isRaw)
+  if (typeof input.setRawMode === 'function') {
+    input.setRawMode(true)
+  }
+  input.resume()
+
+  const onKeypress = (_str: string | undefined, key: Key | undefined) => {
+    if ((key?.ctrl && key.name === 'c') || key?.name === 'escape') {
+      cancelled = true
+      if (pendingTimer) {
+        clearTimeout(pendingTimer)
+        pendingTimer = null
+      }
+      if (pendingReject) {
+        const reject = pendingReject
+        pendingReject = null
+        reject(new PromptCancelledError())
+      }
+    }
+  }
+
+  input.on('keypress', onKeypress)
+  renderLine()
+  const ticker = setInterval(renderLine, 500)
+
+  return {
+    isCancelled: () => cancelled,
+    sleep: (ms) =>
+      new Promise<void>((resolve, reject) => {
+        if (cancelled) {
+          reject(new PromptCancelledError())
+          return
+        }
+        pendingReject = reject
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null
+          pendingReject = null
+          resolve()
+        }, ms)
+      }),
+    cleanup: () => {
+      clearInterval(ticker)
+      if (pendingTimer) {
+        clearTimeout(pendingTimer)
+        pendingTimer = null
+      }
+      pendingReject = null
+      input.removeListener('keypress', onKeypress)
+      if (typeof input.setRawMode === 'function') {
+        input.setRawMode(wasRaw)
+      }
+      input.pause()
+      writeOut('\r\x1b[2K')
+    },
+  }
+}
+
+function clampPollInterval(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_POLL_INTERVAL_MS
+  }
+  return Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, Math.round(value)))
+}
+
+function parseExpiryMs(iso: string | undefined, fallbackMs: number): number {
+  if (!iso) return fallbackMs
+  const parsed = Date.parse(iso)
+  return Number.isNaN(parsed) ? fallbackMs : parsed
 }
 
 function writePostSyncSummary(
@@ -661,21 +881,36 @@ function writePostSyncSummary(
   )
 }
 
-function formatExchangeError(error: DeviceAuthHttpError): string {
+function formatPollOutcomeError(
+  outcome: Exclude<PollLoopOutcome, { status: 'approved' }>
+): string {
+  switch (outcome.status) {
+    case 'denied':
+      return '该次授权请求已在浏览器中被拒绝。'
+    case 'expired':
+      return '授权等待超时，链接已过期。'
+    case 'exchanged':
+      return '该授权会话已被使用，无法重复获取密钥。'
+    case 'error':
+      return outcome.message
+  }
+}
+
+function formatPollError(error: DeviceAuthHttpError): string {
   switch (error.code) {
-    case 'E_DEVICE_AUTH_NOT_APPROVED':
-      return '浏览器端尚未点击「授权并创建设备」，请完成授权后再粘贴凭证重试。'
+    case 'E_DEVICE_AUTH_SESSION_NOT_FOUND':
+      return '授权会话不存在或已失效。'
     case 'E_DEVICE_AUTH_CODE_INVALID':
-      return '授权凭证不正确，请检查是否复制完整后重新粘贴。'
+      return '授权会话校验失败，请重新生成授权链接。'
     case 'E_DEVICE_AUTH_SESSION_EXPIRED':
     case 'E_DEVICE_AUTH_CODE_EXPIRED':
-      return '授权链接或凭证已过期。'
+      return '授权等待超时，链接已过期。'
     case 'E_DEVICE_AUTH_SESSION_DENIED':
       return '该次授权请求已在浏览器中被拒绝。'
     case 'E_DEVICE_AUTH_SESSION_ALREADY_EXCHANGED':
-      return '该授权凭证已被使用，无法重复换取密钥。'
+      return '该授权会话已被使用，无法重复获取密钥。'
     case 'E_DEVICE_AUTH_TOO_MANY_ATTEMPTS':
-      return '凭证错误次数过多，本次授权已失效。'
+      return '授权校验失败次数过多，本次授权已失效。'
     default:
       return error.message
   }

@@ -18,6 +18,7 @@ import {
   runConfirmPrompt,
   runMultiSelectPrompt,
   runSelectPrompt,
+  tryOpenBrowser,
   type MultiSelectPromptOptions,
   type PromptAdapter,
   type SelectPromptOptions,
@@ -89,13 +90,28 @@ function createScriptedPrompts(script: ScriptedPromptOptions) {
   return { adapter, seenSelectOptions, seenMultiSelectOptions }
 }
 
+type MockPollStep =
+  | 'pending'
+  | 'approved'
+  | 'denied'
+  | 'expired'
+  | 'exchanged'
+  | 'network-error'
+  | 'server-503'
+
 function createMockDeviceAuthAndIngestFetch(options: {
-  expectedCode: string
   deviceKey: string
   deviceName?: string
+  pollSequence?: MockPollStep[]
+  sessionPollSequences?: MockPollStep[][]
+  pollIntervalMs?: number
 }) {
   let savedChallenge = ''
   let savedToken = ''
+  let savedPollToken = ''
+  let sessionCount = 0
+  let currentPollQueue: MockPollStep[] = []
+  const pollIntervalMs = options.pollIntervalMs ?? 10
   const calls: Array<{ url: string; body: Record<string, unknown> }> = []
   const ingestedTurns: TelemetryTurnIngestInput[] = []
 
@@ -112,12 +128,20 @@ function createMockDeviceAuthAndIngestFetch(options: {
     }
 
     if (url.endsWith('/api/v1/device-auth/sessions')) {
+      sessionCount += 1
       savedChallenge = String(body.codeChallenge ?? '')
-      savedToken = 'tok_session_1234567890abcdef'
+      savedToken = `tok_session_${sessionCount}_1234567890abcdef`
+      savedPollToken = `tt_poll_secret_${sessionCount}_1234567890abcdef`
+      const configuredSequence =
+        options.sessionPollSequences?.[sessionCount - 1] ??
+        options.pollSequence ?? ['pending', 'approved']
+      currentPollQueue = [...configuredSequence]
       return new Response(
         JSON.stringify({
           data: {
             sessionToken: savedToken,
+            pollToken: savedPollToken,
+            pollIntervalMs,
             authorizePath: `/authorize/device/${savedToken}`,
             authorizeUrl: `http://localhost:3000/authorize/device/${savedToken}`,
             expiresAt: new Date(Date.now() + 600_000).toISOString(),
@@ -127,29 +151,60 @@ function createMockDeviceAuthAndIngestFetch(options: {
       )
     }
 
-    if (url.endsWith('/api/v1/device-auth/exchange')) {
+    if (url.endsWith('/api/v1/device-auth/poll')) {
       const verifier = String(body.codeVerifier ?? '')
       const challengeCheck = createHash('sha256').update(verifier, 'utf8').digest('base64url')
-      const code = String(body.authorizationCode ?? '')
-      if (
-        body.sessionToken !== savedToken ||
-        challengeCheck !== savedChallenge ||
-        code !== options.expectedCode
-      ) {
+      const pollToken = String(body.pollToken ?? '')
+      if (pollToken !== savedPollToken || challengeCheck !== savedChallenge) {
         return new Response(
           JSON.stringify({
             error: {
               code: 'E_DEVICE_AUTH_CODE_INVALID',
-              message: 'Invalid authorization code or verifier.',
+              message: 'Invalid poll token or verifier.',
             },
           }),
           { status: 400, headers: { 'content-type': 'application/json' } }
         )
       }
 
+      const nextStep = currentPollQueue.shift() ?? 'approved'
+      if (nextStep === 'network-error') {
+        throw new TypeError('Simulated temporary network failure')
+      }
+      if (nextStep === 'server-503') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'E_SERVICE_UNAVAILABLE',
+              message: 'Service temporarily unavailable',
+            },
+          }),
+          { status: 503, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      if (nextStep === 'pending') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              status: 'pending',
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+              pollIntervalMs,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      if (nextStep === 'denied' || nextStep === 'expired' || nextStep === 'exchanged') {
+        return new Response(JSON.stringify({ data: { status: nextStep } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+
       return new Response(
         JSON.stringify({
           data: {
+            status: 'approved',
             device: {
               id: '11111111-2222-3333-4444-555555555555',
               name: options.deviceName ?? 'Workstation',
@@ -292,7 +347,7 @@ async function seedHistoricalSessions(homeDir: string): Promise<void> {
 }
 
 describe('toktaken interactive OAuth setup wizard, historical sync & Main Control Hub', () => {
-  it('first-time `toktaken setup` defaults historical sync select to "all" and syncs all enabled harnesses', async () => {
+  it('first-time `toktaken setup` polls pending -> pending -> approved automatically, invokes openBrowser, and defaults historical sync to "all"', async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-first-'))
     try {
       await seedHistoricalSessions(tmpDir)
@@ -303,16 +358,13 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       const paths = resolveReporterPaths({ env })
       const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'tt_auth_valid_one_time_code_1234',
-        deviceKey: 'tt_dev_real_secret_key_from_exchange_9876543210',
+        deviceKey: 'tt_dev_real_secret_key_from_polling_9876543210',
         deviceName: 'My Dev Box',
+        pollSequence: ['pending', 'pending', 'approved'],
       })
+      const openedUrls: string[] = []
       const { adapter: prompts, seenSelectOptions } = createScriptedPrompts({
-        texts: [
-          'http://127.0.0.1:3333',
-          'tt_auth_typo_code_00000000',
-          'tt_auth_valid_one_time_code_1234',
-        ],
+        texts: ['http://127.0.0.1:3333'],
         multiSelects: [['antigravity-cli', 'claude-code']],
         selects: ['all'],
       })
@@ -326,6 +378,10 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
         env,
         prompts,
         fetchImpl: mock.fetchImpl,
+        openBrowser: (url) => {
+          openedUrls.push(url)
+          return true
+        },
         cliEntryPath: path.join(tmpDir, 'fake-bin.js'),
         stdout: (chunk) => {
           stdout += chunk
@@ -336,12 +392,23 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       })
 
       assert.equal(exitCode, 0)
-      assert.match(stdout, /http:\/\/localhost:3000\/authorize\/device\/tok_session_1234567890abcdef/)
-      assert.match(stderr, /授权凭证不正确/)
+      assert.equal(stderr, '')
+      assert.deepEqual(openedUrls, [
+        'http://localhost:3000/authorize/device/tok_session_1_1234567890abcdef',
+      ])
+      assert.match(
+        stdout,
+        /http:\/\/localhost:3000\/authorize\/device\/tok_session_1_1234567890abcdef/
+      )
+      assert.match(stdout, /已尝试在默认浏览器打开授权页面/)
+      assert.match(stdout, /正在等待浏览器确认授权/)
       assert.match(stdout, /My Dev Box/)
       assert.match(stdout, /\[antigravity-cli\] 已配置/)
       assert.match(stdout, /\[claude-code\] 已配置/)
       assert.match(stdout, /Flush result: sent=2/)
+
+      const pollCalls = mock.calls.filter((c) => c.url.endsWith('/api/v1/device-auth/poll'))
+      assert.equal(pollCalls.length, 3)
 
       // Verify first-time user (!hadPreviouslyInstalled) defaulted historical sync select to 'all'
       assert.equal(seenSelectOptions.length, 1)
@@ -359,7 +426,7 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
 
       const saved = await readStoredConfig(paths)
       assert.equal(saved.apiUrl, 'http://127.0.0.1:3333')
-      assert.equal(saved.deviceKey, 'tt_dev_real_secret_key_from_exchange_9876543210')
+      assert.equal(saved.deviceKey, 'tt_dev_real_secret_key_from_polling_9876543210')
 
       assert.equal((await registry.require('antigravity-cli').getStatus()).installed, true)
       assert.equal((await registry.require('claude-code').getStatus()).installed, true)
@@ -392,7 +459,6 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       })
 
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'unused',
         deviceKey: 'unused',
       })
 
@@ -457,14 +523,13 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       const paths = resolveReporterPaths({ env })
       const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'tt_auth_partial_code_7777',
         deviceKey: 'tt_dev_partial_device_key_7777777777',
         deviceName: 'Partial Sync Box',
+        pollSequence: ['pending', 'approved'],
       })
 
       const { adapter: prompts, seenSelectOptions, seenMultiSelectOptions } = createScriptedPrompts(
         {
-          texts: ['tt_auth_partial_code_7777'],
           // 1st multiSelect: install both antigravity-cli and claude-code
           // 2nd multiSelect (partial historical sync): pick ONLY claude-code
           multiSelects: [['antigravity-cli', 'claude-code'], ['claude-code']],
@@ -518,14 +583,14 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       )
 
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'tt_auth_new_exchange_code_9999',
         deviceKey: 'tt_dev_new_replaced_device_key_9999999999',
         deviceName: 'Replaced Device',
+        pollSequence: ['approved'],
       })
 
       const { adapter: prompts } = createScriptedPrompts({
         confirms: [true],
-        texts: ['https://telemetry.example.com', 'tt_auth_new_exchange_code_9999'],
+        texts: ['https://telemetry.example.com'],
         multiSelects: [['claude-code']],
         selects: ['none'],
       })
@@ -570,7 +635,6 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       )
 
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'unused',
         deviceKey: 'unused',
       })
 
@@ -760,13 +824,13 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       )
 
       const mock = createMockDeviceAuthAndIngestFetch({
-        expectedCode: 'tt_auth_staging_code_5555',
         deviceKey: 'tt_dev_staging_exchanged_key_5555555555',
         deviceName: 'Staging Box',
+        pollSequence: ['pending', 'approved'],
       })
 
       const { adapter: prompts } = createScriptedPrompts({
-        texts: ['https://staging.example.com', 'tt_auth_staging_code_5555'],
+        texts: ['https://staging.example.com'],
       })
 
       let stdout = ''
@@ -794,5 +858,123 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('handles denied and expired poll outcomes with regeneration prompt and recovers from transient network/5xx errors', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-wizard-poll-edge-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      // 1. First session denied -> user confirms regenerate -> second session survives network error + 503 -> approved
+      const mockRecover = createMockDeviceAuthAndIngestFetch({
+        deviceKey: 'tt_dev_recovered_after_retry_1234567890',
+        deviceName: 'Recovered Box',
+        sessionPollSequences: [
+          ['pending', 'denied'],
+          ['network-error', 'server-503', 'pending', 'approved'],
+        ],
+      })
+      const { adapter: promptsRecover } = createScriptedPrompts({
+        confirms: [true],
+        multiSelects: [[]],
+      })
+
+      let stderrRecover = ''
+      const exitRecover = await runCli({
+        argv: ['setup', '--api-url', 'http://127.0.0.1:3333'],
+        registry,
+        paths,
+        env,
+        prompts: promptsRecover,
+        fetchImpl: mockRecover.fetchImpl,
+        stdout: () => {},
+        stderr: (chunk) => {
+          stderrRecover += chunk
+        },
+      })
+
+      assert.equal(exitRecover, 0)
+      assert.match(stderrRecover, /该次授权请求已在浏览器中被拒绝/)
+      const saved = await readStoredConfig(paths)
+      assert.equal(saved.deviceKey, 'tt_dev_recovered_after_retry_1234567890')
+
+      // 2. Session expires -> user declines regeneration -> returns exit code 1
+      const mockExpired = createMockDeviceAuthAndIngestFetch({
+        deviceKey: 'unused',
+        pollSequence: ['pending', 'expired'],
+      })
+      const { adapter: promptsExpired } = createScriptedPrompts({
+        confirms: [false],
+      })
+      let stderrExpired = ''
+      const exitExpired = await runCli({
+        argv: ['setup', '--reauth', '--api-url', 'http://127.0.0.1:3333'],
+        registry,
+        paths,
+        env,
+        prompts: promptsExpired,
+        fetchImpl: mockExpired.fetchImpl,
+        stdout: () => {},
+        stderr: (chunk) => {
+          stderrExpired += chunk
+        },
+      })
+
+      assert.equal(exitExpired, 1)
+      assert.match(stderrExpired, /授权等待超时，链接已过期/)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('tryOpenBrowser skips headless linux SSH and opt-out environments, and spawns platform opener when GUI is present', () => {
+    const spawned: Array<{ command: string; args: readonly string[] }> = []
+    const fakeSpawn = (command: string, args: readonly string[]) => {
+      spawned.push({ command, args })
+      return {
+        on: () => {},
+        unref: () => {},
+      }
+    }
+
+    const url = 'https://toktaken.example/authorize/device/abc123'
+
+    // Headless Linux SSH (no DISPLAY / WAYLAND_DISPLAY / WSL) MUST NOT spawn anything
+    assert.equal(tryOpenBrowser(url, {}, 'linux', fakeSpawn), false)
+    assert.equal(spawned.length, 0)
+
+    // Opt-out env vars
+    assert.equal(tryOpenBrowser(url, { DISPLAY: ':0', CI: 'true' }, 'linux', fakeSpawn), false)
+    assert.equal(
+      tryOpenBrowser(url, { DISPLAY: ':0', TOKTAKEN_NO_BROWSER: '1' }, 'linux', fakeSpawn),
+      false
+    )
+    assert.equal(tryOpenBrowser(url, { DISPLAY: ':0', BROWSER: 'none' }, 'linux', fakeSpawn), false)
+    assert.equal(
+      tryOpenBrowser(url, { DISPLAY: ':0', NODE_ENV: 'test' }, 'linux', fakeSpawn),
+      false
+    )
+    assert.equal(spawned.length, 0)
+
+    // Linux desktop with DISPLAY
+    assert.equal(tryOpenBrowser(url, { DISPLAY: ':0' }, 'linux', fakeSpawn), true)
+    assert.deepEqual(spawned.at(-1), { command: 'xdg-open', args: [url] })
+
+    // WSL
+    assert.equal(tryOpenBrowser(url, { WSL_DISTRO_NAME: 'Ubuntu' }, 'linux', fakeSpawn), true)
+    assert.deepEqual(spawned.at(-1), { command: 'cmd.exe', args: ['/c', 'start', '', url] })
+
+    // macOS
+    assert.equal(tryOpenBrowser(url, {}, 'darwin', fakeSpawn), true)
+    assert.deepEqual(spawned.at(-1), { command: 'open', args: [url] })
+
+    // Windows
+    assert.equal(tryOpenBrowser(url, {}, 'win32', fakeSpawn), true)
+    assert.deepEqual(spawned.at(-1), { command: 'cmd', args: ['/c', 'start', '', url] })
   })
 })

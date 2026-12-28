@@ -1,3 +1,4 @@
+export * from './browser.js'
 export * from './cli.js'
 export * from './commands.js'
 export * from './hub.js'

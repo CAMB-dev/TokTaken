@@ -3,10 +3,13 @@ import db from '@adonisjs/lucid/services/db'
 import { test } from '@japa/runner'
 import {
   DEVICE_AUTH_CODE_PREFIX,
+  DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS,
+  DEVICE_AUTH_POLL_TOKEN_PREFIX,
   type ApproveDeviceAuthSessionResponse,
   type CreateDeviceAuthSessionResponse,
   type DeviceAuthSessionPreviewResponse,
   type ExchangeDeviceAuthCodeResponse,
+  type PollDeviceAuthSessionResponse,
 } from '@toktaken/shared'
 import { DEVICE_KEY_PREFIX } from '#auth/device/device_key_generator'
 import User from '#models/user'
@@ -44,7 +47,7 @@ test.group('Device Authorization OAuth2 Flow API (PostgreSQL functional)', (grou
     }
   })
 
-  test('completes full CLI URL creation -> web approval -> code exchange -> device key ingest auth', async ({
+  test('completes full CLI URL creation -> poll(pending) -> web approval -> poll(approved) -> replay(exchanged) -> device key ingest auth', async ({
     client,
     assert,
   }) => {
@@ -52,6 +55,103 @@ test.group('Device Authorization OAuth2 Flow API (PostgreSQL functional)', (grou
     const codeChallenge = computePkceChallenge(codeVerifier)
 
     // 1. CLI requests authorization URL (public endpoint)
+    const createRes = await client.post('/api/v1/device-auth/sessions').json({
+      suggestedName: `workstation-poll-${suffix}`,
+      suggestedKind: 'mac',
+      codeChallenge,
+      clientName: 'toktaken-cli/0.2.0',
+    })
+    createRes.assertStatus(201)
+    const session = unwrapData<CreateDeviceAuthSessionResponse>(createRes.body())
+    createdSessionTokens.push(session.sessionToken)
+
+    assert.isTrue(session.pollToken.startsWith(DEVICE_AUTH_POLL_TOKEN_PREFIX))
+    assert.equal(session.pollIntervalMs, DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS)
+    assert.include(session.authorizeUrl, `/authorize/device/${session.sessionToken}`)
+    assert.notInclude(session.authorizeUrl, session.pollToken)
+
+    // 2. Public preview returns pending state without leaking deviceKey
+    const previewRes = await client.get(`/api/v1/device-auth/sessions/${session.sessionToken}`)
+    previewRes.assertStatus(200)
+    const preview = unwrapData<DeviceAuthSessionPreviewResponse>(previewRes.body())
+    assert.equal(preview.status, 'pending')
+    assert.equal(preview.suggestedName, `workstation-poll-${suffix}`)
+    assert.equal(preview.suggestedKind, 'mac')
+    assert.notProperty(preview, 'deviceKey')
+
+    // 3. Initial CLI poll returns pending
+    const pollPendingRes = await client.post('/api/v1/device-auth/poll').json({
+      pollToken: session.pollToken,
+      codeVerifier,
+    })
+    pollPendingRes.assertStatus(200)
+    const pollPending = unwrapData<PollDeviceAuthSessionResponse>(pollPendingRes.body())
+    assert.equal(pollPending.status, 'pending')
+    if (pollPending.status === 'pending') {
+      assert.equal(pollPending.pollIntervalMs, DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS)
+    }
+
+    // 4. Unauthenticated approval is blocked
+    const unauthApprove = await client
+      .post(`/api/v1/device-auth/sessions/${session.sessionToken}/approve`)
+      .json({ name: `Laptop Poll ${suffix}`, kind: 'mac' })
+    unauthApprove.assertStatus(401)
+
+    // 5. Logged-in user approves and creates device (returns deviceKey for subtle fallback copy)
+    const approveRes = await client
+      .post(`/api/v1/device-auth/sessions/${session.sessionToken}/approve`)
+      .loginAs(owner)
+      .json({
+        name: `Laptop Poll ${suffix}`,
+        kind: 'mac',
+        description: 'Authorized via CLI PKCE polling flow',
+      })
+    approveRes.assertStatus(200)
+    const approved = unwrapData<ApproveDeviceAuthSessionResponse>(approveRes.body())
+    createdDeviceIds.push(approved.device.id)
+
+    assert.equal(approved.device.name, `Laptop Poll ${suffix}`)
+    assert.isTrue(approved.deviceKey.startsWith(DEVICE_KEY_PREFIX))
+    assert.isTrue(approved.authorizationCode.startsWith(DEVICE_AUTH_CODE_PREFIX))
+
+    // 6. CLI poll returns approved + real device key once
+    const pollApprovedRes = await client.post('/api/v1/device-auth/poll').json({
+      pollToken: session.pollToken,
+      codeVerifier,
+    })
+    pollApprovedRes.assertStatus(200)
+    const pollApproved = unwrapData<PollDeviceAuthSessionResponse>(pollApprovedRes.body())
+    assert.equal(pollApproved.status, 'approved')
+    if (pollApproved.status !== 'approved') {
+      throw new Error('Expected approved poll response')
+    }
+    assert.equal(pollApproved.device.id, approved.device.id)
+    assert.equal(pollApproved.deviceKey, approved.deviceKey)
+
+    // 7. Replay poll returns exchanged (no key leaked)
+    const pollReplayRes = await client.post('/api/v1/device-auth/poll').json({
+      pollToken: session.pollToken,
+      codeVerifier,
+    })
+    pollReplayRes.assertStatus(200)
+    const pollReplay = unwrapData<PollDeviceAuthSessionResponse>(pollReplayRes.body())
+    assert.deepEqual(pollReplay, { status: 'exchanged' })
+
+    // 8. Polled device key works on /api/v1/ingest/turns (passes auth -> reaches validation 422)
+    const ingestRes = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${pollApproved.deviceKey}`)
+      .json({} as never)
+    ingestRes.assertStatus(422)
+  })
+
+  test('retains legacy manual code exchange endpoint for backward compatibility', async ({
+    client,
+    assert,
+  }) => {
+    const codeVerifier = randomBytes(32).toString('base64url')
+    const codeChallenge = computePkceChallenge(codeVerifier)
+
     const createRes = await client.post('/api/v1/device-auth/sessions').json({
       suggestedName: `workstation-${suffix}`,
       suggestedKind: 'mac',
@@ -62,39 +162,18 @@ test.group('Device Authorization OAuth2 Flow API (PostgreSQL functional)', (grou
     const session = unwrapData<CreateDeviceAuthSessionResponse>(createRes.body())
     createdSessionTokens.push(session.sessionToken)
 
-    assert.include(session.authorizeUrl, `/authorize/device/${session.sessionToken}`)
-
-    // 2. Public preview returns pending state + suggested defaults
-    const previewRes = await client.get(`/api/v1/device-auth/sessions/${session.sessionToken}`)
-    previewRes.assertStatus(200)
-    const preview = unwrapData<DeviceAuthSessionPreviewResponse>(previewRes.body())
-    assert.equal(preview.status, 'pending')
-    assert.equal(preview.suggestedName, `workstation-${suffix}`)
-    assert.equal(preview.suggestedKind, 'mac')
-
-    // 3. Unauthenticated approval is blocked
-    const unauthApprove = await client
-      .post(`/api/v1/device-auth/sessions/${session.sessionToken}/approve`)
-      .json({ name: `Laptop ${suffix}`, kind: 'mac' })
-    unauthApprove.assertStatus(401)
-
-    // 4. Logged-in user approves and creates device
     const approveRes = await client
       .post(`/api/v1/device-auth/sessions/${session.sessionToken}/approve`)
       .loginAs(owner)
       .json({
         name: `Laptop ${suffix}`,
         kind: 'mac',
-        description: 'Authorized via CLI OAuth flow',
+        description: 'Authorized via legacy CLI exchange flow',
       })
     approveRes.assertStatus(200)
     const approved = unwrapData<ApproveDeviceAuthSessionResponse>(approveRes.body())
     createdDeviceIds.push(approved.device.id)
 
-    assert.equal(approved.device.name, `Laptop ${suffix}`)
-    assert.isTrue(approved.authorizationCode.startsWith(DEVICE_AUTH_CODE_PREFIX))
-
-    // 5. CLI exchanges authorization code + PKCE verifier for real device key
     const exchangeRes = await client.post('/api/v1/device-auth/exchange').json({
       sessionToken: session.sessionToken,
       authorizationCode: approved.authorizationCode,
@@ -103,21 +182,13 @@ test.group('Device Authorization OAuth2 Flow API (PostgreSQL functional)', (grou
     exchangeRes.assertStatus(200)
     const exchanged = unwrapData<ExchangeDeviceAuthCodeResponse>(exchangeRes.body())
     assert.equal(exchanged.device.id, approved.device.id)
-    assert.isTrue(exchanged.deviceKey.startsWith(DEVICE_KEY_PREFIX))
+    assert.equal(exchanged.deviceKey, approved.deviceKey)
 
-    // 6. Replay exchange is rejected (409)
     const replayRes = await client.post('/api/v1/device-auth/exchange').json({
       sessionToken: session.sessionToken,
       authorizationCode: approved.authorizationCode,
       codeVerifier,
     })
     replayRes.assertStatus(409)
-
-    // 7. Returned device key works on /api/v1/ingest/turns (passes auth -> reaches validation 422)
-    const ingestRes = await client
-      .post('/api/v1/ingest/turns')
-      .header('Authorization', `Bearer ${exchanged.deviceKey}`)
-      .json({} as never)
-    ingestRes.assertStatus(422)
   })
 })

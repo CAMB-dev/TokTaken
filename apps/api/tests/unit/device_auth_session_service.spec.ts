@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { test } from '@japa/runner'
-import { DEVICE_AUTH_CODE_PREFIX, type DeviceStatus } from '@toktaken/shared'
+import {
+  DEVICE_AUTH_CODE_PREFIX,
+  DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS,
+  DEVICE_AUTH_POLL_TOKEN_PREFIX,
+  type DeviceStatus,
+} from '@toktaken/shared'
 import { DateTime } from 'luxon'
 import type DeviceAuthSecretCipher from '#auth/device/device_auth_secret_cipher'
 import DeviceKeyGenerator, { DEVICE_KEY_PREFIX } from '#auth/device/device_key_generator'
@@ -115,6 +120,7 @@ class InMemoryDeviceAuthSessionRepository {
     const row = new DeviceAuthSession()
     row.id = input.id
     row.sessionToken = input.sessionToken
+    row.pollTokenHash = input.pollTokenHash
     row.codeChallenge = input.codeChallenge
     row.suggestedName = input.suggestedName
     row.suggestedKind = input.suggestedKind
@@ -139,6 +145,21 @@ class InMemoryDeviceAuthSessionRepository {
   async findBySessionToken(token: string): Promise<DeviceAuthSession | null> {
     for (const row of this.sessions.values()) {
       if (row.sessionToken === token) {
+        if (row.deviceId) {
+          const device = await this.deviceRepo.findById(row.deviceId)
+          if (device) {
+            row.device = device as unknown as DeviceAuthSession['device']
+          }
+        }
+        return row
+      }
+    }
+    return null
+  }
+
+  async findByPollTokenHash(pollTokenHash: string): Promise<DeviceAuthSession | null> {
+    for (const row of this.sessions.values()) {
+      if (row.pollTokenHash === pollTokenHash) {
         if (row.deviceId) {
           const device = await this.deviceRepo.findById(row.deviceId)
           if (device) {
@@ -254,12 +275,16 @@ test.group('DeviceAuthSessionService', () => {
     })
 
     assert.isString(created.sessionToken)
+    assert.isTrue(created.pollToken.startsWith(DEVICE_AUTH_POLL_TOKEN_PREFIX))
+    assert.equal(created.pollIntervalMs, DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS)
     assert.include(created.authorizeUrl, `/authorize/device/${created.sessionToken}`)
+    assert.notInclude(created.authorizeUrl, created.pollToken)
 
     const previewBefore = await service.previewSession(created.sessionToken)
     assert.equal(previewBefore.status, 'pending')
     assert.equal(previewBefore.suggestedName, 'dev-macbook')
     assert.equal(previewBefore.suggestedKind, 'mac')
+    assert.notProperty(previewBefore, 'deviceKey')
 
     const approved = await service.approveSession(7, created.sessionToken, {
       name: 'My Work MacBook',
@@ -267,9 +292,14 @@ test.group('DeviceAuthSessionService', () => {
       description: 'Primary dev machine',
     })
 
+    assert.isTrue(approved.deviceKey.startsWith(DEVICE_KEY_PREFIX))
     assert.isTrue(approved.authorizationCode.startsWith(DEVICE_AUTH_CODE_PREFIX))
     assert.equal(approved.device.name, 'My Work MacBook')
     assert.equal(deviceRepo.records.size, 1)
+
+    const previewAfter = await service.previewSession(created.sessionToken)
+    assert.equal(previewAfter.status, 'approved')
+    assert.notProperty(previewAfter, 'deviceKey')
 
     // Exchanging with wrong code fails without immediately consuming session
     await assert.rejects(
@@ -386,5 +416,172 @@ test.group('DeviceAuthSessionService', () => {
         }),
       DeviceAuthExchangeInvalidException
     )
+  })
+
+  test('polls session from pending -> approved once, wipes encrypted key, and returns exchanged on replay', async ({
+    assert,
+  }) => {
+    const { service, deviceRepo, sessionRepo, keyGenerator } = createHarness()
+    const verifier = randomBytes(32).toString('base64url')
+    const created = await service.createSession({
+      suggestedName: 'poll-laptop',
+      suggestedKind: 'mac',
+      codeChallenge: computePkceChallenge(verifier),
+    })
+
+    // Pending poll returns pollIntervalMs & expiresAt
+    const pending = await service.pollSession({
+      pollToken: created.pollToken,
+      codeVerifier: verifier,
+    })
+    assert.equal(pending.status, 'pending')
+    if (pending.status === 'pending') {
+      assert.equal(pending.pollIntervalMs, DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS)
+      assert.equal(pending.expiresAt, created.expiresAt)
+    }
+
+    // Approve in browser
+    const approved = await service.approveSession(9, created.sessionToken, {
+      name: 'Polled MacBook',
+      kind: 'mac',
+    })
+    assert.isTrue(approved.deviceKey.startsWith(DEVICE_KEY_PREFIX))
+
+    // First poll after approval atomically consumes session and returns deviceKey
+    const polled = await service.pollSession({
+      pollToken: created.pollToken,
+      codeVerifier: verifier,
+    })
+    assert.equal(polled.status, 'approved')
+    if (polled.status === 'approved') {
+      assert.equal(polled.device.id, approved.device.id)
+      assert.equal(polled.deviceKey, approved.deviceKey)
+      const storedDevice = deviceRepo.records.get(polled.device.id)!
+      assert.isTrue(keyGenerator.verifyKeyHash(polled.deviceKey, storedDevice.keyHash))
+    }
+
+    const storedSession = await sessionRepo.findBySessionToken(created.sessionToken)
+    assert.equal(storedSession?.status, 'exchanged')
+    assert.isNull(storedSession?.encryptedDeviceKey)
+
+    // Subsequent poll returns exchanged without leaking key
+    const replayed = await service.pollSession({
+      pollToken: created.pollToken,
+      codeVerifier: verifier,
+    })
+    assert.deepEqual(replayed, { status: 'exchanged' })
+  })
+
+  test('pollSession reports denied and expired states cleanly', async ({ assert }) => {
+    const { service, sessionRepo } = createHarness()
+
+    // Denied session
+    const verifierDenied = randomBytes(32).toString('base64url')
+    const deniedSession = await service.createSession({
+      suggestedName: 'denied-box',
+      suggestedKind: 'server',
+      codeChallenge: computePkceChallenge(verifierDenied),
+    })
+    await service.denySession(deniedSession.sessionToken)
+    const deniedPoll = await service.pollSession({
+      pollToken: deniedSession.pollToken,
+      codeVerifier: verifierDenied,
+    })
+    assert.deepEqual(deniedPoll, { status: 'denied' })
+
+    // Expired pending session
+    const verifierExpired = randomBytes(32).toString('base64url')
+    const expiredSession = await service.createSession({
+      suggestedName: 'expired-box',
+      suggestedKind: 'server',
+      codeChallenge: computePkceChallenge(verifierExpired),
+    })
+    const storedExpired = await sessionRepo.findBySessionToken(expiredSession.sessionToken)
+    storedExpired!.expiresAt = DateTime.utc().minus({ minutes: 1 })
+    const expiredPoll = await service.pollSession({
+      pollToken: expiredSession.pollToken,
+      codeVerifier: verifierExpired,
+    })
+    assert.deepEqual(expiredPoll, { status: 'expired' })
+
+    // Expired approved session
+    const verifierExpiredApproved = randomBytes(32).toString('base64url')
+    const expiredApprovedSession = await service.createSession({
+      suggestedName: 'expired-approved-box',
+      suggestedKind: 'server',
+      codeChallenge: computePkceChallenge(verifierExpiredApproved),
+    })
+    await service.approveSession(4, expiredApprovedSession.sessionToken, {
+      name: 'expired-approved-box',
+      kind: 'server',
+    })
+    const storedApproved = await sessionRepo.findBySessionToken(expiredApprovedSession.sessionToken)
+    storedApproved!.codeExpiresAt = DateTime.utc().minus({ seconds: 5 })
+    const expiredApprovedPoll = await service.pollSession({
+      pollToken: expiredApprovedSession.pollToken,
+      codeVerifier: verifierExpiredApproved,
+    })
+    assert.deepEqual(expiredApprovedPoll, { status: 'expired' })
+  })
+
+  test('pollSession rejects unknown pollToken with 404 and locks/wipes after 5 bad PKCE verifiers', async ({
+    assert,
+  }) => {
+    const { service, sessionRepo } = createHarness()
+    const verifier = randomBytes(32).toString('base64url')
+
+    // Unknown pollToken -> 404
+    let notFoundError: unknown
+    try {
+      await service.pollSession({
+        pollToken: `${DEVICE_AUTH_POLL_TOKEN_PREFIX}does_not_exist_1234567890`,
+        codeVerifier: verifier,
+      })
+    } catch (err) {
+      notFoundError = err
+    }
+    assert.instanceOf(notFoundError, DeviceAuthSessionInvalidException)
+    assert.equal((notFoundError as DeviceAuthSessionInvalidException).status, 404)
+
+    const created = await service.createSession({
+      suggestedName: 'brute-force-box',
+      suggestedKind: 'server',
+      codeChallenge: computePkceChallenge(verifier),
+    })
+    await service.approveSession(5, created.sessionToken, {
+      name: 'brute-force-box',
+      kind: 'server',
+    })
+
+    for (let i = 0; i < 5; i += 1) {
+      let err: unknown
+      try {
+        await service.pollSession({
+          pollToken: created.pollToken,
+          codeVerifier: randomBytes(32).toString('base64url'),
+        })
+      } catch (caught) {
+        err = caught
+      }
+      assert.instanceOf(err, DeviceAuthExchangeInvalidException)
+      assert.equal((err as DeviceAuthExchangeInvalidException).status, i < 4 ? 400 : 429)
+    }
+
+    const storedSession = await sessionRepo.findBySessionToken(created.sessionToken)
+    assert.equal(storedSession?.exchangeAttempts, 5)
+    assert.isNull(storedSession?.encryptedDeviceKey)
+
+    // Even valid verifier is now rejected with 429
+    let lockedError: unknown
+    try {
+      await service.pollSession({
+        pollToken: created.pollToken,
+        codeVerifier: verifier,
+      })
+    } catch (caught) {
+      lockedError = caught
+    }
+    assert.instanceOf(lockedError, DeviceAuthExchangeInvalidException)
+    assert.equal((lockedError as DeviceAuthExchangeInvalidException).status, 429)
   })
 })

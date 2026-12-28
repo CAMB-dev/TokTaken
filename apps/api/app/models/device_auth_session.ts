@@ -8,6 +8,9 @@ export default class DeviceAuthSession extends DeviceAuthSessionSchema {
   static selfAssignPrimaryKey = true
 
   @column({ serializeAs: null })
+  declare pollTokenHash: string | null
+
+  @column({ serializeAs: null })
   declare authorizationCodeHash: string | null
 
   @column({ serializeAs: null })

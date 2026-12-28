@@ -76,6 +76,7 @@ router
           .post('sessions/:token/deny', [controllers.DeviceAuth, 'deny'])
           .as('sessions.deny')
           .use(middleware.auth({ guards: ['web'] }))
+        router.post('poll', [controllers.DeviceAuth, 'poll']).as('poll')
         router.post('exchange', [controllers.DeviceAuth, 'exchange']).as('exchange')
       })
       .prefix('device-auth')

@@ -11,15 +11,15 @@ const emit = defineEmits<{
 const CONNECT_STEPS = [
   {
     title: '运行命令',
-    detail: '在目标设备终端执行上方命令，终端会自动生成一条授权链接。',
+    detail: '在目标设备终端执行上方命令，终端会自动生成授权链接并尝试唤起浏览器。',
   },
   {
     title: '浏览器确认授权',
-    detail: '打开链接填写设备名称并授权，复制页面生成的一次性授权凭证。',
+    detail: '在网页确认设备名称并点击授权，终端将自动接收并保存设备凭证。',
   },
   {
-    title: '粘贴凭证并选择 Harness',
-    detail: '将凭证粘贴回终端完成密钥下发，勾选要启用的 Harness 并按需同步本机历史数据。',
+    title: '选择 Harness 与历史同步',
+    detail: '回到终端勾选要启用的 Harness 插件，并按需同步本机历史数据。',
   },
 ] as const
 

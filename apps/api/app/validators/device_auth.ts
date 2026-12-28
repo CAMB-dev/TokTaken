@@ -29,6 +29,16 @@ export const approveDeviceAuthSessionValidator = vine.create({
   description: vine.string().trim().maxLength(500).nullable().optional(),
 })
 
+export const pollDeviceAuthSessionValidator = vine.create({
+  pollToken: vine.string().trim().minLength(20).maxLength(128),
+  codeVerifier: vine
+    .string()
+    .trim()
+    .minLength(32)
+    .maxLength(128)
+    .regex(/^[A-Za-z0-9._~-]+$/),
+})
+
 export const exchangeDeviceAuthCodeValidator = vine.create({
   sessionToken: vine
     .string()

@@ -4,6 +4,7 @@ import type { DateTime } from 'luxon'
 export interface CreateDeviceAuthSessionRecordDto {
   id: string
   sessionToken: string
+  pollTokenHash: string
   codeChallenge: string
   suggestedName: string | null
   suggestedKind: DeviceKind

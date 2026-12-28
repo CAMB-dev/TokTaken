@@ -6,6 +6,7 @@ import {
   createDeviceAuthSessionValidator,
   deviceAuthTokenParamValidator,
   exchangeDeviceAuthCodeValidator,
+  pollDeviceAuthSessionValidator,
 } from '#validators/device_auth'
 
 @inject()
@@ -46,6 +47,12 @@ export default class DeviceAuthController {
     })
 
     const result = await this.deviceAuthSessionService.denySession(token)
+    return serialize(result)
+  }
+
+  async poll({ request, serialize }: HttpContext) {
+    const payload = await request.validateUsing(pollDeviceAuthSessionValidator)
+    const result = await this.deviceAuthSessionService.pollSession(payload)
     return serialize(result)
   }
 

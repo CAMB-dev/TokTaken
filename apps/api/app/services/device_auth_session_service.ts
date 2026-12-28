@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { inject } from '@adonisjs/core'
 import {
   DEVICE_AUTH_CODE_PREFIX,
+  DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS,
+  DEVICE_AUTH_POLL_TOKEN_PREFIX,
   getDeviceAuthPath,
   type ApproveDeviceAuthSessionRequest,
   type ApproveDeviceAuthSessionResponse,
@@ -13,6 +15,8 @@ import {
   type DeviceKind,
   type ExchangeDeviceAuthCodeRequest,
   type ExchangeDeviceAuthCodeResponse,
+  type PollDeviceAuthSessionRequest,
+  type PollDeviceAuthSessionResponse,
 } from '@toktaken/shared'
 import { DateTime } from 'luxon'
 import DeviceAuthSecretCipher from '#auth/device/device_auth_secret_cipher'
@@ -52,10 +56,13 @@ export default class DeviceAuthSessionService {
     const now = DateTime.utc()
     const expiresAt = now.plus({ minutes: SESSION_TTL_MINUTES })
     const sessionToken = randomBytes(24).toString('base64url')
+    const pollToken = `${DEVICE_AUTH_POLL_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+    const pollTokenHash = sha256Hex(pollToken)
 
     const session = await this.sessionRepository.create({
       id: randomUUID(),
       sessionToken,
+      pollTokenHash,
       codeChallenge: payload.codeChallenge.trim(),
       suggestedName: normalizeOptionalText(payload.suggestedName),
       suggestedKind: normalizeDeviceKind(payload.suggestedKind),
@@ -68,6 +75,8 @@ export default class DeviceAuthSessionService {
 
     return {
       sessionToken: session.sessionToken,
+      pollToken,
+      pollIntervalMs: DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS,
       authorizePath,
       authorizeUrl: `${webAppBaseUrl}${authorizePath}`,
       expiresAt: session.expiresAt.toISO() ?? expiresAt.toISO()!,
@@ -145,6 +154,7 @@ export default class DeviceAuthSessionService {
 
     return {
       device: created.device,
+      deviceKey: created.deviceKey,
       authorizationCode,
       codeExpiresAt: codeExpiresAt.toISO()!,
     }
@@ -169,6 +179,93 @@ export default class DeviceAuthSessionService {
     }
 
     return { status: 'denied' }
+  }
+
+  async pollSession(payload: PollDeviceAuthSessionRequest): Promise<PollDeviceAuthSessionResponse> {
+    const session = await this.sessionRepository.findByPollTokenHash(
+      sha256Hex(payload.pollToken.trim())
+    )
+    if (!session) {
+      throw new DeviceAuthSessionInvalidException('not_found')
+    }
+
+    if (session.exchangeAttempts >= MAX_EXCHANGE_ATTEMPTS) {
+      throw new DeviceAuthExchangeInvalidException('too_many_attempts')
+    }
+
+    const verifierMatches = timingSafeEqualUtf8(
+      computePkceChallenge(payload.codeVerifier.trim()),
+      session.codeChallenge
+    )
+
+    if (!verifierMatches) {
+      const nextAttempts = session.exchangeAttempts + 1
+      await this.sessionRepository.incrementExchangeAttempts(
+        session.id,
+        nextAttempts,
+        MAX_EXCHANGE_ATTEMPTS
+      )
+      if (nextAttempts >= MAX_EXCHANGE_ATTEMPTS) {
+        throw new DeviceAuthExchangeInvalidException('too_many_attempts')
+      }
+      throw new DeviceAuthExchangeInvalidException('invalid_credentials')
+    }
+
+    const now = DateTime.utc()
+
+    if (session.status === 'denied') {
+      return { status: 'denied' }
+    }
+    if (session.status === 'exchanged') {
+      return { status: 'exchanged' }
+    }
+    if (session.status === 'pending') {
+      if (session.expiresAt.toMillis() <= now.toMillis()) {
+        return { status: 'expired' }
+      }
+      return {
+        status: 'pending',
+        expiresAt: session.expiresAt.toISO()!,
+        pollIntervalMs: DEVICE_AUTH_DEFAULT_POLL_INTERVAL_MS,
+      }
+    }
+    if (session.status === 'approved') {
+      if (
+        !session.codeExpiresAt ||
+        session.codeExpiresAt.toMillis() <= now.toMillis() ||
+        !session.encryptedDeviceKey
+      ) {
+        return { status: 'expired' }
+      }
+
+      if (session.approvedByUserId === null || !session.deviceId) {
+        throw new DeviceNotFoundException(session.deviceId ?? 'unknown')
+      }
+
+      const device = await this.deviceService.getDevice(session.approvedByUserId, session.deviceId)
+      if (device.status === 'revoked') {
+        throw new DeviceAlreadyRevokedException(device.id)
+      }
+
+      const encryptedKey = session.encryptedDeviceKey
+      const consumed = await this.sessionRepository.consumeExchangeIfApproved(session.id, now)
+      if (!consumed) {
+        return { status: 'exchanged' }
+      }
+
+      const decryptedKey = this.secretCipher.decrypt(encryptedKey)
+      if (!decryptedKey) {
+        return { status: 'expired' }
+      }
+
+      return {
+        status: 'approved',
+        device,
+        deviceKey: decryptedKey,
+      }
+    }
+
+    return { status: 'expired' }
   }
 
   async exchangeCode(

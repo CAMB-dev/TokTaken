@@ -14,6 +14,7 @@ import {
   resolveReporterPaths,
   sanitizeTurnPayload,
   TelemetryReporter,
+  TokTakenDeviceAuthClient,
   TokTakenIngestClient,
   updateStoredConfig,
   updateUpstreamConfig,
@@ -611,5 +612,45 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('TokTakenDeviceAuthClient calls /api/v1/device-auth/poll with v0.2.0 user-agent', async () => {
+    const recorded: Array<{ url: string; ua: string | null; body: unknown }> = []
+    const client = new TokTakenDeviceAuthClient({
+      apiUrl: 'https://api.toktaken.test/',
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString()
+        const headers = new Headers(init?.headers)
+        recorded.push({
+          url,
+          ua: headers.get('user-agent'),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        })
+        return new Response(
+          JSON.stringify({
+            data: {
+              status: 'pending',
+              expiresAt: '2026-12-28T10:00:00.000Z',
+              pollIntervalMs: 2000,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      },
+    })
+
+    const res = await client.pollSession({
+      pollToken: 'tt_poll_1234567890abcdef1234567890',
+      codeVerifier: 'verifier_1234567890abcdef1234567890abcdef',
+    })
+
+    assert.deepEqual(res, {
+      status: 'pending',
+      expiresAt: '2026-12-28T10:00:00.000Z',
+      pollIntervalMs: 2000,
+    })
+    assert.equal(recorded.length, 1)
+    assert.equal(recorded[0]?.url, 'https://api.toktaken.test/api/v1/device-auth/poll')
+    assert.equal(recorded[0]?.ua, 'toktaken-harness-reporter/0.2.0')
   })
 })

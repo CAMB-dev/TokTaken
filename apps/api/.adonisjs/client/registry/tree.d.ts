@@ -33,6 +33,7 @@ export interface ApiDefinition {
       approve: typeof routes['deviceAuth.sessions.approve']
       deny: typeof routes['deviceAuth.sessions.deny']
     }
+    poll: typeof routes['deviceAuth.poll']
     exchange: typeof routes['deviceAuth.exchange']
   }
   devices: {

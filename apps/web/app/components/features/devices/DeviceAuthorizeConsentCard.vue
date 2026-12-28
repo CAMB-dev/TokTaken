@@ -121,7 +121,7 @@ async function handleDeny() {
       <TokTakenLogoMark size="lg" />
       <h1 class="ds-h1 mt-6">授权新设备</h1>
       <p class="ds-caption mt-1">
-        确认后将创建一台新设备，并生成用于终端换取密钥的一次性授权凭证。
+        确认后将创建一台新设备，并将专属上报凭证自动下发至发起请求的命令行终端。
       </p>
 
       <InlineAlert v-if="actionError" class="mt-5">{{ actionError }}</InlineAlert>

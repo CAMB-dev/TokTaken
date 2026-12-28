@@ -13,6 +13,7 @@ export default class DeviceAuthSessionRepository {
     return DeviceAuthSession.create({
       id: input.id,
       sessionToken: input.sessionToken,
+      pollTokenHash: input.pollTokenHash,
       codeChallenge: input.codeChallenge,
       suggestedName: input.suggestedName,
       suggestedKind: input.suggestedKind,
@@ -33,6 +34,10 @@ export default class DeviceAuthSessionRepository {
 
   async findBySessionToken(sessionToken: string): Promise<DeviceAuthSession | null> {
     return DeviceAuthSession.query().where('sessionToken', sessionToken).preload('device').first()
+  }
+
+  async findByPollTokenHash(pollTokenHash: string): Promise<DeviceAuthSession | null> {
+    return DeviceAuthSession.query().where('pollTokenHash', pollTokenHash).preload('device').first()
   }
 
   async markApprovedIfPending(

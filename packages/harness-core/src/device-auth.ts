@@ -7,6 +7,8 @@ import type {
   DeviceKind,
   ExchangeDeviceAuthCodeRequest,
   ExchangeDeviceAuthCodeResponse,
+  PollDeviceAuthSessionRequest,
+  PollDeviceAuthSessionResponse,
 } from '@toktaken/shared'
 
 export interface PkcePair {
@@ -70,6 +72,12 @@ export class TokTakenDeviceAuthClient {
     return this.postJson<CreateDeviceAuthSessionResponse>('/api/v1/device-auth/sessions', payload)
   }
 
+  async pollSession(
+    payload: PollDeviceAuthSessionRequest
+  ): Promise<PollDeviceAuthSessionResponse> {
+    return this.postJson<PollDeviceAuthSessionResponse>('/api/v1/device-auth/poll', payload)
+  }
+
   async exchangeCode(
     payload: ExchangeDeviceAuthCodeRequest
   ): Promise<ExchangeDeviceAuthCodeResponse> {
@@ -85,7 +93,7 @@ export class TokTakenDeviceAuthClient {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'user-agent': 'toktaken-harness-reporter/0.1.0',
+          'user-agent': 'toktaken-harness-reporter/0.2.0',
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
