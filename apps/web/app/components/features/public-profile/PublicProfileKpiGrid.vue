@@ -7,6 +7,7 @@ import type {
 } from '@toktaken/shared'
 import { computed } from 'vue'
 import {
+  formatAgentDurationMs,
   formatCompactTokens,
   formatDurationMs,
   formatExactNumber,
@@ -60,7 +61,11 @@ const tokenBreakdown = computed<OverviewTokenBreakdown>(() => ({
           <GoogleIcon name="timer" :size="18" />
         </div>
         <p class="ds-num mt-2.5 text-[28px] font-normal leading-tight text-foreground">
-          {{ summary.totalTurnDurationMs > 0 ? formatDurationMs(summary.totalTurnDurationMs) : '—' }}
+          {{
+            summary.totalTurnDurationMs > 0
+              ? formatAgentDurationMs(summary.totalTurnDurationMs)
+              : '—'
+          }}
         </p>
       </div>
       <div class="mt-4 space-y-1.5">

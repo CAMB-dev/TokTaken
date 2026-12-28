@@ -2,8 +2,8 @@ import type { PublicProfileRange, PublicProfileResponse } from '@toktaken/shared
 import QRCode from 'qrcode'
 import { buildHeatmapMatrix } from '~/lib/overview-heatmap'
 import {
+  formatAgentDurationMs,
   formatCompactTokens,
-  formatDurationMs,
   formatExactNumber,
   formatPercent,
 } from '~/lib/telemetry-format'
@@ -478,7 +478,7 @@ export async function renderPublicProfilePosterBlob(
       title: 'Agent 运行时长',
       value:
         data.summary.totalTurnDurationMs > 0
-          ? formatDurationMs(data.summary.totalTurnDurationMs)
+          ? formatAgentDurationMs(data.summary.totalTurnDurationMs)
           : '—',
       sub: `${formatExactNumber(data.summary.turnCount)} 轮对话`,
     },

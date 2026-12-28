@@ -57,27 +57,7 @@ export function formatPercent(ratio: number): string {
   return pct === 100 ? '100%' : `${pct.toFixed(1)}%`
 }
 
-export function formatDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—'
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
-  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
-}
-
-/** 格式化模型有效输出速度（tok/s），无效或空值统一返回 `—`。 */
-export function formatTokensPerSec(tps: number | null | undefined): string {
-  if (tps === null || tps === undefined || !Number.isFinite(tps) || tps <= 0) return '—'
-  if (tps < 0.1) return '<0.1 tok/s'
-  if (tps >= 1000) return `${formatCompactTokens(tps)} tok/s`
-  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`
-}
-
-/** 格式化 Agent 累计 / 人均运行时长，超过 24 小时（86,400 秒）继续按总小时展示，不折算为天。 */
-export function formatAgentDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'
-  if (ms === 0) return '0 s'
+function formatLongDurationMs(ms: number): string {
   if (ms < 999.5) return `${Math.round(ms)} ms`
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`
 
@@ -89,9 +69,36 @@ export function formatAgentDurationMs(ms: number | null | undefined): string {
   }
 
   const totalMinutes = Math.round(totalSeconds / 60)
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
-  return minutes > 0 ? `${formatExactNumber(hours)}h ${minutes}m` : `${formatExactNumber(hours)}h`
+  if (totalMinutes < 1440) {
+    const hours = Math.floor(totalMinutes / 60)
+    const minutes = totalMinutes % 60
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
+  }
+
+  const totalHours = Math.round(totalMinutes / 60)
+  const days = Math.floor(totalHours / 24)
+  const hours = totalHours % 24
+  return hours > 0 ? `${formatExactNumber(days)}d ${hours}h` : `${formatExactNumber(days)}d`
+}
+
+export function formatDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'
+  return formatLongDurationMs(ms)
+}
+
+/** 格式化模型有效输出速度（tok/s），无效或空值统一返回 `—`。 */
+export function formatTokensPerSec(tps: number | null | undefined): string {
+  if (tps === null || tps === undefined || !Number.isFinite(tps) || tps <= 0) return '—'
+  if (tps < 0.1) return '<0.1 tok/s'
+  if (tps >= 1000) return `${formatCompactTokens(tps)} tok/s`
+  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`
+}
+
+/** 格式化 Agent 累计 / 人均运行时长，按毫秒、秒、分钟、小时与天自动进位。 */
+export function formatAgentDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—'
+  if (ms === 0) return '0 s'
+  return formatLongDurationMs(ms)
 }
 
 export function formatTtlLabel(ttlKey: string): { label: string; shortLabel: string } {

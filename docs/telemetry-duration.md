@@ -125,7 +125,7 @@ Antigravity 的 `transcript.jsonl` 仅记录每个 step 的 `created_at`（不�
 - 前端：`apps/web/app/components/features/console/OrganizationOverviewKpiGrid.vue`、`apps/web/app/lib/telemetry-format.ts`
 
 1. **单 Turn 30 分钟封顶**：组织总览查询今日与昨日同期摘要时统一传入 `maxTurnDurationMs = 30 * 60 * 1000`（`MAX_OVERVIEW_TURN_DURATION_MS`），用于防御休眠、锁屏、审批等待导致的长尾离群值，同时对历史已入库的偏大脏数据兜底。
-2. **多会话并发允许超过 24 小时**：封顶施加在**单个 Turn** 上，而非每人每日总时长；成员并行运行多个会话或子代理时，累计人均时长可以合法超过 24 小时（`86,400 s`），前端格式化不折算为天，继续按累计小时展示（如 `28h 15m`）。
+2. **多会话并发允许超过 24 小时**：封顶施加在**单个 Turn** 上，而非每人每日总时长；成员并行运行多个会话或子代理时，累计人均时长可以合法超过 24 小时（`86,400 s`），前端格式化按毫秒、秒、分钟、小时与天自动进位展示（如 `1d 4h`、`18h 15m`）。
 3. **人均计算公式**：
    - 当 `activeTurnDurationMemberCount > 0`：`Math.round(totalTurnDurationMs / activeTurnDurationMemberCount)`。
    - 当 `activeTurnDurationMemberCount === 0`：返回 `null`（不返回 `0`），界面显示 `—`，Tooltip 提示“今日暂无有效运行时长记录”。
