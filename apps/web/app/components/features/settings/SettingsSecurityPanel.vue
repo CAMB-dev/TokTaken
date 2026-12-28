@@ -32,52 +32,46 @@ function handleLogout() {
 
 <template>
   <div class="space-y-5">
-    <div
-      class="flex items-center justify-between gap-3 rounded-[16px] bg-(--md-sys-color-surface-container-low) p-4"
-    >
-      <div class="flex min-w-0 items-center gap-3">
-        <EntityAvatar
-          size="lg"
-          :name="displayName"
-          :initials="user?.initials ?? 'TT'"
-          :src="user?.avatarUrl"
-        />
-        <div class="min-w-0">
-          <p class="ds-title-s truncate">{{ displayName }}</p>
-          <p class="ds-micro truncate text-muted-foreground">{{ contact }}</p>
-        </div>
-      </div>
-      <StatusBadge class="shrink-0" tone="success" label="当前会话" />
-    </div>
+    <SettingsGroup title="当前账号">
+      <SettingsRow :title="displayName" :description="contact">
+        <template #leading>
+          <EntityAvatar
+            size="md"
+            :name="displayName"
+            :initials="user?.initials ?? 'TT'"
+            :src="user?.avatarUrl"
+          />
+        </template>
+        <template #trailing>
+          <StatusBadge tone="success" label="当前会话" />
+        </template>
+      </SettingsRow>
 
-    <div class="space-y-2.5">
-      <p class="ds-title-s text-foreground">登录方式</p>
-      <div class="space-y-2">
-        <SecurityIdentityItem
-          v-for="provider in supportedProviders"
-          :key="provider"
-          :provider="provider"
-          :identity="identityByProvider.get(provider) ?? null"
-        />
-      </div>
-    </div>
-
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-(--md-sys-color-surface-container-low) px-4 py-3.5"
-    >
-      <div class="min-w-0">
-        <p class="ds-title-s text-foreground">退出当前会话</p>
-        <p class="ds-micro text-muted-foreground">退出后需通过已绑定的登录方式重新验证进入。</p>
-      </div>
-      <button
-        type="button"
-        class="ds-btn ds-btn--text ds-btn--sm ds-btn--error shrink-0"
-        :disabled="isLoggingOut"
-        @click="handleLogout"
+      <SettingsRow
+        title="退出当前会话"
+        description="退出后需通过已绑定的登录方式重新验证进入。"
       >
-        <GoogleIcon name="logout" :size="18" />
-        <span>{{ isLoggingOut ? '正在退出…' : '退出登录' }}</span>
-      </button>
-    </div>
+        <template #trailing>
+          <button
+            type="button"
+            class="ds-btn ds-btn--text ds-btn--sm ds-btn--error"
+            :disabled="isLoggingOut"
+            @click="handleLogout"
+          >
+            <GoogleIcon name="logout" :size="18" />
+            <span>{{ isLoggingOut ? '正在退出…' : '退出登录' }}</span>
+          </button>
+        </template>
+      </SettingsRow>
+    </SettingsGroup>
+
+    <SettingsGroup title="登录方式">
+      <SecurityIdentityItem
+        v-for="provider in supportedProviders"
+        :key="provider"
+        :provider="provider"
+        :identity="identityByProvider.get(provider) ?? null"
+      />
+    </SettingsGroup>
   </div>
 </template>

@@ -38,7 +38,7 @@ const activeSectionMeta = computed(() => {
   }
   return {
     title: '公开个人主页',
-    description: '开启后，任何人可通过专属链接查看你的 Token 用量节律与模型偏好摘要。',
+    description: '开启后，访客可通过专属链接查看你的 Token 用量与模型偏好摘要。',
   }
 })
 </script>
