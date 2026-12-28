@@ -389,51 +389,64 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     let scannedSessions = 0
 
     const files = await discoverRolloutFiles(roots)
-    for (const filePath of files) {
-      const inferredId = inferSessionIdFromFilename(filePath)
-      if (options.sessionId && inferredId !== options.sessionId) continue
+    const totalFiles = files.length
+    if (totalFiles > 0) {
+      options.onProgress?.({ completed: 0, total: totalFiles, turnsFound: 0 })
+    }
 
-      const fileStat = await stat(filePath).catch(() => null)
-      if (!fileStat) continue
-      if (options.since && fileStat.mtime < options.since) continue
+    for (const [idx, filePath] of files.entries()) {
+      try {
+        const inferredId = inferSessionIdFromFilename(filePath)
+        if (options.sessionId && inferredId !== options.sessionId) continue
 
-      const lines = await parseRolloutFile(filePath)
-      if (lines.length === 0) continue
+        const fileStat = await stat(filePath).catch(() => null)
+        if (!fileStat) continue
+        if (options.since && fileStat.mtime < options.since) continue
 
-      const prelimSessionId =
-        extractSessionIdQuick(lines) ?? inferredId
-      if (options.sessionId && prelimSessionId !== options.sessionId) continue
-      if (seenSessions.has(prelimSessionId)) continue
-      seenSessions.add(prelimSessionId)
-      scannedSessions += 1
+        const lines = await parseRolloutFile(filePath)
+        if (lines.length === 0) continue
 
-      const cursor = options.includeReported
-        ? null
-        : await deps.cursorStore.getSession(this.id, prelimSessionId)
+        const prelimSessionId =
+          extractSessionIdQuick(lines) ?? inferredId
+        if (options.sessionId && prelimSessionId !== options.sessionId) continue
+        if (seenSessions.has(prelimSessionId)) continue
+        seenSessions.add(prelimSessionId)
+        scannedSessions += 1
 
-      const extracted = extractTurnsFromRollout(lines, {
-        fallbackSessionId: prelimSessionId,
-        ...(version ? { fallbackHarnessVersion: version } : {}),
-        ...(cursor ? { afterLineIndex: cursor.lastStepIndex } : {}),
-        finalizeLastTurn:
-          isCompressedRolloutPath(filePath) ||
-          now.getTime() - fileStat.mtimeMs > IDLE_FINALIZE_MS,
-      })
+        const cursor = options.includeReported
+          ? null
+          : await deps.cursorStore.getSession(this.id, prelimSessionId)
 
-      const filteredTurns = options.since
-        ? extracted.turns.filter((turn) => Date.parse(turn.endedAt) >= options.since!.getTime())
-        : extracted.turns
-      if (filteredTurns.length > 0) {
-        turns.push(...filteredTurns)
-      }
+        const extracted = extractTurnsFromRollout(lines, {
+          fallbackSessionId: prelimSessionId,
+          ...(version ? { fallbackHarnessVersion: version } : {}),
+          ...(cursor ? { afterLineIndex: cursor.lastStepIndex } : {}),
+          finalizeLastTurn:
+            isCompressedRolloutPath(filePath) ||
+            now.getTime() - fileStat.mtimeMs > IDLE_FINALIZE_MS,
+        })
 
-      if (extracted.highestReportedLineIndex !== null) {
-        const lastTurn = extracted.turns[extracted.turns.length - 1]
-        cursorUpdates.push({
-          sessionId: extracted.meta.sessionId ?? prelimSessionId,
-          lastStepIndex: extracted.highestReportedLineIndex,
-          ...(lastTurn ? { lastTurnId: lastTurn.turnId } : {}),
-          updatedAt: now.toISOString(),
+        const filteredTurns = options.since
+          ? extracted.turns.filter((turn) => Date.parse(turn.endedAt) >= options.since!.getTime())
+          : extracted.turns
+        if (filteredTurns.length > 0) {
+          turns.push(...filteredTurns)
+        }
+
+        if (extracted.highestReportedLineIndex !== null) {
+          const lastTurn = extracted.turns[extracted.turns.length - 1]
+          cursorUpdates.push({
+            sessionId: extracted.meta.sessionId ?? prelimSessionId,
+            lastStepIndex: extracted.highestReportedLineIndex,
+            ...(lastTurn ? { lastTurnId: lastTurn.turnId } : {}),
+            updatedAt: now.toISOString(),
+          })
+        }
+      } finally {
+        options.onProgress?.({
+          completed: idx + 1,
+          total: totalFiles,
+          turnsFound: turns.length,
         })
       }
     }

@@ -9,6 +9,7 @@ import { DEFAULT_UPSTREAM_NAME, normalizeUpstreamName } from './config.js'
 import { sanitizeTurnPayload } from './normalizer.js'
 import { DiskSpoolStore, isPendingForUpstream } from './spool.js'
 import type {
+  FlushProgress,
   FlushSummary,
   ReporterLogger,
   ReportTurnResult,
@@ -46,12 +47,16 @@ export interface TelemetryReporterOptions {
 export interface EnqueueTurnsOptions {
   /** Restrict enqueued turns to specific upstream name(s) instead of all enabled upstreams. */
   targetUpstreams?: readonly string[]
+  /** Optional progress callback invoked while staging turns into the local spool. */
+  onProgress?: (progress: { completed: number; total: number; remaining: number }) => void
 }
 
 export interface FlushOptions {
   maxItems?: number
   /** Optionally flush only a single named upstream. */
   upstream?: string
+  /** Optional progress callback invoked before and after each upload batch. */
+  onProgress?: (progress: FlushProgress) => void
 }
 
 /**
@@ -114,13 +119,24 @@ export class TelemetryReporter {
       return 0
     }
 
+    const total = turns.length
+    options.onProgress?.({ completed: 0, total, remaining: total })
+
     let queued = 0
-    for (const turn of turns) {
-      if (!turn.requests || turn.requests.length === 0) continue
-      const sanitized = sanitizeTurnPayload(turn)
-      if (sanitized.requests.length === 0) continue
-      await this.spool.enqueue(sanitized, { targetUpstreams: targets })
-      queued += 1
+    for (const [idx, turn] of turns.entries()) {
+      if (turn.requests && turn.requests.length > 0) {
+        const sanitized = sanitizeTurnPayload(turn)
+        if (sanitized.requests.length > 0) {
+          await this.spool.enqueue(sanitized, { targetUpstreams: targets })
+          queued += 1
+        }
+      }
+      const completed = idx + 1
+      options.onProgress?.({
+        completed,
+        total,
+        remaining: Math.max(0, total - completed),
+      })
     }
     return queued
   }
@@ -258,6 +274,12 @@ export class TelemetryReporter {
     const limit = options.maxItems ?? entries.length
     const isMultiUpstream = this.allUpstreams.length > 1
 
+    const dueCount = entries.reduce((count, entry) => {
+      const hasDue = targetUpstreams.some((u) => isPendingForUpstream(entry, u.name))
+      return count + (hasDue ? 1 : 0)
+    }, 0)
+    const totalDue = Math.min(limit, dueCount)
+
     const statsByUpstream = new Map<string, UpstreamFlushSummary>()
     for (const upstream of targetUpstreams) {
       statsByUpstream.set(upstream.name, {
@@ -270,6 +292,32 @@ export class TelemetryReporter {
         remaining: 0,
       })
     }
+
+    const emitFlushProgress = (completed: number) => {
+      if (!options.onProgress || totalDue <= 0) return
+      let sentSoFar = 0
+      let duplicatesSoFar = 0
+      let deferredSoFar = 0
+      let droppedSoFar = 0
+      for (const stats of statsByUpstream.values()) {
+        sentSoFar += stats.sent
+        duplicatesSoFar += stats.duplicates
+        deferredSoFar += stats.deferred
+        droppedSoFar += stats.dropped
+      }
+      const clampedCompleted = Math.min(totalDue, Math.max(0, completed))
+      options.onProgress({
+        completed: clampedCompleted,
+        total: totalDue,
+        remaining: Math.max(0, totalDue - clampedCompleted),
+        sent: sentSoFar,
+        duplicates: duplicatesSoFar,
+        deferred: deferredSoFar,
+        dropped: droppedSoFar,
+      })
+    }
+
+    emitFlushProgress(0)
 
     // Per-upstream circuit breaker: if one upstream hits auth failure or network outage,
     // stop sending further turns to THAT upstream in this flush while healthy upstreams keep draining.
@@ -390,6 +438,8 @@ export class TelemetryReporter {
           await this.spool.updateEntry(updatedEntry)
         }
       }
+
+      emitFlushProgress(processedCount)
 
       if (abortedUpstreams.size >= targetUpstreams.length) {
         break

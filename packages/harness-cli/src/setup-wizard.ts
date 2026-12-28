@@ -95,6 +95,7 @@ export interface HarnessConfigurationStepOptions {
   ui?: CliUi
   didAuthorizeNewCredentials?: boolean
   suppressFooterHint?: boolean
+  hasCustomStdout?: boolean
   fetchImpl?: typeof fetch
 }
 
@@ -215,6 +216,7 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
       ui,
       didAuthorizeNewCredentials,
       ...(options.suppressFooterHint ? { suppressFooterHint: true } : {}),
+      ...(options.hasCustomStdout ? { hasCustomStdout: true } : {}),
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     })
 
@@ -499,6 +501,8 @@ export async function runHarnessConfigurationStep(
         writeOut,
         ui,
         includeReported,
+        embedded: true,
+        liveProgress: Boolean(process.stdout.isTTY) && !options.hasCustomStdout,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       })
       writePostSyncSummary(syncResult, writeOut, ui)
@@ -539,6 +543,8 @@ export async function runHarnessConfigurationStep(
           writeOut,
           ui,
           includeReported,
+          embedded: true,
+          liveProgress: Boolean(process.stdout.isTTY) && !options.hasCustomStdout,
           ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         })
         writePostSyncSummary(syncResult, writeOut, ui)

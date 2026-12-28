@@ -217,7 +217,8 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           writeOut,
           writeErr,
           ui,
-          options.fetchImpl
+          options.fetchImpl,
+          hasCustomStdout
         )
       case 'flush':
         return await handleFlush(rest, paths, env, writeOut, ui, options.fetchImpl)
@@ -923,7 +924,8 @@ async function handleSync(
   writeOut: (s: string) => void,
   writeErr: (s: string) => void,
   ui: CliUi,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  hasCustomStdout?: boolean
 ): Promise<number> {
   const parsed = parseSimpleFlags(args)
   const target = parsed.positionals[0]
@@ -976,6 +978,7 @@ async function handleSync(
     ui,
     includeReported,
     dryRun,
+    liveProgress: Boolean(process.stdout.isTTY) && !hasCustomStdout,
     ...(since ? { since } : {}),
     ...(sessionId ? { sessionId } : {}),
     ...(dataDir ? { dataDir } : {}),

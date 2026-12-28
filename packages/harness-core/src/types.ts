@@ -113,6 +113,19 @@ export interface UpstreamFlushSummary {
   remaining: number
 }
 
+export interface FlushProgress {
+  /** Number of due spool entries processed so far in this flush */
+  completed: number
+  /** Total number of due spool entries targeted by this flush */
+  total: number
+  /** Remaining entries yet to be processed in this flush */
+  remaining: number
+  sent: number
+  duplicates: number
+  deferred: number
+  dropped: number
+}
+
 export interface FlushSummary {
   sent: number
   duplicates: number
@@ -168,11 +181,22 @@ export interface HarnessHookOutput {
   realtimeCursorUpdates?: RealtimeFileCursor[]
 }
 
+export interface HarnessSyncProgress {
+  /** Number of discovered session candidates processed so far */
+  completed: number
+  /** Total number of discovered session candidates to scan */
+  total: number
+  /** Turns extracted so far for this harness */
+  turnsFound: number
+}
+
 export interface HarnessSyncOptions {
   since?: Date
   sessionId?: string
   dataDir?: string
   includeReported?: boolean
+  /** Optional progress callback invoked as sessions are scanned */
+  onProgress?: (progress: HarnessSyncProgress) => void
 }
 
 export interface HarnessSyncOutput {

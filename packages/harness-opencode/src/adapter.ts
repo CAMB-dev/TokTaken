@@ -314,8 +314,12 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     const turns: TelemetryTurnIngestInput[] = []
     const cursorUpdates: SessionCursor[] = []
     let scannedSessions = 0
+    const totalSessions = sessions.length
+    if (totalSessions > 0) {
+      options.onProgress?.({ completed: 0, total: totalSessions, turnsFound: 0 })
+    }
 
-    for (const { session, messages } of sessions) {
+    for (const [idx, { session, messages }] of sessions.entries()) {
       scannedSessions += 1
       const cursor = options.includeReported
         ? null
@@ -349,6 +353,12 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
           updatedAt: now.toISOString(),
         })
       }
+
+      options.onProgress?.({
+        completed: idx + 1,
+        total: totalSessions,
+        turnsFound: turns.length,
+      })
     }
 
     deps.logger.debug('Collected OpenCode turns during sync', {

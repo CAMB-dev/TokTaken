@@ -387,6 +387,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
       if (result.cursorUpdate) cursorUpdates.push(result.cursorUpdate)
     }
 
+    const candidates: Array<{ projectPath: string; sessionId: string; filePath: string }> = []
     const projectDirs = await readdir(root, { withFileTypes: true }).catch(() => [])
     for (const projectDir of projectDirs) {
       if (!projectDir.isDirectory()) continue
@@ -396,7 +397,22 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
         if (!file.isFile() || !file.name.endsWith('.jsonl')) continue
         const sessionId = file.name.slice(0, -'.jsonl'.length)
         if (options.sessionId && sessionId !== options.sessionId) continue
-        const filePath = path.join(projectPath, file.name)
+        candidates.push({
+          projectPath,
+          sessionId,
+          filePath: path.join(projectPath, file.name),
+        })
+      }
+    }
+
+    const totalCandidates = candidates.length
+    if (totalCandidates > 0) {
+      options.onProgress?.({ completed: 0, total: totalCandidates, turnsFound: 0 })
+    }
+
+    for (const [idx, candidate] of candidates.entries()) {
+      const { projectPath, sessionId, filePath } = candidate
+      try {
         const fileStat = await stat(filePath).catch(() => null)
         if (!fileStat) continue
         if (options.since && fileStat.mtime < options.since) continue
@@ -438,6 +454,12 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
             })
           )
         }
+      } finally {
+        options.onProgress?.({
+          completed: idx + 1,
+          total: totalCandidates,
+          turnsFound: turns.length,
+        })
       }
     }
 

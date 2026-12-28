@@ -543,6 +543,14 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
     const seenConversations = new Set<string>()
     let scannedSessions = 0
 
+    interface DiscoveredConversation {
+      dataDir: string
+      conversationId: string
+      transcriptPath: string
+      summariesMap: Awaited<ReturnType<typeof readConversationSummariesMetadata>>
+    }
+
+    const candidates: DiscoveredConversation[] = []
     for (const dataDir of dataDirs) {
       const brainDir = path.join(dataDir, 'brain')
       if (!existsSync(brainDir)) continue
@@ -567,6 +575,19 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
         )
         if (!existsSync(transcriptPath)) continue
 
+        seenConversations.add(conversationId)
+        candidates.push({ dataDir, conversationId, transcriptPath, summariesMap })
+      }
+    }
+
+    const totalCandidates = candidates.length
+    if (totalCandidates > 0) {
+      options.onProgress?.({ completed: 0, total: totalCandidates, turnsFound: 0 })
+    }
+
+    for (const [idx, candidate] of candidates.entries()) {
+      const { dataDir, conversationId, transcriptPath, summariesMap } = candidate
+      try {
         if (options.since) {
           const fileStat = await stat(transcriptPath).catch(() => null)
           if (fileStat && fileStat.mtime < options.since) {
@@ -574,7 +595,6 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
           }
         }
 
-        seenConversations.add(conversationId)
         scannedSessions += 1
         const steps = await parseTranscriptFile(transcriptPath)
         if (steps.length === 0) continue
@@ -620,6 +640,12 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
             updatedAt: new Date().toISOString(),
           })
         }
+      } finally {
+        options.onProgress?.({
+          completed: idx + 1,
+          total: totalCandidates,
+          turnsFound: allTurns.length,
+        })
       }
     }
 

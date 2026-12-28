@@ -5,7 +5,17 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { DiskSpoolStore, RelayServer, resolveReporterPaths } from '@toktaken/harness-core'
 import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
-import { CLI_VERSION, createDefaultHarnessRegistry, runCli } from '../src/index.js'
+import {
+  CLI_VERSION,
+  computeProgressSnapshot,
+  createCliUi,
+  createDefaultHarnessRegistry,
+  displayWidth,
+  formatProgressBarRow,
+  runCli,
+  runHistoricalSync,
+  SyncProgressRenderer,
+} from '../src/index.js'
 
 describe('toktaken CLI', () => {
   it('supports config set/show, install/uninstall, and fail-open hook spooling', async () => {
@@ -915,13 +925,119 @@ describe('toktaken CLI', () => {
       })
 
       assert.equal(code, 0)
+      assert.match(syncAllOut, /Historical Sync/)
       assert.match(syncAllOut, /\[antigravity-cli\] Scanned 1 session/)
       assert.match(syncAllOut, /\[claude-code\] Scanned 1 session/)
+      assert.match(syncAllOut, /上传进度/)
+      assert.match(syncAllOut, /█+/)
+      assert.match(syncAllOut, /100% · 2\/2 · 剩余 0/)
       assert.match(syncAllOut, /Flush result: sent=2/)
       assert.deepEqual(receivedHarnesses.sort(), ['antigravity-cli', 'claude-code'])
+
+      // Re-run with liveProgress: true and includeReported: true to verify live TTY progress bars
+      let liveOut = ''
+      const liveResult = await runHistoricalSync({
+        adapters: registry.list(),
+        paths,
+        env,
+        fetchImpl: mockFetch,
+        includeReported: true,
+        liveProgress: true,
+        writeOut: (chunk) => {
+          liveOut += chunk
+        },
+      })
+      assert.equal(liveResult.exitCode, 0)
+      assert.match(liveOut, /\r\x1b\[2K/)
+      assert.match(liveOut, /扫描 antigravity-cli/)
+      assert.match(liveOut, /扫描 claude-code/)
+      assert.match(liveOut, /写入队列/)
+      assert.match(liveOut, /上传进度/)
+      assert.match(liveOut, /100% · 2\/2 · 剩余 0/)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('formats single-line visual progress bars with accurate percentage, completed, and remaining counts', () => {
+    const ui = createCliUi({ useColor: false, width: 78 })
+
+    assert.deepEqual(computeProgressSnapshot(0, 200), {
+      completed: 0,
+      total: 200,
+      remaining: 200,
+      percent: 0,
+    })
+    assert.deepEqual(computeProgressSnapshot(137, 200), {
+      completed: 137,
+      total: 200,
+      remaining: 63,
+      percent: 69,
+    })
+    assert.deepEqual(computeProgressSnapshot(200, 200), {
+      completed: 200,
+      total: 200,
+      remaining: 0,
+      percent: 100,
+    })
+
+    const halfRow = formatProgressBarRow({
+      label: '[3/5] 扫描 codex',
+      completed: 330,
+      total: 660,
+      ui,
+      labelWidth: 16,
+    })
+    assert.equal(halfRow.includes('\n'), false)
+    assert.equal(displayWidth(halfRow), ui.width + 2)
+    assert.match(halfRow, /50% · 330\/660 · 剩余 330/)
+    assert.match(halfRow, /█+░+/)
+
+    // Narrow width with very long label still clamps cleanly to a single framed row
+    const narrowUi = createCliUi({ useColor: false, width: 64 })
+    const clampedRow = formatProgressBarRow({
+      label: '[1/5] 扫描 antigravity-cli-super-long-name',
+      completed: 1250,
+      total: 5000,
+      ui: narrowUi,
+      labelWidth: 24,
+    })
+    assert.equal(clampedRow.includes('\n'), false)
+    assert.equal(displayWidth(clampedRow), narrowUi.width + 2)
+    assert.match(clampedRow, /25% · 1,250\/5,000 · 剩余 3,750/)
+
+    // Non-TTY renderer suppresses intermediate live overwrites and prints clean finish row
+    let nonTtyOut = ''
+    const nonTty = new SyncProgressRenderer({
+      writeOut: (chunk) => {
+        nonTtyOut += chunk
+      },
+      ui,
+      live: false,
+    })
+    nonTty.update({ label: '上传进度', completed: 1, total: 4 })
+    nonTty.update({ label: '上传进度', completed: 2, total: 4 })
+    assert.equal(nonTtyOut, '')
+    nonTty.finish({ label: '上传进度', completed: 4, total: 4 })
+    assert.equal(nonTtyOut.includes('\r'), false)
+    assert.match(nonTtyOut, /100% · 4\/4 · 剩余 0/)
+
+    // TTY renderer writes in-place updates and clears cleanly before final row
+    let ttyOut = ''
+    const tty = new SyncProgressRenderer({
+      writeOut: (chunk) => {
+        ttyOut += chunk
+      },
+      ui,
+      live: true,
+      throttleMs: 0,
+    })
+    tty.update({ label: '上传进度', completed: 0, total: 4 })
+    tty.update({ label: '上传进度', completed: 2, total: 4 })
+    tty.finish({ label: '上传进度', completed: 4, total: 4 })
+    assert.match(ttyOut, /\r\x1b\[2K.*0% · 0\/4 · 剩余 4/)
+    assert.match(ttyOut, /\r\x1b\[2K.*50% · 2\/4 · 剩余 2/)
+    assert.match(ttyOut, /100% · 4\/4 · 剩余 0\s+│\n$/)
   })
 
   it('warns prominently in status/doctor when installed Harness plugins mismatch CLI version and updates via `toktaken update`', async () => {

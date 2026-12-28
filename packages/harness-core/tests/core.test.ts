@@ -25,6 +25,7 @@ import {
   updateStoredConfig,
   updateUpstreamConfig,
   upsertUpstreamConfig,
+  type FlushProgress,
 } from '../src/index.js'
 
 function sampleTurn(overrides: Partial<TelemetryTurnIngestInput> = {}): TelemetryTurnIngestInput {
@@ -748,5 +749,91 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     assert.equal(legacy.pluginUpdateAvailable, true)
     assert.equal(legacy.installedPluginVersion, null)
     assert.equal(formatPluginVersionDetail(legacy), 'pluginVersion=unknown (outdated, bundled v0.2.0)')
+  })
+
+  it('emits accurate enqueueTurns and multi-chunk flush progress callbacks', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-progress-test-'))
+    try {
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+          TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+        },
+      })
+      await updateStoredConfig(
+        { apiUrl: 'http://127.0.0.1:3333', deviceKey: 'tt_dev_progress_key_123456' },
+        paths
+      )
+      const config = await loadReporterConfig({ paths, env: {} })
+      const spool = new DiskSpoolStore({
+        spoolDir: paths.spoolDir,
+        deadLetterDir: paths.deadLetterDir,
+      })
+
+      const mockFetch: typeof fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as { turns: TelemetryTurnIngestInput[] }
+        return new Response(
+          JSON.stringify({
+            data: {
+              totalTurns: body.turns.length,
+              acceptedTurns: body.turns.length,
+              duplicateTurns: 0,
+              acceptedRequests: body.turns.length,
+              driver: 'postgres',
+              results: body.turns.map((turn) => ({
+                turnId: turn.turnId,
+                sessionId: turn.sessionId,
+                deviceId: 'dev_progress',
+                acceptedRequests: turn.requests.length,
+                duplicate: false,
+                driver: 'postgres',
+              })),
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      const reporter = new TelemetryReporter({
+        config,
+        spool,
+        logger: createReporterLogger({ logFile: paths.logFile }),
+        fetchImpl: mockFetch,
+      })
+
+      const turns = Array.from({ length: 55 }, (_, idx) =>
+        sampleTurn({ turnId: `progress:t:${idx}` })
+      )
+
+      const enqueueSteps: Array<{ completed: number; total: number }> = []
+      await reporter.enqueueTurns(turns, {
+        onProgress: (step) => enqueueSteps.push(step),
+      })
+      assert.equal(enqueueSteps[0]?.completed, 0)
+      assert.equal(enqueueSteps[0]?.total, 55)
+      assert.equal(enqueueSteps.at(-1)?.completed, 55)
+      assert.equal(enqueueSteps.at(-1)?.total, 55)
+
+      const flushSteps: FlushProgress[] = []
+      const summary = await reporter.flush({
+        onProgress: (step) => flushSteps.push(step),
+      })
+      assert.equal(summary.sent, 55)
+      assert.equal(summary.remaining, 0)
+      assert.deepEqual(
+        flushSteps.map((s) => ({
+          completed: s.completed,
+          total: s.total,
+          remaining: s.remaining,
+        })),
+        [
+          { completed: 0, total: 55, remaining: 55 },
+          { completed: 50, total: 55, remaining: 5 },
+          { completed: 55, total: 55, remaining: 0 },
+        ]
+      )
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

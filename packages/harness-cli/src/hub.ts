@@ -307,6 +307,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
               ui,
               didAuthorizeNewCredentials: false,
               suppressFooterHint: true,
+              ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
               ...(fetchImpl ? { fetchImpl } : {}),
             })
             await viewport.waitForContinue(ui)
@@ -321,6 +322,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
               ui,
               viewport,
               fetchImpl,
+              hasCustomStdout,
             })
             break
           case 'websocket':
@@ -444,8 +446,10 @@ async function runHubSyncFlow(options: {
   ui: CliUi
   viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
+  hasCustomStdout: boolean | undefined
 }): Promise<void> {
-  const { registry, paths, env, prompts, writeOut, ui, viewport, fetchImpl } = options
+  const { registry, paths, env, prompts, writeOut, ui, viewport, fetchImpl, hasCustomStdout } =
+    options
   const syncAdapters = registry.list().filter(isSyncCapableAdapter)
 
   renderSubPageHeader(viewport, ui, writeOut, '上报历史数据')
@@ -603,6 +607,8 @@ async function runHubSyncFlow(options: {
     ui,
     includeReported,
     dryRun,
+    embedded: true,
+    liveProgress: Boolean(process.stdout.isTTY) && !hasCustomStdout,
     ...(since ? { since } : {}),
     ...(targetUpstreams ? { targetUpstreams } : {}),
     ...(fetchImpl ? { fetchImpl } : {}),
