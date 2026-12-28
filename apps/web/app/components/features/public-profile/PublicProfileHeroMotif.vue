@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { HeroMotifMotionState, HeroMotifVariant } from '~/lib/public-profile-hero-motion'
-import { computed } from 'vue'
-import { HERO_MOTIF_SHAPE_SPECS, lerp } from '~/lib/public-profile-hero-motion'
+import { computed, useId } from 'vue'
+import { HERO_MOTIF_META_SPECS } from '~/lib/public-profile-hero-motion'
 
 export interface PublicProfileHeroMotifItem {
   key: HeroMotifVariant
@@ -9,13 +9,14 @@ export interface PublicProfileHeroMotifItem {
   statValue: string
   statLabel: string
   title: string
-  originOffsetX: number
+  slotClass: string
+  hoverTwistDeg: number
 }
 
 const props = defineProps<{
   item: PublicProfileHeroMotifItem
   motion: HeroMotifMotionState
-  clipId: string | null
+  pathD: string
   active: boolean
   interactive: boolean
   magneticOffsetX: number
@@ -26,62 +27,60 @@ const emit = defineEmits<{
   hoverEnd: []
 }>()
 
-const spec = computed(() => HERO_MOTIF_SHAPE_SPECS[props.item.key])
+const uid = useId()
+const gradId = `hero-motif-grad-${uid}`
+const warmGradId = `hero-motif-warm-${uid}`
 
-const wrapperStyle = computed(() => {
-  const translateX = (1 - props.motion.spread) * props.item.originOffsetX + props.magneticOffsetX
-  const liftY = props.active ? -3 : 0
-  const scale = props.motion.scale * (props.active ? 1.1 : 1)
+const meta = computed(() => HERO_MOTIF_META_SPECS[props.item.key])
+
+const wrapperStyle = computed(() => ({
+  '--hero-spread': props.motion.spread.toFixed(4),
+  '--hero-y': `${props.motion.floatY.toFixed(2)}px`,
+  '--hero-scale': props.motion.scale.toFixed(4),
+  opacity: props.motion.opacity.toFixed(3),
+}))
+
+const interactiveOffsetStyle = computed(() => {
+  const liftY = props.active ? -4 : 0
+  const hoverScale = props.active ? 1.1 : 1
   return {
-    transform: `translate3d(${translateX.toFixed(2)}px, ${liftY}px, 0) scale(${scale.toFixed(4)})`,
-    opacity: props.motion.spread <= 0.02 ? 0 : 1,
+    transform: `translate3d(${props.magneticOffsetX}px, ${liftY}px, 0) scale(${hoverScale})`,
   }
 })
 
-const shapeStyle = computed(() => {
-  const m = props.motion.morph
-  const s = spec.value
-  const w = lerp(s.blobW, s.finalW, m)
-  const h = lerp(s.blobH, s.finalH, m)
-  const hoverTwist = props.active ? (props.item.originOffsetX > 0 ? -5 : 5) : 0
-  const rotate =
-    props.item.key === 'active'
-      ? lerp(props.motion.blobAngleDeg, s.finalRotate, m) + hoverTwist
-      : s.finalRotate * m + hoverTwist
-
-  return {
-    width: `${w.toFixed(1)}px`,
-    height: `${h.toFixed(1)}px`,
-    borderRadius: m < 0.45 ? s.blobRadius : s.finalRadius,
-    transform: rotate !== 0 ? `rotate(${rotate.toFixed(2)}deg)` : undefined,
-    clipPath: props.clipId && m < 0.995 ? `url(#${props.clipId})` : undefined,
-  }
+const shapeWrapStyle = computed(() => {
+  if (!props.active) return undefined
+  return { transform: `rotate(${props.item.hoverTwistDeg}deg)` }
 })
 
 const iconStyle = computed(() => {
   const r = props.motion.iconReveal
-  const totalRotate = spec.value.iconCounterRotate + (1 - Math.min(1, r)) * -16
+  const twist = (1 - Math.min(1, r)) * -18
+  const scale = Math.max(0.2, r)
   return {
-    opacity: Math.max(0, Math.min(1, r)),
-    transform: `rotate(${totalRotate.toFixed(1)}deg) scale(${Math.max(0.2, r).toFixed(3)})`,
+    opacity: Math.max(0, Math.min(1, r)).toFixed(3),
+    transform: `translateY(${meta.value.iconOffsetY}px) rotate(${twist.toFixed(1)}deg) scale(${scale.toFixed(3)})`,
   }
 })
 
 const warmOverlayOpacity = computed(() =>
-  props.item.key === 'reasoning' ? Math.max(0, 1 - props.motion.colorShift) : 0
+  meta.value.warmGradientStops ? Math.max(0, 1 - props.motion.colorShift) : 0
 )
 </script>
 
 <template>
   <div
-    class="relative hidden size-[52px] shrink-0 items-center justify-center sm:inline-flex"
-    :class="active ? 'z-20' : 'z-0'"
+    class="ds-hero-motif absolute top-1/2 left-1/2 -mt-[32px] -ml-[32px] size-[64px]"
+    :class="[item.slotClass, active ? 'z-20' : 'z-0']"
+    :style="wrapperStyle"
   >
     <button
       type="button"
-      class="group relative inline-flex size-full items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-      :class="interactive ? 'cursor-pointer transition-transform duration-200 ease-out' : 'pointer-events-none'"
-      :style="wrapperStyle"
+      class="ds-hero-motif__btn group relative inline-flex size-full items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      :class="interactive ? 'cursor-pointer' : 'pointer-events-none'"
+      :style="interactiveOffsetStyle"
+      :tabindex="interactive ? 0 : -1"
+      :aria-hidden="!interactive"
       :aria-label="item.title"
       @mouseenter="emit('hoverStart')"
       @mouseleave="emit('hoverEnd')"
@@ -89,18 +88,47 @@ const warmOverlayOpacity = computed(() =>
       @blur="emit('hoverEnd')"
     >
       <span
-        class="ds-hero-motif__shape relative inline-flex items-center justify-center overflow-hidden"
-        :class="[spec.toneClass, interactive ? 'transition-transform duration-200 ease-out' : '']"
-        :style="shapeStyle"
+        class="relative inline-flex size-[64px] items-center justify-center transition-transform duration-200 ease-out"
+        :style="shapeWrapStyle"
       >
-        <span
-          v-if="item.key === 'reasoning' && warmOverlayOpacity > 0.01"
-          class="ds-hero-motif__warm pointer-events-none absolute inset-0"
-          :style="{ opacity: warmOverlayOpacity }"
+        <svg
+          v-if="pathD"
+          viewBox="0 0 64 64"
+          class="pointer-events-none size-[64px] overflow-visible"
           aria-hidden="true"
-        />
-        <span class="relative z-10 inline-flex items-center justify-center" :style="iconStyle">
-          <GoogleIcon :name="item.icon" :size="18" :filled="true" />
+          focusable="false"
+        >
+          <defs>
+            <linearGradient :id="gradId" x1="12%" y1="10%" x2="88%" y2="90%">
+              <stop offset="0%" :style="{ stopColor: meta.gradientStops[0] }" />
+              <stop offset="100%" :style="{ stopColor: meta.gradientStops[1] }" />
+            </linearGradient>
+            <linearGradient
+              v-if="meta.warmGradientStops"
+              :id="warmGradId"
+              x1="12%"
+              y1="10%"
+              x2="88%"
+              y2="90%"
+            >
+              <stop offset="0%" :style="{ stopColor: meta.warmGradientStops[0] }" />
+              <stop offset="100%" :style="{ stopColor: meta.warmGradientStops[1] }" />
+            </linearGradient>
+          </defs>
+          <path :d="pathD" :fill="`url(#${gradId})`" />
+          <path
+            v-if="meta.warmGradientStops && warmOverlayOpacity > 0.01"
+            :d="pathD"
+            :fill="`url(#${warmGradId})`"
+            :opacity="warmOverlayOpacity.toFixed(3)"
+          />
+        </svg>
+
+        <span
+          class="pointer-events-none absolute inset-0 inline-flex items-center justify-center text-(--md-sys-color-on-primary)"
+          :style="iconStyle"
+        >
+          <GoogleIcon :name="item.icon" :size="20" :filled="true" />
         </span>
       </span>
 
@@ -112,7 +140,7 @@ const warmOverlayOpacity = computed(() =>
           active ? 'is-visible' : '',
         ]"
       >
-        <span :class="['size-2 shrink-0 rounded-full', spec.dotClass]" aria-hidden="true" />
+        <span :class="['size-2 shrink-0 rounded-full', meta.dotClass]" aria-hidden="true" />
         <span class="ds-num font-medium text-foreground">{{ item.statValue }}</span>
         <span v-if="item.statLabel" class="text-muted-foreground">{{ item.statLabel }}</span>
       </span>
