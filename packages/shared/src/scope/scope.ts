@@ -13,6 +13,7 @@ export interface AnalyticsScopeRef {
   name: string
   role?: OrganizationRole
   avatarUrl?: string | null
+  memberCount?: number
 }
 
 export interface OrganizationSummary {

@@ -41,6 +41,7 @@ export default class AuthSessionService {
       name: org.name,
       role: org.role,
       avatarUrl: org.avatarUrl,
+      memberCount: org.memberCount,
     }))
 
     const availableScopes: AnalyticsScopeRef[] = [personalScope, ...organizationScopes]

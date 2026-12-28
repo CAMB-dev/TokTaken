@@ -2,18 +2,33 @@
 import type { AnalyticsScopeRef } from '@toktaken/shared'
 import type { RouteLocationRaw } from 'vue-router'
 import { NuxtLink } from '#components'
+import { computed } from 'vue'
 import { DropdownMenuItem } from '~/components/ui/dropdown-menu'
-import { getOrganizationRoleLabel } from '~/lib/organization-utils'
 
-defineProps<{
+const props = defineProps<{
   activeScope: AnalyticsScopeRef | null
   personalScope: AnalyticsScopeRef | null
   organizationScopes: AnalyticsScopeRef[]
   resolveTarget: (scope: AnalyticsScopeRef) => RouteLocationRaw
 }>()
 
+const personalSubtitle = computed(() => formatPersonalSubtitle(props.personalScope?.name))
+
 function isCurrent(active: AnalyticsScopeRef | null, scope: AnalyticsScopeRef): boolean {
   return active?.type === scope.type && active?.slug === scope.slug
+}
+
+function formatPersonalSubtitle(name?: string | null): string | null {
+  const trimmed = name?.trim()
+  if (!trimmed || trimmed === '@') return null
+  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`
+}
+
+function formatMemberCount(memberCount?: number): string | null {
+  if (typeof memberCount !== 'number' || !Number.isFinite(memberCount)) {
+    return null
+  }
+  return `${memberCount} 人`
 }
 </script>
 
@@ -37,7 +52,9 @@ function isCurrent(active: AnalyticsScopeRef | null, scope: AnalyticsScopeRef): 
           </span>
           <span class="ds-scope-menu__body">
             <span class="ds-label-l block truncate">个人视图</span>
-            <span class="ds-micro block truncate">{{ personalScope.slug }}</span>
+            <span v-if="personalSubtitle" class="ds-micro block truncate">
+              {{ personalSubtitle }}
+            </span>
           </span>
           <GoogleIcon
             v-if="isCurrent(activeScope, personalScope)"
@@ -59,7 +76,12 @@ function isCurrent(active: AnalyticsScopeRef | null, scope: AnalyticsScopeRef): 
           </span>
           <span class="ds-scope-menu__body">
             <span class="ds-label-l block truncate">{{ org.name }}</span>
-            <span class="ds-micro block truncate">{{ getOrganizationRoleLabel(org.role) }}</span>
+            <span
+              v-if="formatMemberCount(org.memberCount)"
+              class="ds-micro ds-num block truncate"
+            >
+              {{ formatMemberCount(org.memberCount) }}
+            </span>
           </span>
           <GoogleIcon
             v-if="isCurrent(activeScope, org)"

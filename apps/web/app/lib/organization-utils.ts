@@ -34,6 +34,7 @@ export function toOrganizationScopeRef(org: OrganizationListItem): AnalyticsScop
     name: org.name,
     role: org.role,
     avatarUrl: org.avatarUrl,
+    memberCount: org.memberCount,
   }
 }
 
