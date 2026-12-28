@@ -12,12 +12,16 @@ import {
 } from '@toktaken/harness-core'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
+  buildSurfacePaletteFromBgRgb,
+  createCliUi,
   createDefaultHarnessRegistry,
+  displayWidth,
   PromptCancelledError,
   runCli,
   runConfirmPrompt,
   runMultiSelectPrompt,
   runSelectPrompt,
+  stripAnsi,
   tryOpenBrowser,
   type MultiSelectPromptOptions,
   type PromptAdapter,
@@ -983,5 +987,54 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
     // Windows
     assert.equal(tryOpenBrowser(url, {}, 'win32', fakeSpawn), true)
     assert.deepEqual(spawned.at(-1), { command: 'cmd', args: ['/c', 'start', '', url] })
+  })
+
+  it('renders 3-row background-tinted prompt/section banners without horizontal crossbars and aligns every right border column', async () => {
+    const lightPalette = buildSurfacePaletteFromBgRgb(248, 249, 251)
+    assert.equal(lightPalette.mode, 'light')
+    const darkPalette = buildSurfacePaletteFromBgRgb(18, 20, 24)
+    assert.equal(darkPalette.mode, 'dark')
+
+    const outerWidth = 88
+    const ui = createCliUi({
+      useColor: true,
+      width: outerWidth,
+      surfacePalette: lightPalette,
+    })
+
+    const cardBlock = [
+      ui.banner('TokTaken CLI v0.2.0 › 管理 Harness 插件'),
+      ui.railLine(),
+      ui.section('运行状态', '2/2 地址'),
+      ui.kvRows(
+        [
+          { key: '上报地址', value: 'https://token.nullatom.com' },
+          { key: '上报状态', value: ui.green('● 正常') },
+          { key: '插件状态', value: '已启用2个 / 共5个 Harness', spacerBefore: true },
+          { key: 'WebSocket', value: '无积压数据 · 已连接' },
+        ],
+        { sep: '', minKeyWidth: 9 }
+      ),
+      ui.railLine(),
+      ui.statusLine('success', '[antigravity-cli] 已配置：/root/.gemini/config/plugins/toktaken-reporter'),
+      ui.footer('↑/↓ 选择 · Enter 确认 · Esc 取消'),
+    ].join('\n')
+
+    const lines = cardBlock.split('\n')
+    for (const line of lines) {
+      assert.equal(
+        displayWidth(line),
+        outerWidth + 2,
+        `Expected width ${outerWidth + 2}, got ${displayWidth(line)} for line: ${stripAnsi(line)}`
+      )
+      assert.doesNotMatch(stripAnsi(line), /[├┤]/, 'Section headers must not contain ├ or ┤ crossbars')
+    }
+    // Tinted section emits 24-bit background SGR codes across 3 rows + 1 blank untinted spacer row
+    const sectionLines = ui.section('是否同步本机已有的历史会话数据？').split('\n')
+    assert.equal(sectionLines.length, 4)
+    assert.match(sectionLines[0]!, /\x1b\[48;2;\d+;\d+;\d+m/)
+    assert.match(sectionLines[1]!, /\x1b\[48;2;\d+;\d+;\d+m/)
+    assert.match(sectionLines[2]!, /\x1b\[48;2;\d+;\d+;\d+m/)
+    assert.doesNotMatch(sectionLines[3]!, /\x1b\[48;2;/)
   })
 })

@@ -40,6 +40,7 @@ import {
   runHistoricalSync,
 } from './sync-runner.js'
 import { CLI_VERSION, createCliUi, resolveUseColor, type CliUi } from './ui.js'
+import { probeTerminalSurfaceTheme } from './viewport.js'
 
 export interface CliRunOptions {
   argv: string[]
@@ -75,6 +76,10 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   })
 
   const [command, ...rest] = options.argv
+
+  if (prompts.isInteractive && !hasCustomStdout && command !== 'hook') {
+    await probeTerminalSurfaceTheme({ env })
+  }
 
   if (!command) {
     if (prompts.isInteractive) {
@@ -631,10 +636,10 @@ async function handleInstall(
     })
     writeOut(`${ui.statusLine('success', `[${result.harness}] Installed at ${result.targetPath}`)}\n`)
     for (const detail of result.details) {
-      writeOut(`  ${ui.dim('│')} • ${detail}\n`)
+      writeOut(`${ui.railLine(`  • ${detail}`, 4)}\n`)
     }
     for (const warning of result.warnings ?? []) {
-      writeOut(`  ${ui.dim('│')} ${ui.yellow(`⚠ ${warning}`)}\n`)
+      writeOut(`${ui.railLine(`  ${ui.yellow(`⚠ ${warning}`)}`, 4)}\n`)
     }
   }
   return 0

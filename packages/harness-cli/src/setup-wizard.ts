@@ -65,6 +65,7 @@ export interface UpstreamAuthFlowOptions {
   skipApiUrlPrompt?: boolean
   enabled?: boolean
   timeoutMs?: number
+  embedded?: boolean
   paths: ReporterPaths
   env: NodeJS.ProcessEnv
   prompts: PromptAdapter
@@ -170,7 +171,7 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<numbe
     }
 
     if (needsAuth) {
-      writeOut(`${ui.railLine()}\n${ui.section('设备连接授权')}\n`)
+      writeOut(`${ui.railLine()}\n`)
       const authorized = await runAuthorizationFlow({
         defaultApiUrl: options.apiUrlOverride ?? config.apiUrl ?? DEFAULT_API_URL,
         skipApiUrlPrompt: Boolean(
@@ -229,7 +230,7 @@ export async function runPrimaryAuthorizationWizard(
 ): Promise<boolean> {
   const ui = options.ui ?? createCliUi({ useColor: false })
   const config = await loadReporterConfig({ paths: options.paths, env: options.env })
-  options.writeOut(`\n${ui.section('浏览器设备重新授权')}\n`)
+  options.writeOut(`${ui.railLine()}\n`)
 
   return runAuthorizationFlow({
     defaultApiUrl: options.defaultApiUrl ?? config.apiUrl ?? DEFAULT_API_URL,
@@ -270,7 +271,13 @@ export async function runUpstreamAuthorizationWizard(
   }
 
   try {
-    writeOut(`\n${ui.section(`TokTaken 上游授权配置 · ${name}`)}\n`)
+    if (options.embedded) {
+      writeOut(`${ui.railLine()}\n`)
+    } else {
+      writeOut(
+        `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · 新增上报地址 (${name})`)}\n${ui.railLine()}\n`
+      )
+    }
     const authorized = await runAuthorizationFlow({
       defaultApiUrl: options.defaultApiUrl ?? DEFAULT_API_URL,
       skipApiUrlPrompt: Boolean(options.skipApiUrlPrompt && normalizeApiUrl(options.defaultApiUrl)),
@@ -302,14 +309,17 @@ export async function runUpstreamAuthorizationWizard(
       return 1
     }
 
-    writeOut(`${ui.kvRows([{ key: '上游名称', value: name }], { minKeyWidth: 10 })}\n`)
+    writeOut(`${ui.railLine()}\n${ui.kvRows([{ key: '上游名称', value: name }], { minKeyWidth: 10 })}\n`)
     writeOut(
-      `${ui.statusLine(
+      `${ui.railLine()}\n${ui.statusLine(
         'info',
         '后续上报将自动同步推送到所有已启用的上游。运行 `toktaken status` 查看状态。',
         2
       )}\n`
     )
+    if (!options.embedded) {
+      writeOut(`${ui.railLine()}\n${ui.footer()}\n`)
+    }
     return 0
   } catch (error) {
     if (error instanceof PromptCancelledError) {
@@ -335,7 +345,7 @@ export async function runHarnessConfigurationStep(
   // Capture whether ANY Harness was already installed BEFORE mutating hook/plugin state.
   const hadPreviouslyInstalled = statuses.some((item) => item.installed)
 
-  writeOut(`${ui.railLine()}\n${ui.section('Harness 上报插件配置')}\n`)
+  writeOut(`${ui.railLine()}\n`)
   const selectedIds = await prompts.multiSelect({
     message: '请选择要配置上报插件的 Harness',
     hint: '↑/↓ 移动 · Space 勾选 · A 全选 · Enter 确认 · Esc 取消',
@@ -356,6 +366,7 @@ export async function runHarnessConfigurationStep(
   const selectedSet = new Set(selectedIds)
   let installedCount = 0
   let removedCount = 0
+  let printedActionCount = 0
 
   for (const adapter of adapters) {
     const wasInstalled = Boolean(statusMap.get(adapter.id)?.installed)
@@ -366,6 +377,7 @@ export async function runHarnessConfigurationStep(
         cliEntryPath,
       })
       installedCount += 1
+      printedActionCount += 1
       writeOut(
         `${ui.statusLine('success', `[${result.harness}] 已配置：${result.targetPath}`, 2)}\n`
       )
@@ -376,6 +388,7 @@ export async function runHarnessConfigurationStep(
       const result = await adapter.uninstall()
       if (result.removed) {
         removedCount += 1
+        printedActionCount += 1
         writeOut(
           `${ui.statusLine(
             'info',
@@ -385,6 +398,10 @@ export async function runHarnessConfigurationStep(
         )
       }
     }
+  }
+
+  if (printedActionCount > 0) {
+    writeOut(`${ui.railLine()}\n`)
   }
 
   if (installedCount === 0 && removedCount === 0) {
@@ -618,13 +635,13 @@ async function runAuthorizationFlow(options: {
         deviceKey: pollOutcome.deviceKey,
       })
 
-      writeOut(`${ui.statusLine('success', ui.bold('设备授权成功！'))}\n`)
+      writeOut(`${ui.statusLine('success', ui.bold('设备授权成功！'))}\n${ui.railLine()}\n`)
       writeOut(
         `${ui.kvRows(
           [
             { key: '设备名称', value: pollOutcome.device.name },
             { key: '服务器地址', value: currentApiUrl },
-            { key: '本机密钥', value: maskDeviceKey(pollOutcome.deviceKey) },
+            { key: '本机密钥', value: maskDeviceKey(pollOutcome.deviceKey), spacerBefore: true },
             { key: '配置文件', value: paths.configFile },
           ],
           { sep: '', minKeyWidth: 10 }

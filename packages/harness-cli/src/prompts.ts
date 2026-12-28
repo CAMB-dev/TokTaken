@@ -3,8 +3,10 @@ import {
   displayWidth,
   formatFramedHeader,
   formatFramedRow,
+  formatTintedBannerBlock,
   padEndDisplay,
   resolveCardOuterWidth,
+  truncateAnsiDisplay,
 } from './ui.js'
 
 export class PromptCancelledError extends Error {
@@ -41,6 +43,8 @@ export interface SelectPromptOptions<T extends string = string> {
   defaultValue?: T
   /** Show 1..9 index column (auto-enabled when 5 <= options.length <= 9 unless explicitly set). */
   numbered?: boolean
+  /** Insert 1 blank breathing row between every option (auto-enabled when options.length <= 5). */
+  spacious?: boolean
 }
 
 export interface MultiSelectOption<T extends string = string> {
@@ -54,6 +58,8 @@ export interface MultiSelectPromptOptions<T extends string = string> {
   message: string
   hint?: string
   options: MultiSelectOption<T>[]
+  /** Insert 1 blank breathing row between every option (auto-enabled when options.length <= 5). */
+  spacious?: boolean
 }
 
 export interface PromptAdapter {
@@ -114,8 +120,9 @@ export async function runTextPrompt(
   const output: TerminalOutputStream = streams.output ?? process.stdout
   const useColor = shouldUseColor(output)
   const outerWidth = resolvePromptWidth(output)
+  const blankRow = formatFramedRow(useColor, outerWidth)
 
-  output.write(`${formatPromptHeader(useColor, outerWidth, options.message)}\n`)
+  output.write(`${formatPromptHeader(useColor, outerWidth, options.message)}\n${blankRow}\n`)
 
   while (true) {
     const suffix = options.defaultValue
@@ -123,7 +130,7 @@ export async function runTextPrompt(
       : options.placeholder
         ? ` ${paint(useColor, ANSI.dim, `[${options.placeholder}]`)}`
         : ''
-    const promptLine = `  ${paint(useColor, ANSI.dim, '│')}  ${paint(useColor, ANSI.cyan + ANSI.bold, '>')} ${suffix ? `${suffix.trim()} ` : ''}`
+    const promptLine = `  ${paint(useColor, ANSI.dim, '│')}    ${paint(useColor, ANSI.cyan + ANSI.bold, '>')} ${suffix ? `${suffix.trim()} ` : ''}`
 
     const answer = await readSingleLine(input, output, promptLine)
     const resolved = answer.trim() || options.defaultValue || ''
@@ -135,22 +142,21 @@ export async function runTextPrompt(
           output.write('\x1b[1A\r\x1b[2K')
         }
         output.write(
-          `${formatFramedRow(useColor, outerWidth, paint(useColor, ANSI.red, `✗ ${err}`), 2)}\n`
+          `${formatFramedRow(useColor, outerWidth, `  ${paint(useColor, ANSI.red, `✗ ${err}`)}`, 4)}\n`
         )
         continue
       }
     }
 
     if (output.isTTY) {
-      // Rewrite the open input line into a closed right-bordered row so the frame stays unbroken.
       output.write('\x1b[1A\r\x1b[2K')
       output.write(
         `${formatFramedRow(
           useColor,
           outerWidth,
-          `${paint(useColor, ANSI.green + ANSI.bold, '✓')} ${paint(useColor, ANSI.cyan, resolved)}`,
-          2
-        )}\n`
+          `  ${paint(useColor, ANSI.green + ANSI.bold, '✓')} ${paint(useColor, ANSI.cyan, resolved)}`,
+          4
+        )}\n${blankRow}\n`
       )
     }
 
@@ -190,6 +196,7 @@ export async function runConfirmPrompt(
 
     const render = () => {
       clearRendered()
+      const blankRow = formatFramedRow(useColor, outerWidth)
       const yesPill = value
         ? paint(useColor, ANSI.cyan + ANSI.bold, '● 是 (Y)')
         : paint(useColor, ANSI.dim, '○ 是 (Y)')
@@ -198,8 +205,10 @@ export async function runConfirmPrompt(
         : paint(useColor, ANSI.dim, '○ 否 (N)')
 
       const lines = [
-        formatPromptHeader(useColor, outerWidth, options.message),
-        ...formatFramedRow(useColor, outerWidth, `${yesPill}    ${noPill}`).split('\n'),
+        ...formatPromptHeader(useColor, outerWidth, options.message).split('\n'),
+        blankRow,
+        ...formatFramedRow(useColor, outerWidth, `  ${yesPill}      ${noPill}`).split('\n'),
+        blankRow,
         formatPromptFooter(
           useColor,
           outerWidth,
@@ -293,10 +302,11 @@ export async function runSelectPrompt<T extends string = string>(
 
   const showNumbers =
     options.numbered ?? (options.options.length >= 5 && options.options.length <= 9)
+  const spacious = options.spacious ?? options.options.length <= 4
   const hasAnyHint = options.options.some((item) => Boolean(item.hint))
   const maxLabelWidth = Math.max(...options.options.map((item) => displayWidth(item.label)))
-  const labelColWidth = hasAnyHint ? Math.min(34, maxLabelWidth + 3) : maxLabelWidth
-  const contIndent = (showNumbers ? 4 : 2) + labelColWidth
+  const labelColWidth = hasAnyHint ? Math.min(34, maxLabelWidth + 4) : maxLabelWidth
+  const contIndent = 2 + (showNumbers ? 4 : 2) + labelColWidth
 
   return new Promise<T>((resolve, reject) => {
     emitKeypressEvents(input)
@@ -321,10 +331,13 @@ export async function runSelectPrompt<T extends string = string>(
     const render = () => {
       clearRendered()
       const blankRow = formatFramedRow(useColor, outerWidth)
-      const lines: string[] = [formatPromptHeader(useColor, outerWidth, options.message), blankRow]
+      const lines: string[] = [
+        ...formatPromptHeader(useColor, outerWidth, options.message).split('\n'),
+        blankRow,
+      ]
 
       for (const [idx, item] of options.options.entries()) {
-        if (item.dividerBefore && idx > 0) {
+        if (idx > 0 && (spacious || item.dividerBefore)) {
           lines.push(blankRow)
         }
 
@@ -351,7 +364,7 @@ export async function runSelectPrompt<T extends string = string>(
         const rowStr = formatFramedRow(
           useColor,
           outerWidth,
-          `${radio}${numCol}${styledLabel}${styledHint}`,
+          `  ${radio}${numCol}${styledLabel}${styledHint}`,
           contIndent
         )
         lines.push(...rowStr.split('\n'))
@@ -441,10 +454,11 @@ export async function runMultiSelectPrompt<T extends string = string>(
   const selected = new Set<T>(
     options.options.filter((item) => item.checked).map((item) => item.value)
   )
+  const spacious = options.spacious ?? options.options.length <= 5
   const hasAnyHint = options.options.some((item) => Boolean(item.hint))
   const maxLabelWidth = Math.max(...options.options.map((item) => displayWidth(item.label)))
-  const labelColWidth = hasAnyHint ? Math.min(42, maxLabelWidth + 3) : maxLabelWidth
-  const contIndent = 6 + labelColWidth
+  const labelColWidth = hasAnyHint ? Math.min(44, maxLabelWidth + 4) : maxLabelWidth
+  const contIndent = 8 + labelColWidth
 
   return new Promise<T[]>((resolve, reject) => {
     emitKeypressEvents(input)
@@ -469,9 +483,16 @@ export async function runMultiSelectPrompt<T extends string = string>(
     const render = () => {
       clearRendered()
       const blankRow = formatFramedRow(useColor, outerWidth)
-      const lines: string[] = [formatPromptHeader(useColor, outerWidth, options.message), blankRow]
+      const lines: string[] = [
+        ...formatPromptHeader(useColor, outerWidth, options.message).split('\n'),
+        blankRow,
+      ]
 
       for (const [idx, item] of options.options.entries()) {
+        if (idx > 0 && spacious) {
+          lines.push(blankRow)
+        }
+
         const isActive = idx === cursor
         const isChecked = selected.has(item.value)
         const pointer = isActive ? paint(useColor, ANSI.cyan + ANSI.bold, '>') : ' '
@@ -493,7 +514,7 @@ export async function runMultiSelectPrompt<T extends string = string>(
         const rowStr = formatFramedRow(
           useColor,
           outerWidth,
-          `${pointer} ${checkbox} ${styledLabel}${styledHint}`,
+          `  ${pointer} ${checkbox} ${styledLabel}${styledHint}`,
           contIndent
         )
         lines.push(...rowStr.split('\n'))
@@ -571,11 +592,12 @@ export async function runMultiSelectPrompt<T extends string = string>(
           .map((item) => item.value)
         const summaryLabels = options.options
           .filter((item) => selected.has(item.value))
-          .map((item) => item.label)
+          .map((item) => item.label.replace(/\s*\([^)]+\)$/, ''))
 
         clearRendered()
         cleanup()
-        const summaryText = summaryLabels.length > 0 ? summaryLabels.join(', ') : '未选择任何项'
+        const summaryText =
+          summaryLabels.length > 0 ? summaryLabels.join(', ') : '未选择任何项'
         output.write(formatCompletedPrompt(useColor, outerWidth, options.message, summaryText))
         resolve(orderedSelection)
       }
@@ -591,7 +613,7 @@ function resolvePromptWidth(output: TerminalOutputStream): number {
 }
 
 function formatPromptHeader(useColor: boolean, outerWidth: number, message: string): string {
-  return formatFramedHeader(useColor, outerWidth, '├', '┤', paint(useColor, ANSI.bold, message))
+  return formatTintedBannerBlock(useColor, outerWidth, message)
 }
 
 function formatPromptFooter(useColor: boolean, outerWidth: number, hint: string): string {
@@ -604,19 +626,17 @@ function formatCompletedPrompt(
   message: string,
   answer: string
 ): string {
-  const inline = `${paint(useColor, ANSI.green + ANSI.bold, '✓')} ${paint(useColor, ANSI.bold, message)}  ${paint(useColor, ANSI.cyan, answer)}`
-  if (displayWidth(inline) <= outerWidth - 7) {
-    return `${formatFramedHeader(useColor, outerWidth, '├', '┤', inline)}\n`
-  }
-  const header = formatFramedHeader(
+  const innerWidth = Math.max(16, outerWidth - 6)
+  const prefixPlain = `  ✓ ${message}  `
+  const maxAnswerCols = Math.max(8, innerWidth - displayWidth(prefixPlain) - 2)
+  const compactAnswer = truncateAnsiDisplay(answer, maxAnswerCols)
+  const row = formatFramedRow(
     useColor,
     outerWidth,
-    '├',
-    '┤',
-    `${paint(useColor, ANSI.green + ANSI.bold, '✓')} ${paint(useColor, ANSI.bold, message)}`
+    `  ${paint(useColor, ANSI.green + ANSI.bold, '✓')} ${paint(useColor, ANSI.dim, message)}  ${paint(useColor, ANSI.cyan, compactAnswer)}`
   )
-  const body = formatFramedRow(useColor, outerWidth, paint(useColor, ANSI.cyan, answer), 2)
-  return `${header}\n${body}\n`
+  const blankRow = formatFramedRow(useColor, outerWidth)
+  return `${row}\n${blankRow}\n`
 }
 
 async function readSingleLine(

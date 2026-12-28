@@ -33,8 +33,11 @@ export function renderHarnessList(
 ): void {
   const adapters = registry.list()
   const title = `Registered harnesses (${adapters.length})`
-  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
-  for (const adapter of adapters) {
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}\n${ui.railLine()}`}\n`)
+  for (const [idx, adapter] of adapters.entries()) {
+    if (idx > 0 && embedded) {
+      writeOut(`${ui.railLine()}\n`)
+    }
     const aliasText =
       adapter.aliases && adapter.aliases.length > 0
         ? ` ${ui.dim(`[aliases: ${adapter.aliases.join(', ')}]`)}`
@@ -44,7 +47,7 @@ export function renderHarnessList(
     )
   }
   if (!embedded) {
-    writeOut(`${ui.footer()}\n`)
+    writeOut(`${ui.railLine()}\n${ui.footer()}\n`)
   }
 }
 
@@ -57,7 +60,7 @@ export async function renderConfigShow(
 ): Promise<ResolvedReporterConfig> {
   const config = await loadReporterConfig({ paths, env })
   const title = '当前连接与全局配置'
-  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}\n${ui.railLine()}`}\n`)
   writeOut(
     `${ui.kvRows([
       { key: 'Config file', value: paths.configFile },
@@ -66,7 +69,7 @@ export async function renderConfigShow(
         key: 'Device Key',
         value: `${maskDeviceKey(config.deviceKey)} ${ui.dim(`(${config.sources.deviceKey})`)}`,
       },
-      { key: 'Disabled', value: String(config.disabled) },
+      { key: 'Disabled', value: String(config.disabled), spacerBefore: true },
       { key: 'Debug', value: String(config.debug) },
       { key: 'Timeout', value: `${config.timeoutMs}ms` },
     ])}\n`
@@ -85,7 +88,7 @@ export async function renderConfigShow(
     }
   }
   if (!embedded) {
-    writeOut(`${ui.footer()}\n`)
+    writeOut(`${ui.railLine()}\n${ui.footer()}\n`)
   }
 
   return config
@@ -126,8 +129,11 @@ export async function renderUpstreamList(options: {
   }
 
   const title = `Configured upstreams (${config.upstreams.length}, source=${config.sources.upstreams})`
-  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
-  for (const upstream of config.upstreams) {
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}\n${ui.railLine()}`}\n`)
+  for (const [idx, upstream] of config.upstreams.entries()) {
+    if (idx > 0 && embedded) {
+      writeOut(`${ui.railLine()}\n`)
+    }
     const label = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
     const badge = ui.badge(label, upstream.enabled ? 'success' : 'muted')
     const dot = upstream.enabled ? ui.green('●') : ui.dim('○')
@@ -136,7 +142,7 @@ export async function renderUpstreamList(options: {
     )
   }
   if (!embedded) {
-    writeOut(`${ui.footer()}\n`)
+    writeOut(`${ui.railLine()}\n${ui.footer()}\n`)
   }
 
   return config
@@ -403,6 +409,7 @@ export async function renderDoctorReport(options: {
   rows.push({
     key: 'Spool queue',
     value: `${pendingSpool} pending, ${deadLetters} dead-letter`,
+    spacerBefore: true,
   })
   rows.push({
     key: 'Relay',
@@ -429,7 +436,10 @@ export async function renderDoctorReport(options: {
   }
 
   writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
-  for (const status of statuses) {
+  for (const [idx, status] of statuses.entries()) {
+    if (idx > 0) {
+      writeOut(`${ui.railLine()}\n`)
+    }
     const badge = status.installed
       ? ui.badge('OK', 'success')
       : status.detected
@@ -537,7 +547,7 @@ export async function renderRelayStatus(options: {
   }
 
   const title = '本机多路复用实时中继 (Relay)'
-  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}\n${ui.railLine()}`}\n`)
   const rows: KeyValueRow[] = [
     { key: 'Relay', value: formatRelayStatusBadge(ping) },
     { key: 'Socket', value: paths.relaySocketPath },

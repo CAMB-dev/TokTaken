@@ -1,9 +1,10 @@
 export const CLI_VERSION = '0.2.0'
-export const DEFAULT_CARD_OUTER_WIDTH = 78
+export const DEFAULT_CARD_OUTER_WIDTH = 88
 
 const ANSI = {
   reset: '\x1b[0m',
   bold: '\x1b[1m',
+  normalIntensity: '\x1b[22m',
   dim: '\x1b[2m',
   cyan: '\x1b[36m',
   green: '\x1b[32m',
@@ -20,14 +21,104 @@ const ANSI_TOKEN_RE = /(\x1b\[[0-9;]*m)/g
 export type BadgeTone = 'success' | 'warn' | 'error' | 'info' | 'muted'
 export type BoxTone = 'cyan' | 'green' | 'yellow' | 'muted'
 
+export interface SubtleSurfacePalette {
+  mode: 'light' | 'dark'
+  bgRgb: readonly [number, number, number]
+  fgRgb: readonly [number, number, number]
+  hintRgb: readonly [number, number, number]
+}
+
+const DEFAULT_LIGHT_SURFACE: SubtleSurfacePalette = {
+  mode: 'light',
+  bgRgb: [236, 238, 242],
+  fgRgb: [38, 40, 44],
+  hintRgb: [108, 112, 118],
+}
+
+const DEFAULT_DARK_SURFACE: SubtleSurfacePalette = {
+  mode: 'dark',
+  bgRgb: [38, 42, 48],
+  fgRgb: [232, 235, 240],
+  hintRgb: [148, 152, 158],
+}
+
+let activeSurfacePalette: SubtleSurfacePalette = DEFAULT_LIGHT_SURFACE
+
+export function getActiveSurfacePalette(): SubtleSurfacePalette {
+  return activeSurfacePalette
+}
+
+export function setActiveSurfacePalette(palette: SubtleSurfacePalette): void {
+  activeSurfacePalette = palette
+}
+
+export function buildSurfacePaletteFromBgRgb(
+  r: number,
+  g: number,
+  b: number
+): SubtleSurfacePalette {
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  if (luminance > 140) {
+    // Light terminal: blend a subtle ~5% cool slate surface tint, capped at <= 242
+    // so both 24-bit truecolor and 256-color quantized terminals render a visible soft tint.
+    return {
+      mode: 'light',
+      bgRgb: [
+        Math.min(240, clampByte(r * 0.945 + 76 * 0.055)),
+        Math.min(241, clampByte(g * 0.945 + 88 * 0.055)),
+        Math.min(243, clampByte(b * 0.945 + 108 * 0.055)),
+      ],
+      fgRgb: [38, 40, 44],
+      hintRgb: [108, 112, 118],
+    }
+  }
+  // Dark terminal: lift background by ~9% toward a soft cool slate surface container.
+  return {
+    mode: 'dark',
+    bgRgb: [
+      Math.max(36, clampByte(r * 0.91 + 148 * 0.09)),
+      Math.max(38, clampByte(g * 0.91 + 160 * 0.09)),
+      Math.max(42, clampByte(b * 0.91 + 176 * 0.09)),
+    ],
+    fgRgb: [232, 235, 240],
+    hintRgb: [148, 152, 158],
+  }
+}
+
+export function resolveFallbackSurfacePalette(
+  env: NodeJS.ProcessEnv = process.env
+): SubtleSurfacePalette {
+  const explicit = env.TOKTAKEN_THEME?.trim().toLowerCase()
+  if (explicit === 'dark') return DEFAULT_DARK_SURFACE
+  if (explicit === 'light') return DEFAULT_LIGHT_SURFACE
+
+  const colorFgBg = env.COLORFGBG?.trim()
+  if (colorFgBg) {
+    const parts = colorFgBg.split(';').map((part) => Number(part))
+    const bgIdx = parts.at(-1)
+    if (typeof bgIdx === 'number' && Number.isFinite(bgIdx)) {
+      return bgIdx >= 7 ? DEFAULT_LIGHT_SURFACE : DEFAULT_DARK_SURFACE
+    }
+  }
+
+  return DEFAULT_LIGHT_SURFACE
+}
+
+function clampByte(val: number): number {
+  return Math.max(0, Math.min(255, Math.round(val)))
+}
+
 export interface CliUiOptions {
   useColor?: boolean
   width?: number
+  surfacePalette?: SubtleSurfacePalette
 }
 
 export interface KeyValueRow {
   key: string
   value: string
+  /** Optional blank spacer row inserted above this key-value row. */
+  spacerBefore?: boolean
 }
 
 export interface CliUi {
@@ -266,25 +357,68 @@ export function formatFramedHeader(
   return `  ${paintDim(`${corner}─`)} ${safeTitle} ${paintDim(`${'─'.repeat(dashCount)}${endCorner}`)}`
 }
 
+/**
+ * Renders a 3-row soft-tinted callout banner inside the card (`│  [tinted block]  │`)
+ * with 1 blank tinted padding row above and 1 blank tinted padding row below, and NO
+ * left/right horizontal crossbars (`├─ ... ─┤`).
+ */
+export function formatTintedBannerBlock(
+  useColor: boolean,
+  outerWidth: number,
+  plainTitle: string,
+  plainRightHint?: string,
+  palette: SubtleSurfacePalette = activeSurfacePalette
+): string {
+  const border = useColor ? `${ANSI.dim}│${ANSI.reset}` : '│'
+  const innerWidth = Math.max(10, outerWidth - 6)
+  const maxTextCols = Math.max(4, innerWidth - 4)
+
+  const safeTitle =
+    displayWidth(plainTitle) > maxTextCols
+      ? stripAnsi(truncateAnsiDisplay(plainTitle, maxTextCols))
+      : stripAnsi(plainTitle)
+  const titleWidth = displayWidth(safeTitle)
+
+  const safeHint = plainRightHint ? stripAnsi(plainRightHint) : undefined
+  const hintWidth = safeHint ? displayWidth(safeHint) : 0
+  const showHint = Boolean(safeHint && titleWidth + hintWidth + 6 <= innerWidth)
+
+  if (!useColor) {
+    const emptyRow = `  │  ${' '.repeat(innerWidth)}  │`
+    const middleContent = showHint
+      ? `  ${safeTitle}${' '.repeat(innerWidth - 4 - titleWidth - hintWidth)}${safeHint}  `
+      : `  ${safeTitle}${' '.repeat(Math.max(0, innerWidth - 2 - titleWidth))}`
+    return [emptyRow, `  │  ${middleContent}  │`, emptyRow].join('\n')
+  }
+
+  const [br, bg, bb] = palette.bgRgb
+  const [fr, fg, fb] = palette.fgRgb
+  const [hr, hg, hb] = palette.hintRgb
+  const bgEsc = `\x1b[48;2;${br};${bg};${bb}m`
+  const fgEsc = `\x1b[38;2;${fr};${fg};${fb}m`
+  const hintEsc = `\x1b[38;2;${hr};${hg};${hb}m`
+
+  const padRow = `  ${border}  ${bgEsc}${' '.repeat(innerWidth)}${ANSI.reset}  ${border}`
+  let textRowInner: string
+  if (showHint && safeHint) {
+    const gap = ' '.repeat(Math.max(2, innerWidth - 4 - titleWidth - hintWidth))
+    textRowInner = `${bgEsc}${fgEsc}  ${ANSI.bold}${safeTitle}${ANSI.normalIntensity}${gap}${hintEsc}${safeHint}  ${ANSI.reset}`
+  } else {
+    const trailing = ' '.repeat(Math.max(0, innerWidth - 2 - titleWidth))
+    textRowInner = `${bgEsc}${fgEsc}  ${ANSI.bold}${safeTitle}${ANSI.normalIntensity}${trailing}${ANSI.reset}`
+  }
+  const middleRow = `  ${border}  ${textRowInner}  ${border}`
+
+  return [padRow, middleRow, padRow].join('\n')
+}
+
 export function createCliUi(options: CliUiOptions = {}): CliUi {
   const useColor = Boolean(options.useColor)
   const outerWidth = resolveCardOuterWidth(options.width)
+  const palette = options.surfacePalette
 
   const paint = (code: string, text: string): string =>
     useColor ? `${code}${text}${ANSI.reset}` : text
-
-  const titleAccent = (tone: BoxTone, text: string): string => {
-    switch (tone) {
-      case 'cyan':
-        return paint(ANSI.bold + ANSI.cyan, text)
-      case 'green':
-        return paint(ANSI.bold + ANSI.green, text)
-      case 'yellow':
-        return paint(ANSI.bold + ANSI.yellow, text)
-      case 'muted':
-        return paint(ANSI.bold, text)
-    }
-  }
 
   const row = (content = '', continuationIndent = 0): string =>
     formatFramedRow(useColor, outerWidth, content, continuationIndent)
@@ -330,14 +464,14 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
     },
 
     section(title: string, rightHint?: string): string {
-      return formatFramedHeader(
+      const banner = formatTintedBannerBlock(
         useColor,
         outerWidth,
-        '├',
-        '┤',
-        paint(ANSI.bold, title),
-        rightHint ? paint(ANSI.dim, rightHint) : undefined
+        title,
+        rightHint,
+        palette ?? activeSurfacePalette
       )
+      return `${banner}\n${row()}`
     },
 
     railLine(text?: string, continuationIndent = 0): string {
@@ -355,29 +489,26 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
     },
 
     rule(): string {
-      return formatFramedHeader(useColor, outerWidth, '├', '┤')
+      return row()
     },
 
     box(lines: readonly string[], boxOptions: { title?: string; tone?: BoxTone } = {}): string {
-      const tone = boxOptions.tone ?? 'cyan'
       const out: string[] = []
       if (boxOptions.title) {
         out.push(
-          formatFramedHeader(
+          formatTintedBannerBlock(
             useColor,
             outerWidth,
-            '├',
-            '┤',
-            titleAccent(tone, boxOptions.title)
+            boxOptions.title,
+            undefined,
+            palette ?? activeSurfacePalette
           )
         )
-      } else {
-        out.push(formatFramedHeader(useColor, outerWidth, '├', '┤'))
+        out.push(row())
       }
       for (const line of lines) {
-        out.push(row(line))
+        out.push(row(`  ${line}`, 2))
       }
-      out.push(formatFramedHeader(useColor, outerWidth, '├', '┤'))
       return out.join('\n')
     },
 
@@ -387,23 +518,28 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
     ): string {
       if (rows.length === 0) return ''
       const sep = kvOptions.sep ?? ':'
+      const basePad = '  '
       const extraIndent =
         kvOptions.indent !== undefined && kvOptions.indent > 2
           ? ' '.repeat(kvOptions.indent - 2)
           : ''
+      const leftPad = `${basePad}${extraIndent}`
       const keyWidth = Math.max(
         kvOptions.minKeyWidth ?? 0,
         ...rows.map((item) => displayWidth(item.key))
       )
       const divider = sep ? ` ${paint(ANSI.dim, sep)} ` : '   '
-      const contIndent = displayWidth(extraIndent) + keyWidth + 3
+      const contIndent = displayWidth(leftPad) + keyWidth + 3
 
-      return rows
-        .map((item) => {
-          const paddedKey = padEndDisplay(item.key, keyWidth)
-          return row(`${extraIndent}${paint(ANSI.dim, paddedKey)}${divider}${item.value}`, contIndent)
-        })
-        .join('\n')
+      const out: string[] = []
+      for (const [idx, item] of rows.entries()) {
+        if (item.spacerBefore && idx > 0) {
+          out.push(row())
+        }
+        const paddedKey = padEndDisplay(item.key, keyWidth)
+        out.push(row(`${leftPad}${paint(ANSI.dim, paddedKey)}${divider}${item.value}`, contIndent))
+      }
+      return out.join('\n')
     },
 
     statusLine(
@@ -412,19 +548,19 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       indent = 0
     ): string {
       const extraPad = indent > 2 ? ' '.repeat(indent - 2) : ''
-      const contIndent = extraPad.length + 2
-      // Use strictly 1-cell non-emoji glyphs (`✓`, `!`, `✗`, `•`, `○`) so right border `│` never shifts.
+      const leftPad = `  ${extraPad}`
+      const contIndent = leftPad.length + 2
       switch (tone) {
         case 'success':
-          return row(`${extraPad}${paint(ANSI.green + ANSI.bold, '✓')} ${text}`, contIndent)
+          return row(`${leftPad}${paint(ANSI.green + ANSI.bold, '✓')} ${text}`, contIndent)
         case 'warn':
-          return row(`${extraPad}${paint(ANSI.yellow + ANSI.bold, '!')} ${text}`, contIndent)
+          return row(`${leftPad}${paint(ANSI.yellow + ANSI.bold, '!')} ${text}`, contIndent)
         case 'error':
-          return row(`${extraPad}${paint(ANSI.red + ANSI.bold, '✗')} ${text}`, contIndent)
+          return row(`${leftPad}${paint(ANSI.red + ANSI.bold, '✗')} ${text}`, contIndent)
         case 'info':
-          return row(`${extraPad}${paint(ANSI.cyan, '•')} ${text}`, contIndent)
+          return row(`${leftPad}${paint(ANSI.cyan, '•')} ${text}`, contIndent)
         case 'muted':
-          return row(`${extraPad}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`, contIndent)
+          return row(`${leftPad}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`, contIndent)
       }
     },
   }

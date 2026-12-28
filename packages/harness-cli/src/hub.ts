@@ -87,7 +87,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
   })
 
   let rootNotice: FlashNotice | null = null
-  viewport.enter()
+  await viewport.enter()
 
   try {
     while (true) {
@@ -143,7 +143,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
           [
             { key: '上报地址', value: addressText },
             { key: '上报状态', value: reportingText },
-            { key: '插件状态', value: pluginText },
+            { key: '插件状态', value: pluginText, spacerBefore: true },
             { key: 'WebSocket', value: websocketText },
           ],
           { sep: '', minKeyWidth: 9 }
@@ -188,6 +188,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
               value: 'upstreams',
               label: '管理上报地址',
               hint: '新增、暂停或删除数据上报服务器',
+              dividerBefore: true,
             },
             {
               value: 'config',
@@ -390,9 +391,6 @@ async function runHubSyncFlow(options: {
   const syncAdapters = registry.list().filter(isSyncCapableAdapter)
 
   renderSubPageHeader(viewport, ui, writeOut, '上报历史数据')
-  if (!viewport.enabled) {
-    writeOut(`${ui.section('上报历史数据')}\n`)
-  }
 
   if (syncAdapters.length === 0) {
     writeOut(`${ui.statusLine('warn', '当前没有支持历史数据上报的 Harness。', 2)}\n`)
@@ -631,7 +629,7 @@ async function runHubWebSocketFlow(options: {
             { key: '启动时间', value: relayPing.startedAt },
           ]
         : []),
-      { key: '本地通道', value: ui.dim(paths.relaySocketPath) },
+      { key: '本地通道', value: ui.dim(paths.relaySocketPath), spacerBefore: true },
     ]
 
     writeOut(`${ui.section('本地 WebSocket 进程')}\n`)
@@ -805,6 +803,7 @@ async function runHubUpstreamsFlow(options: {
           value: 'edit',
           label: '修改现有地址',
           hint: '更换地址、重新绑定或调整超时',
+          dividerBefore: true,
         },
         {
           value: 'toggle',
@@ -840,6 +839,7 @@ async function runHubUpstreamsFlow(options: {
       const name = normalizeUpstreamName(rawName)!
       const code = await runUpstreamAuthorizationWizard({
         name,
+        embedded: viewport.enabled,
         paths,
         env,
         prompts,
@@ -962,6 +962,7 @@ async function runHubUpstreamsFlow(options: {
           defaultApiUrl: target.apiUrl,
           enabled: target.enabled,
           timeoutMs: target.timeoutMs,
+          embedded: viewport.enabled,
           paths,
           env,
           prompts,
@@ -1062,7 +1063,7 @@ async function runHubConfigFlow(options: {
             { key: '积压队列', value: paths.spoolDir },
             { key: '失败归档', value: paths.deadLetterDir },
             { key: '同步游标', value: paths.cursorDir },
-            { key: '实时通道', value: paths.relaySocketPath },
+            { key: '实时通道', value: paths.relaySocketPath, spacerBefore: true },
             { key: '运行日志', value: paths.logFile },
           ],
           { sep: '' }
@@ -1092,6 +1093,7 @@ async function runHubConfigFlow(options: {
           value: 'toggle-disabled',
           label: config.disabled ? '恢复数据上报' : '暂停数据上报',
           hint: config.disabled ? '当前：已暂停' : '当前：正常',
+          dividerBefore: true,
         },
         {
           value: 'toggle-debug',

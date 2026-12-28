@@ -73,7 +73,10 @@ export function formatFlushSummary(
   if (summary.upstreams && summary.upstreams.length > 1) {
     for (const u of summary.upstreams) {
       lines.push(
-        `  ${ui.dim('│')} ${u.name.padEnd(14)} sent=${u.sent}, duplicates=${u.duplicates}, deferred=${u.deferred}, dropped=${u.dropped}, remaining=${u.remaining} ${ui.dim(`(${u.apiUrl})`)}`
+        ui.railLine(
+          `    ${u.name.padEnd(14)} sent=${u.sent}, duplicates=${u.duplicates}, deferred=${u.deferred}, dropped=${u.dropped}, remaining=${u.remaining} ${ui.dim(`(${u.apiUrl})`)}`,
+          18
+        )
       )
     }
   }
@@ -138,11 +141,11 @@ export async function runHistoricalSync(
           0
         )
         writeOut(
-          `  ${ui.dim('│')} • ${turn.turnId}  ${turn.endedAt}  project=${turn.projectKey ?? '-'}  reqs=${turn.requests.length}  tokens=${tokens}\n`
+          `${ui.railLine(`    • ${turn.turnId}  ${turn.endedAt}  project=${turn.projectKey ?? '-'}  reqs=${turn.requests.length}  tokens=${tokens}`, 6)}\n`
         )
       }
       if (collected.turns.length > 10) {
-        writeOut(`  ${ui.dim('│')} ... and ${collected.turns.length - 10} more turn(s)\n`)
+        writeOut(`${ui.railLine(`    ... and ${collected.turns.length - 10} more turn(s)`, 6)}\n`)
       }
     }
 
