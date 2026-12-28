@@ -39,6 +39,8 @@ import {
 import {
   classifyCodexHarness,
   extractTurnsFromRollout,
+  isCompressedRolloutPath,
+  isRolloutFilePath,
   mapCodexUsage,
   parseRolloutFile,
 } from './rollout-parser.js'
@@ -241,12 +243,18 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         (isSubagentHook ? payload.agent_transcript_path?.trim() : undefined) ||
         payload.transcript_path?.trim()
       const sessionId = payload.session_id?.trim()
+      const compressedCandidate =
+        rawTranscriptPath && !isCompressedRolloutPath(rawTranscriptPath)
+          ? `${rawTranscriptPath}.zst`
+          : undefined
       const transcriptPath =
         rawTranscriptPath && existsSync(rawTranscriptPath)
           ? rawTranscriptPath
-          : sessionId
-            ? await this.findRolloutBySessionId(sessionId)
-            : undefined
+          : compressedCandidate && existsSync(compressedCandidate)
+            ? compressedCandidate
+            : sessionId
+              ? await this.findRolloutBySessionId(sessionId)
+              : undefined
 
       if (!transcriptPath || !existsSync(transcriptPath)) {
         ctx.logger.debug('Codex rollout transcript not found for hook invocation', {
@@ -338,53 +346,53 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     const seenSessions = new Set<string>()
     let scannedSessions = 0
 
-    for (const root of roots) {
-      const files = await walkJsonlFiles(root)
-      for (const filePath of files) {
-        const inferredId = inferSessionIdFromFilename(filePath)
-        if (options.sessionId && inferredId !== options.sessionId) continue
+    const files = await discoverRolloutFiles(roots)
+    for (const filePath of files) {
+      const inferredId = inferSessionIdFromFilename(filePath)
+      if (options.sessionId && inferredId !== options.sessionId) continue
 
-        const fileStat = await stat(filePath).catch(() => null)
-        if (!fileStat) continue
-        if (options.since && fileStat.mtime < options.since) continue
+      const fileStat = await stat(filePath).catch(() => null)
+      if (!fileStat) continue
+      if (options.since && fileStat.mtime < options.since) continue
 
-        const lines = await parseRolloutFile(filePath)
-        if (lines.length === 0) continue
+      const lines = await parseRolloutFile(filePath)
+      if (lines.length === 0) continue
 
-        const prelimSessionId =
-          extractSessionIdQuick(lines) ?? inferredId
-        if (options.sessionId && prelimSessionId !== options.sessionId) continue
-        if (seenSessions.has(prelimSessionId)) continue
-        seenSessions.add(prelimSessionId)
-        scannedSessions += 1
+      const prelimSessionId =
+        extractSessionIdQuick(lines) ?? inferredId
+      if (options.sessionId && prelimSessionId !== options.sessionId) continue
+      if (seenSessions.has(prelimSessionId)) continue
+      seenSessions.add(prelimSessionId)
+      scannedSessions += 1
 
-        const cursor = options.includeReported
-          ? null
-          : await deps.cursorStore.getSession(this.id, prelimSessionId)
+      const cursor = options.includeReported
+        ? null
+        : await deps.cursorStore.getSession(this.id, prelimSessionId)
 
-        const extracted = extractTurnsFromRollout(lines, {
-          fallbackSessionId: prelimSessionId,
-          ...(version ? { fallbackHarnessVersion: version } : {}),
-          ...(cursor ? { afterLineIndex: cursor.lastStepIndex } : {}),
-          finalizeLastTurn: now.getTime() - fileStat.mtimeMs > IDLE_FINALIZE_MS,
+      const extracted = extractTurnsFromRollout(lines, {
+        fallbackSessionId: prelimSessionId,
+        ...(version ? { fallbackHarnessVersion: version } : {}),
+        ...(cursor ? { afterLineIndex: cursor.lastStepIndex } : {}),
+        finalizeLastTurn:
+          isCompressedRolloutPath(filePath) ||
+          now.getTime() - fileStat.mtimeMs > IDLE_FINALIZE_MS,
+      })
+
+      const filteredTurns = options.since
+        ? extracted.turns.filter((turn) => Date.parse(turn.endedAt) >= options.since!.getTime())
+        : extracted.turns
+      if (filteredTurns.length > 0) {
+        turns.push(...filteredTurns)
+      }
+
+      if (extracted.highestReportedLineIndex !== null) {
+        const lastTurn = extracted.turns[extracted.turns.length - 1]
+        cursorUpdates.push({
+          sessionId: extracted.meta.sessionId ?? prelimSessionId,
+          lastStepIndex: extracted.highestReportedLineIndex,
+          ...(lastTurn ? { lastTurnId: lastTurn.turnId } : {}),
+          updatedAt: now.toISOString(),
         })
-
-        const filteredTurns = options.since
-          ? extracted.turns.filter((turn) => Date.parse(turn.endedAt) >= options.since!.getTime())
-          : extracted.turns
-        if (filteredTurns.length > 0) {
-          turns.push(...filteredTurns)
-        }
-
-        if (extracted.highestReportedLineIndex !== null) {
-          const lastTurn = extracted.turns[extracted.turns.length - 1]
-          cursorUpdates.push({
-            sessionId: extracted.meta.sessionId ?? prelimSessionId,
-            lastStepIndex: extracted.highestReportedLineIndex,
-            ...(lastTurn ? { lastTurnId: lastTurn.turnId } : {}),
-            updatedAt: now.toISOString(),
-          })
-        }
       }
     }
 
@@ -408,6 +416,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     explicitSessionId: string | undefined
   ): Promise<HarnessHookOutput> {
     const stdoutJson: Record<string, unknown> = {}
+    if (isCompressedRolloutPath(transcriptPath)) {
+      return { turns: [], stdoutJson }
+    }
     const cursorKey = explicitSessionId || inferSessionIdFromFilename(transcriptPath)
     const existingCursor = ctx.realtimeCursorStore
       ? await ctx.realtimeCursorStore.get(this.id, cursorKey)
@@ -655,12 +666,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       this.getDefaultSessionsDir(),
       path.join(this.codexHome, 'archived_sessions'),
     ].filter((dir) => existsSync(dir))
-    for (const root of roots) {
-      const files = await walkJsonlFiles(root)
-      const matched = files.find((filePath) => path.basename(filePath).includes(sessionId))
-      if (matched) return matched
-    }
-    return undefined
+    if (roots.length === 0) return undefined
+    const files = await discoverRolloutFiles(roots)
+    return (
+      files.find((filePath) => inferSessionIdFromFilename(filePath) === sessionId) ??
+      files.find((filePath) => path.basename(filePath).includes(sessionId))
+    )
   }
 
   private async detectBinaryVersion(): Promise<string | undefined> {
@@ -697,7 +708,16 @@ function parseHookStdin(raw: string): CodexHookStdin | null {
   }
 }
 
-async function walkJsonlFiles(rootDir: string): Promise<string[]> {
+function compareRolloutPaths(a: string, b: string): number {
+  const aCompressed = isCompressedRolloutPath(a) ? 1 : 0
+  const bCompressed = isCompressedRolloutPath(b) ? 1 : 0
+  if (aCompressed !== bCompressed) {
+    return aCompressed - bCompressed
+  }
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+async function walkRolloutFiles(rootDir: string): Promise<string[]> {
   const out: string[] = []
   const stack: string[] = [rootDir]
   while (stack.length > 0) {
@@ -707,16 +727,41 @@ async function walkJsonlFiles(rootDir: string): Promise<string[]> {
       const fullPath = path.join(dir, entry.name)
       if (entry.isDirectory()) {
         stack.push(fullPath)
-      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+      } else if (entry.isFile() && isRolloutFilePath(entry.name)) {
         out.push(fullPath)
       }
     }
   }
+  out.sort(compareRolloutPaths)
   return out
 }
 
-function inferSessionIdFromFilename(filePath: string): string {
-  const base = path.basename(filePath, '.jsonl')
+async function discoverRolloutFiles(roots: readonly string[]): Promise<string[]> {
+  const perRoot = await Promise.all(
+    roots.map(async (root, rootIndex) => {
+      const files = await walkRolloutFiles(root)
+      return files.map((filePath) => ({
+        filePath,
+        rootIndex,
+        compressed: isCompressedRolloutPath(filePath) ? 1 : 0,
+      }))
+    })
+  )
+  return perRoot
+    .flat()
+    .sort((a, b) => {
+      if (a.compressed !== b.compressed) return a.compressed - b.compressed
+      if (a.rootIndex !== b.rootIndex) return a.rootIndex - b.rootIndex
+      return a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0
+    })
+    .map((item) => item.filePath)
+}
+
+export function inferSessionIdFromFilename(filePath: string): string {
+  const base = path
+    .basename(filePath)
+    .replace(/\.jsonl(?:\.zst)?$/i, '')
+    .replace(/\.zst$/i, '')
   const uuidMatch = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(base)
   return uuidMatch?.[1] ?? base
 }

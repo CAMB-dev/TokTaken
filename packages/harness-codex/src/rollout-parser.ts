@@ -1,4 +1,8 @@
-import { readFile } from 'node:fs/promises'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createReadStream } from 'node:fs'
+import type { Readable, Transform } from 'node:stream'
+import { StringDecoder } from 'node:string_decoder'
+import * as zlib from 'node:zlib'
 import { normalizeModelIdentifier, resolveProjectKey, toValidIsoTimestamp } from '@toktaken/harness-core'
 import type {
   RequestTokenUsageInput,
@@ -51,6 +55,33 @@ const APP_ORIGINATOR_PATTERNS = [
   'windsurf',
   'ide',
 ]
+
+/**
+ * Entry types whose `payload` is inspected during session/turn/token extraction.
+ * Non-telemetry entries (e.g. multi-megabyte `response_item` tool outputs) still preserve
+ * their physical 0-based line `index`, `type`, `timestamp`, and `ordinal` during streaming
+ * file reads so `activeTurn.lastLine` and `SessionCursor.lastStepIndex` stay identical
+ * without retaining large unused payloads in memory across 700+ archived sessions.
+ */
+const TELEMETRY_ENTRY_TYPES = new Set([
+  'session_meta',
+  'turn_context',
+  'event_msg',
+  'token_usage_record',
+])
+
+export interface ParseRolloutFileOptions {
+  /** Force the `zstd -dc` CLI fallback instead of `node:zlib` (primarily for testing). */
+  preferCliDecompress?: boolean
+}
+
+export function isCompressedRolloutPath(filePath: string): boolean {
+  return /\.zst$/i.test(filePath)
+}
+
+export function isRolloutFilePath(filePath: string): boolean {
+  return /\.jsonl(?:\.zst)?$/i.test(filePath)
+}
 
 export interface CodexRolloutLine {
   /** 0-based physical line index in the JSONL file (stable across appends). */
@@ -131,26 +162,189 @@ interface CodexTurnSegment {
 export function parseRolloutContent(raw: string): CodexRolloutLine[] {
   const out: CodexRolloutLine[] = []
   for (const [index, line] of raw.split('\n').entries()) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        out.push({ index, entry: parsed as CodexRolloutEntry })
-      }
-    } catch {
-      // Malformed or partially-written line: skip.
-    }
+    parseJsonlLineInto(line, index, false, out)
   }
   return out
 }
 
-export async function parseRolloutFile(filePath: string): Promise<CodexRolloutLine[]> {
+export async function parseRolloutFile(
+  filePath: string,
+  options?: ParseRolloutFileOptions
+): Promise<CodexRolloutLine[]> {
   try {
-    return parseRolloutContent(await readFile(filePath, 'utf8'))
+    if (!isCompressedRolloutPath(filePath)) {
+      const fileStream = createReadStream(filePath)
+      return await consumeJsonlReadable(fileStream, () => {
+        fileStream.destroy()
+      })
+    }
+
+    const createZstdDecompress = !options?.preferCliDecompress
+      ? getNodeZstdDecompressFactory()
+      : undefined
+
+    if (createZstdDecompress) {
+      const fileStream = createReadStream(filePath)
+      const zstdStream = createZstdDecompress()
+      fileStream.on('error', (err) => {
+        zstdStream.destroy(err)
+      })
+      fileStream.pipe(zstdStream)
+      return await consumeJsonlReadable(zstdStream, () => {
+        zstdStream.destroy()
+        fileStream.destroy()
+      })
+    }
+
+    let child: ChildProcess
+    try {
+      child = spawn('zstd', ['-dc', '--', filePath], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+    } catch {
+      return []
+    }
+
+    const stdout = child.stdout
+    if (!stdout) {
+      child.on('error', () => {})
+      killChildQuietly(child)
+      return []
+    }
+
+    child.on('error', (err) => {
+      stdout.destroy(err)
+    })
+
+    return await consumeJsonlReadable(stdout, () => {
+      stdout.destroy()
+      killChildQuietly(child)
+    })
   } catch {
     return []
   }
+}
+
+function getNodeZstdDecompressFactory(): (() => Transform) | undefined {
+  const candidate = (zlib as unknown as { createZstdDecompress?: unknown }).createZstdDecompress
+  if (typeof candidate !== 'function') return undefined
+  return () => (zlib as unknown as { createZstdDecompress: () => Transform }).createZstdDecompress()
+}
+
+function killChildQuietly(child: ChildProcess): void {
+  if (child.exitCode === null && !child.killed) {
+    try {
+      child.kill()
+    } catch {
+      // Ignore process teardown errors.
+    }
+  }
+}
+
+function parseJsonlLineInto(
+  rawLine: string,
+  index: number,
+  stripNonTelemetryPayload: boolean,
+  out: CodexRolloutLine[]
+): void {
+  const trimmed = rawLine.trim()
+  if (!trimmed) return
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>
+      if (
+        stripNonTelemetryPayload &&
+        typeof record.type === 'string' &&
+        !TELEMETRY_ENTRY_TYPES.has(record.type)
+      ) {
+        const lightEntry: CodexRolloutEntry = {
+          ...(typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {}),
+          ...(typeof record.ordinal === 'number' ? { ordinal: record.ordinal } : {}),
+          type: record.type,
+        }
+        out.push({ index, entry: lightEntry })
+      } else {
+        out.push({ index, entry: parsed as CodexRolloutEntry })
+      }
+    }
+  } catch {
+    // Malformed or partially-written line: skip.
+  }
+}
+
+function consumeJsonlReadable(
+  readable: Readable,
+  cleanup: () => void
+): Promise<CodexRolloutLine[]> {
+  return new Promise<CodexRolloutLine[]>((resolve) => {
+    const out: CodexRolloutLine[] = []
+    const decoder = new StringDecoder('utf8')
+    let remainder = ''
+    let lineIndex = 0
+    let settled = false
+
+    const feedText = (text: string): void => {
+      if (!text) return
+      let start = 0
+      let nl = text.indexOf('\n', start)
+      if (nl === -1) {
+        remainder += text
+        return
+      }
+
+      const firstLine = remainder ? remainder + text.slice(0, nl) : text.slice(0, nl)
+      remainder = ''
+      parseJsonlLineInto(firstLine, lineIndex++, true, out)
+      start = nl + 1
+
+      while ((nl = text.indexOf('\n', start)) !== -1) {
+        parseJsonlLineInto(text.slice(start, nl), lineIndex++, true, out)
+        start = nl + 1
+      }
+
+      if (start < text.length) {
+        remainder = text.slice(start)
+      }
+    }
+
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      try {
+        const tail = decoder.end()
+        if (tail) {
+          feedText(tail)
+        }
+        if (remainder) {
+          const trailing = remainder
+          remainder = ''
+          parseJsonlLineInto(trailing, lineIndex++, true, out)
+        }
+      } catch {
+        // Fail open and return lines parsed so far.
+      }
+      try {
+        cleanup()
+      } catch {
+        // Ignore stream cleanup errors.
+      }
+      resolve(out)
+    }
+
+    readable.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      try {
+        const decoded = typeof chunk === 'string' ? chunk : decoder.write(chunk)
+        feedText(decoded)
+      } catch {
+        finish()
+      }
+    })
+    readable.on('end', finish)
+    readable.on('error', finish)
+    readable.on('close', finish)
+  })
 }
 
 /**
