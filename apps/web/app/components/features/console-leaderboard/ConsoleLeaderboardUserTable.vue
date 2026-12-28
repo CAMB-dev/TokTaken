@@ -90,22 +90,11 @@ function isViewer(slug: string): boolean {
         </td>
 
         <td class="is-num">
-          <div class="flex items-center justify-end gap-3">
-            <div
-              class="hidden h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-(--md-sys-color-primary-container)/70 sm:block"
-              aria-hidden="true"
-            >
-              <div class="h-full rounded-full bg-primary" :style="{ width: barWidthPercent(row) }" />
-            </div>
-            <div class="ds-num flex items-baseline gap-1.5">
-              <span class="font-medium text-foreground">
-                {{ formatLeaderboardMetricValue(row, sortBy) }}
-              </span>
-              <span v-if="sortBy === 'tokens'" class="ds-micro text-muted-foreground">
-                {{ formatPercent(row.tokenShare) }}
-              </span>
-            </div>
-          </div>
+          <LeaderboardMetricCell
+            :bar-width="barWidthPercent(row)"
+            :value="formatLeaderboardMetricValue(row, sortBy)"
+            :share="sortBy === 'tokens' ? formatPercent(row.tokenShare) : null"
+          />
         </td>
 
         <td v-if="sortBy !== 'tokens'" class="is-num ds-num">{{ formatCompactTokens(row.totalTokens) }}</td>

@@ -88,25 +88,14 @@ function activeShareText(entry: OrganizationLeaderboardDimensionEntry): string |
         </td>
 
         <td class="is-num">
-          <div class="flex items-center justify-end gap-3">
-            <div
-              class="hidden h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-(--md-sys-color-primary-container)/70 sm:block"
-              aria-hidden="true"
-            >
-              <div class="h-full rounded-full bg-primary" :style="{ width: barWidthPercent(row) }" />
-            </div>
-            <div class="ds-num flex items-baseline gap-1.5">
-              <span
-                class="font-medium text-foreground"
-                :title="sortBy === 'cost' ? `${formatExactUsd(row.estimatedCostUsd)} USD` : undefined"
-              >
-                {{ formatOrgLeaderboardMetricValue(row, sortBy) }}
-              </span>
-              <span v-if="activeShareText(row)" class="ds-micro text-muted-foreground">
-                {{ activeShareText(row) }}
-              </span>
-            </div>
-          </div>
+          <LeaderboardMetricCell
+            :bar-width="barWidthPercent(row)"
+            :value="formatOrgLeaderboardMetricValue(row, sortBy)"
+            :value-title="
+              sortBy === 'cost' ? `${formatExactUsd(row.estimatedCostUsd)} USD` : undefined
+            "
+            :share="activeShareText(row)"
+          />
         </td>
 
         <td v-if="sortBy !== 'tokens'" class="is-num ds-num">
