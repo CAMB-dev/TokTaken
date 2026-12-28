@@ -19,6 +19,7 @@ import { tryOpenBrowser, type OpenBrowserFn } from './browser.js'
 import {
   collectHarnessStatuses,
   formatPluginVersionTransition,
+  getHarnessActivationHint,
   getOutdatedHarnessStatuses,
   renderOutdatedPluginsCallout,
 } from './plugin-updates.js'
@@ -389,6 +390,7 @@ export async function runHarnessConfigurationStep(
   let installedCount = 0
   let removedCount = 0
   let printedActionCount = 0
+  const activationHints: Array<{ displayName: string; hint: string }> = []
 
   for (const adapter of adapters) {
     const previousStatus = statusMap.get(adapter.id)
@@ -404,11 +406,15 @@ export async function runHarnessConfigurationStep(
       printedActionCount += 1
       const actionText =
         previousStatus?.installed && previousStatus.pluginUpdateAvailable
-          ? `[${result.harness}] 已更新插件 (${formatPluginVersionTransition(previousStatus, 'zh')})：${result.targetPath}`
-          : `[${result.harness}] 已配置：${result.targetPath}`
+          ? `[${result.harness}] 已更新插件 (${formatPluginVersionTransition(previousStatus, 'zh')})`
+          : `[${result.harness}] 已配置 (v${CLI_VERSION})`
       writeOut(`${ui.statusLine('success', actionText, 2)}\n`)
       for (const warning of result.warnings ?? []) {
         writeOut(`${ui.statusLine('warn', warning, 4)}\n`)
+      }
+      const hint = getHarnessActivationHint(adapter.id, 'zh')
+      if (hint) {
+        activationHints.push({ displayName: adapter.displayName, hint })
       }
     } else if (wasInstalled) {
       const result = await adapter.uninstall()
@@ -418,11 +424,18 @@ export async function runHarnessConfigurationStep(
         writeOut(
           `${ui.statusLine(
             'info',
-            `[${result.harness}] 已取消配置（移除插件）：${result.targetPath}`,
+            `[${result.harness}] 已取消配置（移除插件）`,
             2
           )}\n`
         )
       }
+    }
+  }
+
+  if (activationHints.length > 0) {
+    writeOut(`${ui.railLine()}\n`)
+    for (const item of activationHints) {
+      writeOut(`${ui.statusLine('info', `${ui.bold(item.displayName)}${ui.dim('：')}${item.hint}`, 2)}\n`)
     }
   }
 

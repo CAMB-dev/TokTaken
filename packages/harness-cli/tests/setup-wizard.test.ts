@@ -1145,8 +1145,8 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       assert.equal(exitCode, 0)
       assert.match(stdout, /⚠ 1个需更新/)
       assert.match(stdout, /检测到 1 个已安装的 Harness 插件与当前 CLI/)
-      assert.match(stdout, /\[antigravity-cli\] 已更新插件 \(v0\.1\.0 → v/)
-      assert.match(stdout, /已将 1 个 Harness 插件升级至 v/)
+      assert.match(stdout, /Antigravity CLI\s+antigravity-cli\s+v0\.1\.0 → v/)
+      assert.match(stdout, /已将 1 个 Harness 插件更新至 v/)
 
       // First root menu defaulted directly to `update-plugins`, second loop no longer shows it
       assert.equal(seenSelectOptions[0]?.defaultValue, 'update-plugins')

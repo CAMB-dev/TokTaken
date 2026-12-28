@@ -138,7 +138,7 @@ describe('toktaken CLI', () => {
         },
       })
       assert.equal(installCode, 0)
-      assert.match(installOut, /\[claude-code\] Installed/)
+      assert.match(installOut, /Claude Code\s+claude-code\s+v/)
 
       const sessionId = '22222222-3333-4444-5555-666666666666'
       const projectDir = path.join(tmpDir, '.claude', 'projects', '-tmp-cc-demo')
@@ -274,7 +274,7 @@ describe('toktaken CLI', () => {
         },
       })
       assert.equal(codexInstallCode, 0)
-      assert.match(codexInstallOut, /\[codex\] Installed/)
+      assert.match(codexInstallOut, /Codex \(CLI & App\)\s+codex\s+v/)
 
       // Install & uninstall pi and opencode
       for (const harnessId of ['pi', 'opencode']) {
@@ -290,7 +290,13 @@ describe('toktaken CLI', () => {
           },
         })
         assert.equal(installCode, 0)
-        assert.match(out, new RegExp(`\\[${harnessId}\\] Installed`))
+        assert.match(out, new RegExp(`\\b${harnessId}\\b\\s+v`))
+        assert.doesNotMatch(out, /Wrote (?:fail-open|auto-discovered)/)
+        if (harnessId === 'opencode') {
+          assert.match(out, /opencode reload/)
+        } else {
+          assert.match(out, /\/reload/)
+        }
 
         const uninstallCode = await runCli({
           argv: ['uninstall', harnessId],
@@ -1039,10 +1045,43 @@ describe('toktaken CLI', () => {
         },
       })
       assert.equal(updateCode, 0)
-      assert.match(updateOut, /\[antigravity-cli\] Updated \(v0\.1\.0 -> v/)
-      assert.match(updateOut, /\[claude-code\] Updated \(unknown -> v/)
-      assert.doesNotMatch(updateOut, /\[codex\]/)
-      assert.match(updateOut, /Updated 2 Harness plugin\(s\)/)
+      assert.match(updateOut, /Antigravity CLI\s+antigravity-cli\s+v0\.1\.0 -> v/)
+      assert.match(updateOut, /Claude Code\s+claude-code\s+unknown -> v/)
+      assert.doesNotMatch(updateOut, /\bcodex\b/)
+      assert.match(updateOut, /Updated 2 Harness Plugins/)
+
+      // Also verify `install all` is concise by default and only shows file paths with `--verbose`
+      let installAllOut = ''
+      const installAllCode = await runCli({
+        argv: ['install', 'all'],
+        registry,
+        paths,
+        env,
+        cliEntryPath: fakeCli,
+        stdout: (chunk) => {
+          installAllOut += chunk
+        },
+      })
+      assert.equal(installAllCode, 0)
+      assert.match(installAllOut, /Installed 5 Harnesses/)
+      assert.match(installAllOut, /opencode reload/)
+      assert.match(installAllOut, /\/reload/)
+      assert.doesNotMatch(installAllOut, /Wrote plugin manifest/)
+      assert.doesNotMatch(installAllOut, /Wrote fail-open hook runner/)
+
+      let installVerboseOut = ''
+      const installVerboseCode = await runCli({
+        argv: ['install', 'claude-code', '--verbose'],
+        registry,
+        paths,
+        env,
+        cliEntryPath: fakeCli,
+        stdout: (chunk) => {
+          installVerboseOut += chunk
+        },
+      })
+      assert.equal(installVerboseCode, 0)
+      assert.match(installVerboseOut, /Wrote fail-open hook runner/)
 
       // 5. Re-checking status --json and running `toktaken update` again shows everything up to date
       let afterJsonOut = ''
@@ -1071,7 +1110,7 @@ describe('toktaken CLI', () => {
         },
       })
       assert.equal(secondUpdateCode, 0)
-      assert.match(secondUpdateOut, /All 3 installed Harness plugin\(s\) are already up to date/)
+      assert.match(secondUpdateOut, /All 5 installed Harness plugin\(s\) are already up to date/)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

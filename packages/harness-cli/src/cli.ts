@@ -33,6 +33,7 @@ import {
 import { runInteractiveHub } from './hub.js'
 import {
   getOutdatedHarnessStatuses,
+  renderInstallSummaryCard,
   updateHarnessesToBundledVersion,
 } from './plugin-updates.js'
 import { createTerminalPromptAdapter, type PromptAdapter } from './prompts.js'
@@ -640,7 +641,9 @@ async function handleInstall(
 
   const adapters = target === 'all' ? registry.list() : [registry.require(target)]
   const targetDir = typeof parsed.flags.dir === 'string' ? parsed.flags.dir : undefined
+  const verbose = Boolean(parsed.flags.verbose)
 
+  const installedRows = []
   for (const adapter of adapters) {
     const result = await adapter.install({
       nodePath: process.execPath,
@@ -648,16 +651,18 @@ async function handleInstall(
       pluginVersion: CLI_VERSION,
       ...(targetDir ? { targetDir } : {}),
     })
-    writeOut(
-      `${ui.statusLine('success', `[${result.harness}] Installed v${CLI_VERSION} at ${result.targetPath}`)}\n`
-    )
-    for (const detail of result.details) {
-      writeOut(`${ui.railLine(`  • ${detail}`, 4)}\n`)
-    }
-    for (const warning of result.warnings ?? []) {
-      writeOut(`${ui.railLine(`  ${ui.yellow(`⚠ ${warning}`)}`, 4)}\n`)
-    }
+    installedRows.push({ adapter, result })
   }
+
+  writeOut(
+    renderInstallSummaryCard({
+      title: `TokTaken CLI v${CLI_VERSION} · Installed ${installedRows.length} Harness${installedRows.length === 1 ? '' : 'es'}`,
+      rows: installedRows,
+      ui,
+      locale: 'en',
+      verbose,
+    })
+  )
   return 0
 }
 
@@ -672,6 +677,7 @@ async function handleUpdate(
   const target = parsed.positionals[0]
   const targetDir = typeof parsed.flags.dir === 'string' ? parsed.flags.dir : undefined
   const force = Boolean(parsed.flags.force)
+  const verbose = Boolean(parsed.flags.verbose)
 
   const candidates = !target || target === 'all' ? registry.list() : [registry.require(target)]
   const pairs = await Promise.all(
@@ -689,7 +695,7 @@ async function handleUpdate(
     const installedPairs = pairs.filter((pair) => pair.previousStatus.installed)
     if (installedPairs.length === 0) {
       writeOut(
-        `${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken setup` or `toktaken install <harness>` first.')}\n`
+        `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · Update Harness Plugins`)}\n${ui.railLine()}\n${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken setup` or `toktaken install <harness>` first.')}\n${ui.railLine()}\n${ui.footer()}\n`
       )
       return 0
     }
@@ -703,7 +709,7 @@ async function handleUpdate(
       : installedPairs.filter((pair) => outdatedSet.has(pair.previousStatus.harness))
     if (toUpdate.length === 0) {
       writeOut(
-        `${ui.statusLine('success', `All ${installedPairs.length} installed Harness plugin(s) are already up to date (v${CLI_VERSION}).`)}\n`
+        `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · Update Harness Plugins`)}\n${ui.railLine()}\n${ui.statusLine('success', `All ${installedPairs.length} installed Harness plugin(s) are already up to date (v${CLI_VERSION}).`)}\n${ui.railLine()}\n${ui.footer()}\n`
       )
       return 0
     }
@@ -711,7 +717,7 @@ async function handleUpdate(
     const installedPairs = pairs.filter((pair) => pair.previousStatus.installed)
     if (installedPairs.length === 0) {
       writeOut(
-        `${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken install all` to install them.')}\n`
+        `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · Update Harness Plugins`)}\n${ui.railLine()}\n${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken install all` to install them.')}\n${ui.railLine()}\n${ui.footer()}\n`
       )
       return 0
     }
@@ -720,17 +726,15 @@ async function handleUpdate(
     toUpdate = pairs
   }
 
-  const updated = await updateHarnessesToBundledVersion({
+  await updateHarnessesToBundledVersion({
     targets: toUpdate,
     cliEntryPath,
     ...(targetDir ? { targetDir } : {}),
     writeOut,
     ui,
     locale: 'en',
+    verbose,
   })
-  writeOut(
-    `${ui.statusLine('success', `Updated ${updated.length} Harness plugin(s) to v${CLI_VERSION}.`)}\n`
-  )
   return 0
 }
 
@@ -752,15 +756,19 @@ async function handleUninstall(
   const adapters = target === 'all' ? registry.list() : [registry.require(target)]
   const targetDir = typeof parsed.flags.dir === 'string' ? parsed.flags.dir : undefined
 
+  writeOut(`\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · Uninstall Harness Plugins`)}\n${ui.railLine()}\n`)
+  let removedCount = 0
   for (const adapter of adapters) {
     const result = await adapter.uninstall(targetDir ? { targetDir } : undefined)
+    if (result.removed) removedCount += 1
     writeOut(
       `${ui.statusLine(
         result.removed ? 'success' : 'muted',
-        `[${result.harness}] ${result.removed ? 'Removed' : 'Not installed'}: ${result.targetPath}`
+        `${ui.bold(adapter.displayName.padEnd(18))}  ${ui.dim(result.harness.padEnd(16))}  ${result.removed ? ui.green('removed') : ui.dim('not installed')}`
       )}\n`
     )
   }
+  writeOut(`${ui.railLine()}\n${ui.footer(`Removed ${removedCount} harness(es)`)}\n`)
   return 0
 }
 
@@ -1139,8 +1147,8 @@ export function formatHelpText(
     ['setup [--api-url <url>]', 'Interactive device authorization, Harness setup & historical sync'],
     ['config [show|set|path]', 'Inspect or update API URL, device key, disabled, debug & timeout'],
     ['upstream <subcommand>', 'Manage reporting upstreams (list | add | set | enable | disable | remove)'],
-    ['install [harness|all]', 'Interactive setup when omitted, or install a specific harness'],
-    ['update [harness|all]', 'Update outdated installed Harness plugins to match CLI version'],
+    ['install [harness|all]', 'Interactive setup when omitted, or install a specific harness (--verbose)'],
+    ['update [harness|all]', 'Update outdated installed Harness plugins to match CLI version (--verbose)'],
     ['uninstall <harness|all>', 'Uninstall telemetry hook/plugin for a harness'],
     ['status [--json]', 'Check config, all upstreams reachability, spool queue & harnesses'],
     ['sync <harness|all> [opts]', 'Scan & report historical turns (--include-reported, --since 24h, --dry-run)'],

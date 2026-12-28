@@ -280,11 +280,8 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
                 writeOut,
                 ui,
                 locale: 'zh',
+                embedded: true,
               })
-              writeOut(`${ui.railLine()}\n`)
-              writeOut(
-                `${ui.statusLine('success', `更新完成：已将 ${updated.length} 个 Harness 插件升级至 v${CLI_VERSION}。`)}\n`
-              )
               rootNotice = {
                 tone: 'success',
                 text: `已将 ${updated.length} 个 Harness 插件更新至 v${CLI_VERSION}。`,

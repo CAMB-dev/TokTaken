@@ -4,12 +4,111 @@ import type {
   HarnessRegistry,
   HarnessStatusInfo,
 } from '@toktaken/harness-core'
-import { CLI_VERSION, type CliUi } from './ui.js'
+import { CLI_VERSION, displayWidth, padEndDisplay, type CliUi } from './ui.js'
 
 export interface HarnessUpdateEntry {
   adapter: HarnessAdapter
   previousStatus: HarnessStatusInfo
   result: HarnessInstallResult
+}
+
+export interface HarnessInstallSummaryRow {
+  adapter: HarnessAdapter
+  result: HarnessInstallResult
+  /** Optional status label shown next to the harness (e.g. "v0.2.0" or "v0.1.0 -> v0.2.0"). */
+  versionLabel?: string
+}
+
+const HARNESS_ACTIVATION_HINTS: Readonly<Record<string, { zh: string; en: string }>> = {
+  opencode: {
+    zh: '运行 `opencode reload`（或重启 OpenCode）使插件在当前会话生效',
+    en: 'Run `opencode reload` (or restart OpenCode) to activate in running sessions',
+  },
+  pi: {
+    zh: '在运行中的 Pi 会话里执行 `/reload` 即可立即加载',
+    en: 'Run `/reload` in active Pi sessions to load immediately',
+  },
+}
+
+export function getHarnessActivationHint(
+  harnessId: string,
+  locale: 'zh' | 'en' = 'zh'
+): string | undefined {
+  return HARNESS_ACTIVATION_HINTS[harnessId]?.[locale]
+}
+
+export function renderInstallSummaryCard(options: {
+  title: string
+  rows: readonly HarnessInstallSummaryRow[]
+  ui: CliUi
+  locale?: 'zh' | 'en'
+  verbose?: boolean
+  embedded?: boolean
+  footerHint?: string
+}): string {
+  const { title, rows, ui, locale = 'zh', verbose = false, embedded = false } = options
+  const lines: string[] = []
+
+  if (embedded) {
+    lines.push(ui.section(title))
+  } else {
+    lines.push('', ui.banner(title), ui.railLine())
+  }
+
+  const maxNameWidth = Math.max(
+    14,
+    ...rows.map((entry) => displayWidth(entry.adapter.displayName))
+  )
+
+  for (const entry of rows) {
+    const { adapter, result } = entry
+    const versionText = entry.versionLabel ?? `v${CLI_VERSION}`
+    const paddedName = padEndDisplay(adapter.displayName, maxNameWidth)
+    const idCol = ui.dim(adapter.id.padEnd(16))
+    const statusText = ui.green(versionText)
+    lines.push(ui.statusLine('success', `${ui.bold(paddedName)}  ${idCol}  ${statusText}`))
+
+    if (verbose) {
+      lines.push(ui.railLine(`    ${ui.dim('↳')} ${ui.dim(result.targetPath)}`, 6))
+      for (const detail of result.details) {
+        lines.push(ui.railLine(`    ${ui.dim('·')} ${ui.dim(detail)}`, 6))
+      }
+    }
+
+    for (const warning of result.warnings ?? []) {
+      lines.push(ui.statusLine('warn', ui.yellow(warning), 4))
+    }
+  }
+
+  const hints = rows
+    .map((entry) => {
+      const hint = getHarnessActivationHint(entry.adapter.id, locale)
+      return hint ? { displayName: entry.adapter.displayName, hint } : null
+    })
+    .filter((item): item is { displayName: string; hint: string } => item !== null)
+
+  if (hints.length > 0) {
+    lines.push(ui.railLine())
+    lines.push(ui.section(locale === 'zh' ? '生效提示' : 'Next Steps'))
+    const colon = locale === 'zh' ? '：' : ': '
+    for (const item of hints) {
+      lines.push(
+        ui.statusLine('info', `${ui.bold(item.displayName)}${ui.dim(colon)}${item.hint}`)
+      )
+    }
+  }
+
+  if (!embedded) {
+    lines.push(ui.railLine())
+    const footerHint =
+      options.footerHint ??
+      (locale === 'zh'
+        ? `共完成 ${rows.length} 个 Harness · 运行 \`toktaken status\` 查看详情`
+        : `${rows.length} harness(es) ready · run \`toktaken status\` to verify`)
+    lines.push(ui.footer(footerHint))
+  }
+
+  return `${lines.join('\n')}\n`
 }
 
 export async function collectHarnessStatuses(
@@ -96,8 +195,19 @@ export async function updateHarnessesToBundledVersion(options: {
   writeOut: (chunk: string) => void
   ui: CliUi
   locale?: 'zh' | 'en'
+  verbose?: boolean
+  embedded?: boolean
 }): Promise<HarnessUpdateEntry[]> {
-  const { targets, cliEntryPath, targetDir, writeOut, ui, locale = 'en' } = options
+  const {
+    targets,
+    cliEntryPath,
+    targetDir,
+    writeOut,
+    ui,
+    locale = 'en',
+    verbose = false,
+    embedded = false,
+  } = options
   const updated: HarnessUpdateEntry[] = []
 
   for (const { adapter, previousStatus } of targets) {
@@ -108,31 +218,29 @@ export async function updateHarnessesToBundledVersion(options: {
       ...(targetDir ? { targetDir } : {}),
     })
     updated.push({ adapter, previousStatus, result })
-
-    if (locale === 'zh') {
-      const transition = previousStatus.installed
-        ? formatPluginVersionTransition(previousStatus, 'zh')
-        : `v${CLI_VERSION}`
-      writeOut(
-        `${ui.statusLine(
-          'success',
-          `[${result.harness}] 已更新插件 (${transition})：${result.targetPath}`,
-          2
-        )}\n`
-      )
-    } else {
-      const verb = previousStatus.pluginUpdateAvailable
-        ? `Updated (${formatPluginVersionTransition(previousStatus, 'en')})`
-        : previousStatus.installed
-          ? `Refreshed (v${CLI_VERSION})`
-          : `Installed (v${CLI_VERSION})`
-      writeOut(`${ui.statusLine('success', `[${result.harness}] ${verb} at ${result.targetPath}`)}\n`)
-    }
-
-    for (const warning of result.warnings ?? []) {
-      writeOut(`${ui.statusLine('warn', warning, 4)}\n`)
-    }
   }
+
+  const title =
+    locale === 'zh'
+      ? `已更新 ${updated.length} 个 Harness 插件 (v${CLI_VERSION})`
+      : `TokTaken CLI v${CLI_VERSION} · Updated ${updated.length} Harness Plugin${updated.length === 1 ? '' : 's'}`
+
+  writeOut(
+    renderInstallSummaryCard({
+      title,
+      ui,
+      locale,
+      verbose,
+      embedded,
+      rows: updated.map(({ adapter, previousStatus, result }) => ({
+        adapter,
+        result,
+        versionLabel: previousStatus.pluginUpdateAvailable
+          ? formatPluginVersionTransition(previousStatus, locale)
+          : `v${CLI_VERSION}`,
+      })),
+    })
+  )
 
   return updated
 }
