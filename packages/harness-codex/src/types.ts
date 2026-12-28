@@ -3,7 +3,12 @@ export const CODEX_CLI_HARNESS_ID = 'codex-cli'
 export const CODEX_APP_HARNESS_ID = 'codex-app'
 export const CODEX_HARNESS_ALIASES = [CODEX_CLI_HARNESS_ID, CODEX_APP_HARNESS_ID] as const
 
-export const CODEX_HOOK_EVENTS = ['Stop', 'SubagentStop', 'SessionEnd'] as const
+export const CODEX_HOOK_EVENTS = [
+  'Stop',
+  'SubagentStop',
+  'SessionEnd',
+  'PostToolUse',
+] as const
 export type CodexHookEvent = (typeof CODEX_HOOK_EVENTS)[number]
 
 /** Filename of the TokTaken-managed runner script inside `<codexHome>/hooks/`. */

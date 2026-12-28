@@ -22,9 +22,9 @@ export const REQUEST_DIMENSION_SQL: Readonly<Record<TelemetryDimension, string>>
   harness: 'harness',
   harnessId: 'harness',
   deviceId: 'device_id::text',
-  reasoningEffort: "COALESCE(reasoning_effort, 'none')",
-  provider: "COALESCE(provider, 'unknown')",
-  projectKey: "COALESCE(project_key, 'unassigned')",
+  reasoningEffort: "COALESCE(NULLIF(BTRIM(reasoning_effort), ''), 'none')",
+  provider: "COALESCE(NULLIF(BTRIM(provider), ''), 'unknown')",
+  projectKey: "COALESCE(NULLIF(BTRIM(project_key), ''), 'unassigned')",
   status: 'status',
   granularity: "'request'",
 }
@@ -219,12 +219,17 @@ function appendRequestOnlyFilters(
   }
 
   appendInClause(clauses, bindings, `${prefix}request_type`, filters.requestTypes)
-  appendInClause(clauses, bindings, `${prefix}provider`, filters.providers)
+  appendInClause(
+    clauses,
+    bindings,
+    `COALESCE(NULLIF(BTRIM(${prefix}provider), ''), 'unknown')`,
+    filters.providers
+  )
   appendInClause(clauses, bindings, `${prefix}model`, filters.models)
   appendInClause(
     clauses,
     bindings,
-    `COALESCE(${prefix}reasoning_effort, 'none')`,
+    `COALESCE(NULLIF(BTRIM(${prefix}reasoning_effort), ''), 'none')`,
     filters.reasoningEfforts
   )
   appendInClause(clauses, bindings, `${prefix}status`, filters.statuses)

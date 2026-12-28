@@ -171,7 +171,15 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       assert.equal(await spool.count(), 2)
 
       let callCount = 0
-      const mockFetch: typeof fetch = async (_url, init) => {
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith('/api/v1/ingest/turns/batch')) {
+          return new Response(
+            JSON.stringify({ error: { code: 'E_NOT_FOUND', message: 'legacy server' } }),
+            { status: 404 }
+          )
+        }
         callCount += 1
         const body = JSON.parse(String(init?.body)) as TelemetryTurnIngestInput
         if (callCount === 1) {
@@ -312,12 +320,20 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       const logger = createReporterLogger({ logFile: paths.logFile })
 
       let stagingDown = true
-      const calls: Array<{ url: string; auth: string | null; turnId: string }> = []
+      const calls: Array<{ url: string; auth: string | null; turnIds: string[] }> = []
       const mockFetch: typeof fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const headers = new Headers(init?.headers)
-        const body = JSON.parse(String(init?.body)) as TelemetryTurnIngestInput
-        calls.push({ url, auth: headers.get('authorization'), turnId: body.turnId })
+        const parsedBody = JSON.parse(String(init?.body)) as
+          | TelemetryTurnIngestInput
+          | { turns: TelemetryTurnIngestInput[] }
+        const isBatch = 'turns' in parsedBody
+        const turnList = isBatch ? parsedBody.turns : [parsedBody]
+        calls.push({
+          url,
+          auth: headers.get('authorization'),
+          turnIds: turnList.map((t) => t.turnId),
+        })
 
         if (url.startsWith('https://staging.toktaken.test') && stagingDown) {
           return new Response(
@@ -326,13 +342,37 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
           )
         }
 
+        if (isBatch) {
+          const acceptedRequests = turnList.reduce((sum, t) => sum + t.requests.length, 0)
+          return new Response(
+            JSON.stringify({
+              data: {
+                totalTurns: turnList.length,
+                acceptedTurns: turnList.length,
+                duplicateTurns: 0,
+                acceptedRequests,
+                driver: 'postgres',
+                results: turnList.map((t) => ({
+                  turnId: t.turnId,
+                  sessionId: t.sessionId,
+                  deviceId: 'dev_1',
+                  acceptedRequests: t.requests.length,
+                  duplicate: false,
+                  driver: 'postgres',
+                })),
+              },
+            }),
+            { status: 201 }
+          )
+        }
+
         return new Response(
           JSON.stringify({
             data: {
-              turnId: body.turnId,
-              sessionId: body.sessionId,
+              turnId: parsedBody.turnId,
+              sessionId: parsedBody.sessionId,
               deviceId: 'dev_1',
-              acceptedRequests: body.requests.length,
+              acceptedRequests: parsedBody.requests.length,
               duplicate: false,
               driver: 'postgres',
             },
@@ -354,15 +394,15 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       ])
 
       const firstFlush = await reporter.flush()
-      assert.equal(firstFlush.sent, 2) // prod got BOTH turns despite staging outage!
-      assert.equal(firstFlush.deferred, 1) // staging tripped circuit breaker on turn 1
+      assert.equal(firstFlush.sent, 2) // prod got BOTH turns via batch despite staging outage!
+      assert.equal(firstFlush.deferred, 2) // staging deferred both turns in the failed batch
       assert.equal(firstFlush.remaining, 2) // 2 spool entries remain pending for staging
 
       const prodSummary1 = firstFlush.upstreams?.find((u) => u.name === 'default')
       const stagingSummary1 = firstFlush.upstreams?.find((u) => u.name === 'staging')
       assert.equal(prodSummary1?.sent, 2)
       assert.equal(prodSummary1?.remaining, 0)
-      assert.equal(stagingSummary1?.deferred, 1)
+      assert.equal(stagingSummary1?.deferred, 2)
       assert.equal(stagingSummary1?.remaining, 2)
 
       // Bring staging back online and flush again -> prod MUST NOT receive duplicates!
@@ -375,18 +415,14 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       const prodCalls = calls.filter((c) => c.url.startsWith('https://prod.toktaken.test'))
       const stagingCalls = calls.filter((c) => c.url.startsWith('https://staging.toktaken.test'))
       assert.deepEqual(
-        prodCalls.map((c) => ({ turnId: c.turnId, auth: c.auth })),
-        [
-          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_prod_key_123456' },
-          { turnId: 'multi:t:2', auth: 'Bearer tt_dev_prod_key_123456' },
-        ]
+        prodCalls.map((c) => ({ turnIds: c.turnIds, auth: c.auth })),
+        [{ turnIds: ['multi:t:1', 'multi:t:2'], auth: 'Bearer tt_dev_prod_key_123456' }]
       )
       assert.deepEqual(
-        stagingCalls.map((c) => ({ turnId: c.turnId, auth: c.auth })),
+        stagingCalls.map((c) => ({ turnIds: c.turnIds, auth: c.auth })),
         [
-          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_staging_key_987654' }, // failed attempt
-          { turnId: 'multi:t:1', auth: 'Bearer tt_dev_staging_key_987654' }, // recovered
-          { turnId: 'multi:t:2', auth: 'Bearer tt_dev_staging_key_987654' }, // recovered
+          { turnIds: ['multi:t:1', 'multi:t:2'], auth: 'Bearer tt_dev_staging_key_987654' }, // failed batch attempt
+          { turnIds: ['multi:t:1', 'multi:t:2'], auth: 'Bearer tt_dev_staging_key_987654' }, // recovered batch attempt
         ]
       )
 
@@ -427,6 +463,151 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
       const afterRemove = await loadReporterConfig({ paths, env: {} })
       assert.equal(afterRemove.upstreams.length, 1)
       assert.equal(afterRemove.upstreams[0]?.name, 'default')
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('flushes multi-turn spool chunks via /api/v1/ingest/turns/batch and isolates a single 422 bad turn via per-turn fallback', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-batch-flush-'))
+    try {
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+          TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+        },
+      })
+
+      await updateStoredConfig(
+        { apiUrl: 'http://127.0.0.1:3333', deviceKey: 'tt_dev_batch_key_123456' },
+        paths
+      )
+      const config = await loadReporterConfig({ paths, env: {} })
+      const spool = new DiskSpoolStore({
+        spoolDir: paths.spoolDir,
+        deadLetterDir: paths.deadLetterDir,
+      })
+      const logger = createReporterLogger({ logFile: paths.logFile })
+
+      // 1. Happy-path multi-turn batch flush (2 accepted + 1 duplicate in a single batch HTTP POST)
+      const recordedEndpoints: string[] = []
+      let poisonedTurnId: string | null = null
+
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        recordedEndpoints.push(url)
+
+        if (url.endsWith('/api/v1/ingest/turns/batch')) {
+          const body = JSON.parse(String(init?.body)) as { turns: TelemetryTurnIngestInput[] }
+          if (poisonedTurnId && body.turns.some((t) => t.turnId === poisonedTurnId)) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  code: 'E_INVALID_TELEMETRY_PAYLOAD',
+                  message: `Invalid turn ${poisonedTurnId}`,
+                },
+              }),
+              { status: 422 }
+            )
+          }
+
+          const results = body.turns.map((t) => {
+            const duplicate = t.turnId.endsWith(':dup')
+            return {
+              turnId: t.turnId,
+              sessionId: t.sessionId,
+              deviceId: 'dev_batch',
+              acceptedRequests: duplicate ? 0 : t.requests.length,
+              duplicate,
+              driver: 'postgres',
+            }
+          })
+          return new Response(
+            JSON.stringify({
+              data: {
+                totalTurns: body.turns.length,
+                acceptedTurns: results.filter((r) => !r.duplicate).length,
+                duplicateTurns: results.filter((r) => r.duplicate).length,
+                acceptedRequests: results.reduce((s, r) => s + r.acceptedRequests, 0),
+                driver: 'postgres',
+                results,
+              },
+            }),
+            { status: 201 }
+          )
+        }
+
+        const single = JSON.parse(String(init?.body)) as TelemetryTurnIngestInput
+        if (poisonedTurnId && single.turnId === poisonedTurnId) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'E_INVALID_TELEMETRY_PAYLOAD',
+                message: `Invalid turn ${poisonedTurnId}`,
+              },
+            }),
+            { status: 422 }
+          )
+        }
+
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: single.turnId,
+              sessionId: single.sessionId,
+              deviceId: 'dev_batch',
+              acceptedRequests: single.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      const reporter = new TelemetryReporter({
+        config,
+        spool,
+        logger,
+        fetchImpl: mockFetch,
+      })
+
+      await reporter.enqueueTurns([
+        sampleTurn({ turnId: 'batch:ok:1' }),
+        sampleTurn({ turnId: 'batch:ok:2' }),
+        sampleTurn({ turnId: 'batch:3:dup' }),
+      ])
+
+      const batchSummary = await reporter.flush()
+      assert.equal(batchSummary.sent, 2)
+      assert.equal(batchSummary.duplicates, 1)
+      assert.equal(batchSummary.dropped, 0)
+      assert.equal(batchSummary.remaining, 0)
+      assert.deepEqual(recordedEndpoints, ['http://127.0.0.1:3333/api/v1/ingest/turns/batch'])
+
+      // 2. 422 single-bad-turn isolation: 1 poisoned turn in a batch of 3 falls back to per-turn
+      // so the 2 valid turns succeed and only the 1 poisoned turn is moved to dead-letter.
+      recordedEndpoints.length = 0
+      poisonedTurnId = 'batch:bad:2'
+
+      await reporter.enqueueTurns([
+        sampleTurn({ turnId: 'batch:good:1' }),
+        sampleTurn({ turnId: 'batch:bad:2' }),
+        sampleTurn({ turnId: 'batch:good:3' }),
+      ])
+
+      const isolatedSummary = await reporter.flush()
+      assert.equal(isolatedSummary.sent, 2)
+      assert.equal(isolatedSummary.dropped, 1)
+      assert.equal(isolatedSummary.deferred, 0)
+      assert.equal(isolatedSummary.remaining, 0)
+      assert.deepEqual(recordedEndpoints, [
+        'http://127.0.0.1:3333/api/v1/ingest/turns/batch',
+        'http://127.0.0.1:3333/api/v1/ingest/turns',
+        'http://127.0.0.1:3333/api/v1/ingest/turns',
+        'http://127.0.0.1:3333/api/v1/ingest/turns',
+      ])
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

@@ -12,6 +12,7 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestInput,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
@@ -37,8 +38,10 @@ import type DeviceRepository from '#repositories/device_repository'
 import type OrganizationRepository from '#repositories/organization_repository'
 import DeviceAuthService from '#services/device_auth_service'
 import DeviceService from '#services/device_service'
+import ModelPricingService from '#services/model_pricing_service'
 import TelemetryIngestService from '#services/telemetry_ingest_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import MemoryRealtimeTelemetryStore from '#telemetry/realtime/memory_realtime_store'
 
 class InMemoryDeviceRepository {
   readonly records = new Map<string, Device>()
@@ -167,6 +170,26 @@ class RecordingTelemetryStore extends TelemetryStoreContract {
     }
   }
 
+  async ingestTurnBatch(
+    records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    const results: TelemetryTurnIngestResponse[] = []
+    let acceptedRequests = 0
+    for (const record of records) {
+      const res = await this.ingestTurn(record)
+      results.push(res)
+      acceptedRequests += res.acceptedRequests
+    }
+    return {
+      totalTurns: records.length,
+      acceptedTurns: records.length,
+      duplicateTurns: 0,
+      acceptedRequests,
+      driver: this.driverName,
+      results,
+    }
+  }
+
   async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
     return []
   }
@@ -257,11 +280,17 @@ test.group('DeviceService', () => {
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
     const telemetryStore = new RecordingTelemetryStore()
+    const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
+    const realtimeStore = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+      sweepIntervalMs: 0,
+    })
     const service = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
       keyGen,
-      telemetryStore
+      telemetryStore,
+      authService,
+      realtimeStore
     )
 
     const created = await service.createDevice(10, {
@@ -323,11 +352,17 @@ test.group('DeviceService', () => {
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
     const telemetryStore = new RecordingTelemetryStore()
+    const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
+    const realtimeStore = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+      sweepIntervalMs: 0,
+    })
     const service = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
       keyGen,
-      telemetryStore
+      telemetryStore,
+      authService,
+      realtimeStore
     )
 
     orgRepo.addMembership(77, 1, 'owner')
@@ -386,13 +421,18 @@ test.group('DeviceAuthService & TelemetryIngestService', () => {
     const orgRepo = new InMemoryOrganizationRepository()
     const keyGen = new DeviceKeyGenerator()
     const telemetryStore = new RecordingTelemetryStore()
+    const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
+    const realtimeStore = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+      sweepIntervalMs: 0,
+    })
     const deviceService = new DeviceService(
       deviceRepo as unknown as DeviceRepository,
       orgRepo as unknown as OrganizationRepository,
       keyGen,
-      telemetryStore
+      telemetryStore,
+      authService,
+      realtimeStore
     )
-    const authService = new DeviceAuthService(deviceRepo as unknown as DeviceRepository, keyGen)
 
     orgRepo.addMembership(42, 9, 'admin')
 
@@ -458,7 +498,9 @@ test.group('DeviceAuthService & TelemetryIngestService', () => {
     assert,
   }) => {
     const store = new RecordingTelemetryStore()
-    const ingestService = new TelemetryIngestService(store)
+    const pricing = new ModelPricingService()
+    const realtimeStore = new MemoryRealtimeTelemetryStore(pricing, { sweepIntervalMs: 0 })
+    const ingestService = new TelemetryIngestService(store, pricing, realtimeStore)
 
     const deviceContext: AuthenticatedDeviceContext = {
       deviceId: '550e8400-e29b-41d4-a716-446655440000',

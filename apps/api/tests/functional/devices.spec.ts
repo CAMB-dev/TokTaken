@@ -13,6 +13,7 @@ import Organization from '#models/organization'
 import OrganizationMember from '#models/organization_member'
 import User from '#models/user'
 import OrganizationService from '#services/organization_service'
+import { cleanupTelemetryForTest } from '#tests/helpers/telemetry_test_cleanup'
 
 function unwrapData<T>(body: unknown): T {
   return (body as { data: T }).data
@@ -67,9 +68,11 @@ test.group('Devices CRUD & Key Lifecycle API (PostgreSQL functional)', (group) =
   })
 
   group.teardown(async () => {
+    await cleanupTelemetryForTest({
+      deviceIds: createdDeviceIds,
+      userIds: [owner?.id, member?.id, outsider?.id],
+    })
     if (createdDeviceIds.length > 0) {
-      await db.from('telemetry_requests').whereIn('device_id', createdDeviceIds).delete()
-      await db.from('telemetry_turns').whereIn('device_id', createdDeviceIds).delete()
       await db.from('devices').whereIn('id', createdDeviceIds).delete()
     }
     if (orgId) {

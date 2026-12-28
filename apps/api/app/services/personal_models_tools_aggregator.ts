@@ -143,7 +143,18 @@ export function buildPersonalModelsToolsAnalytics(
     modelPricingService,
   } = input
 
-  const totalCostSummary = modelPricingService.estimateBreakdownCost(modelBreakdowns)
+  const hasMaterializedSummaryCost =
+    typeof rawSummary.cacheSavingsUsd === 'number' ||
+    rawSummary.totalCostUsd > 0 ||
+    (modelBreakdowns.length > 0 &&
+      modelBreakdowns.every((row) => typeof row.totalCostUsd === 'number'))
+
+  const totalCostSummary = hasMaterializedSummaryCost
+    ? {
+        estimatedCostUsd: Math.max(0, rawSummary.totalCostUsd),
+        cacheSavingsUsd: Math.max(0, rawSummary.cacheSavingsUsd ?? 0),
+      }
+    : modelPricingService.estimateBreakdownCost(modelBreakdowns)
   const totalTokensDenom = Math.max(
     rawSummary.totalTokens,
     modelBreakdowns.reduce((acc, row) => acc + Math.max(0, row.totalTokens), 0)
@@ -211,13 +222,19 @@ export function buildPersonalModelsToolsAnalytics(
   const models: PersonalModelEfficiencyItem[] = modelBreakdowns
     .filter((row) => Boolean(row.key) && (row.totalTokens > 0 || row.requestCount > 0))
     .map((row) => {
-      const cost = modelPricingService.estimateUsageCost(row.key, {
-        inputTokens: row.inputTokens,
-        outputTokens: row.outputTokens,
-        cacheReadTokens: row.cacheReadTokens,
-        cacheWriteTokens: row.cacheWriteTokens,
-        cacheWriteByTtl: row.cacheWriteByTtl,
-      })
+      const cost =
+        typeof row.totalCostUsd === 'number'
+          ? {
+              estimatedCostUsd: Math.max(0, row.totalCostUsd),
+              cacheSavingsUsd: Math.max(0, row.cacheSavingsUsd ?? 0),
+            }
+          : modelPricingService.estimateUsageCost(row.key, {
+              inputTokens: row.inputTokens,
+              outputTokens: row.outputTokens,
+              cacheReadTokens: row.cacheReadTokens,
+              cacheWriteTokens: row.cacheWriteTokens,
+              cacheWriteByTtl: row.cacheWriteByTtl,
+            })
       const { outputTokens, reasoningTokens, normalOutputTokens } = splitOutputTokens(
         row.outputTokens,
         row.reasoningTokens
@@ -265,9 +282,14 @@ export function buildPersonalModelsToolsAnalytics(
     .map((row) => {
       const usages = harnessModelUsages.get(row.key) ?? []
       const cost =
-        usages.length > 0
-          ? modelPricingService.estimateUsagesCost(usages)
-          : { estimatedCostUsd: 0, cacheSavingsUsd: 0 }
+        typeof row.totalCostUsd === 'number'
+          ? {
+              estimatedCostUsd: Math.max(0, row.totalCostUsd),
+              cacheSavingsUsd: Math.max(0, row.cacheSavingsUsd ?? 0),
+            }
+          : usages.length > 0
+            ? modelPricingService.estimateUsagesCost(usages)
+            : { estimatedCostUsd: 0, cacheSavingsUsd: 0 }
       const { outputTokens, reasoningTokens, normalOutputTokens } = splitOutputTokens(
         row.outputTokens,
         row.reasoningTokens
@@ -320,13 +342,19 @@ export function buildPersonalModelsToolsAnalytics(
     .map((pair) => {
       const harness = pair.key
       const model = pair.secondaryKey!
-      const cost = modelPricingService.estimateUsageCost(model, {
-        inputTokens: pair.inputTokens,
-        outputTokens: pair.outputTokens,
-        cacheReadTokens: pair.cacheReadTokens,
-        cacheWriteTokens: pair.cacheWriteTokens,
-        cacheWriteByTtl: pair.cacheWriteByTtl,
-      })
+      const cost =
+        typeof pair.totalCostUsd === 'number'
+          ? {
+              estimatedCostUsd: Math.max(0, pair.totalCostUsd),
+              cacheSavingsUsd: Math.max(0, pair.cacheSavingsUsd ?? 0),
+            }
+          : modelPricingService.estimateUsageCost(model, {
+              inputTokens: pair.inputTokens,
+              outputTokens: pair.outputTokens,
+              cacheReadTokens: pair.cacheReadTokens,
+              cacheWriteTokens: pair.cacheWriteTokens,
+              cacheWriteByTtl: pair.cacheWriteByTtl,
+            })
       const { outputTokens, reasoningTokens, normalOutputTokens } = splitOutputTokens(
         pair.outputTokens,
         pair.reasoningTokens
@@ -370,9 +398,14 @@ export function buildPersonalModelsToolsAnalytics(
     .map((row) => {
       const usages = effortModelUsages.get(row.key) ?? []
       const cost =
-        usages.length > 0
-          ? modelPricingService.estimateUsagesCost(usages)
-          : { estimatedCostUsd: 0, cacheSavingsUsd: 0 }
+        typeof row.totalCostUsd === 'number'
+          ? {
+              estimatedCostUsd: Math.max(0, row.totalCostUsd),
+              cacheSavingsUsd: Math.max(0, row.cacheSavingsUsd ?? 0),
+            }
+          : usages.length > 0
+            ? modelPricingService.estimateUsagesCost(usages)
+            : { estimatedCostUsd: 0, cacheSavingsUsd: 0 }
       const { outputTokens, reasoningTokens } = splitOutputTokens(
         row.outputTokens,
         row.reasoningTokens

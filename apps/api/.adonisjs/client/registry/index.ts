@@ -296,11 +296,23 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"organizations"],[1,"id"]],
     types: placeholder as Registry['analytics.organization']['types'],
   },
+  'ingest.realtime.store': {
+    methods: ["POST"],
+    pattern: '/api/v1/ingest/realtime',
+    tokens: [[0,"api"],[0,"v1"],[0,"ingest"],[0,"realtime"]],
+    types: placeholder as Registry['ingest.realtime.store']['types'],
+  },
   'ingest.turns.store': {
     methods: ["POST"],
     pattern: '/api/v1/ingest/turns',
     tokens: [[0,"api"],[0,"v1"],[0,"ingest"],[0,"turns"]],
     types: placeholder as Registry['ingest.turns.store']['types'],
+  },
+  'ingest.turns.storeBatch': {
+    methods: ["POST"],
+    pattern: '/api/v1/ingest/turns/batch',
+    tokens: [[0,"api"],[0,"v1"],[0,"ingest"],[0,"turns"],[0,"batch"]],
+    types: placeholder as Registry['ingest.turns.storeBatch']['types'],
   },
 } as const satisfies Record<string, AdonisEndpoint>
 

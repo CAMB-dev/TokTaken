@@ -171,6 +171,286 @@ export class OrganizationSchema extends BaseModel {
   declare updatedAt: DateTime | null
 }
 
+export class TelemetryDirtyBucketSchema extends BaseModel {
+  static $columns = ['bucketStart', 'firstDirtyAt', 'lastDirtyAt', 'ownerUserId', 'revision'] as const
+  $columns = TelemetryDirtyBucketSchema.$columns
+  @column.dateTime()
+  declare bucketStart: DateTime
+  @column.dateTime()
+  declare firstDirtyAt: DateTime
+  @column.dateTime()
+  declare lastDirtyAt: DateTime
+  @column({ isPrimary: true })
+  declare ownerUserId: number
+  @column()
+  declare revision: bigint | number
+}
+
+export class TelemetryRequestRollup1DSchema extends BaseModel {
+  static $columns = ['bucketStart', 'cacheReadTokens', 'cacheSavingsNanoUsd', 'cacheWriteTokens', 'costNanoUsd', 'deviceId', 'errorCount', 'harness', 'inputTokens', 'model', 'outputTokens', 'ownerUserId', 'providerNorm', 'reasoningEffortNorm', 'reasoningTokens', 'requestCount', 'requestType', 'speedDurationSumMs', 'speedOutputTokensSum', 'status', 'totalTokens', 'turnCount', 'validDurationCount', 'validDurationSumMs', 'validTtftCount', 'validTtftSumMs'] as const
+  $columns = TelemetryRequestRollup1DSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column()
+  declare cacheReadTokens: bigint | number
+  @column()
+  declare cacheSavingsNanoUsd: bigint | number
+  @column()
+  declare cacheWriteTokens: bigint | number
+  @column()
+  declare costNanoUsd: bigint | number
+  @column()
+  declare deviceId: string
+  @column()
+  declare errorCount: bigint | number
+  @column()
+  declare harness: string
+  @column()
+  declare inputTokens: bigint | number
+  @column()
+  declare model: string
+  @column()
+  declare outputTokens: bigint | number
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare providerNorm: string
+  @column()
+  declare reasoningEffortNorm: string
+  @column()
+  declare reasoningTokens: bigint | number
+  @column()
+  declare requestCount: bigint | number
+  @column()
+  declare requestType: string
+  @column()
+  declare speedDurationSumMs: bigint | number
+  @column()
+  declare speedOutputTokensSum: bigint | number
+  @column()
+  declare status: string
+  @column()
+  declare totalTokens: bigint | number
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validDurationCount: bigint | number
+  @column()
+  declare validDurationSumMs: bigint | number
+  @column()
+  declare validTtftCount: bigint | number
+  @column()
+  declare validTtftSumMs: bigint | number
+}
+
+export class TelemetryRequestRollup1HSchema extends BaseModel {
+  static $columns = ['bucketStart', 'cacheReadTokens', 'cacheSavingsNanoUsd', 'cacheWriteTokens', 'costNanoUsd', 'deviceId', 'errorCount', 'harness', 'inputTokens', 'model', 'outputTokens', 'ownerUserId', 'providerNorm', 'reasoningEffortNorm', 'reasoningTokens', 'requestCount', 'requestType', 'speedDurationSumMs', 'speedOutputTokensSum', 'status', 'totalTokens', 'turnCount', 'validDurationCount', 'validDurationSumMs', 'validTtftCount', 'validTtftSumMs'] as const
+  $columns = TelemetryRequestRollup1HSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column()
+  declare cacheReadTokens: bigint | number
+  @column()
+  declare cacheSavingsNanoUsd: bigint | number
+  @column()
+  declare cacheWriteTokens: bigint | number
+  @column()
+  declare costNanoUsd: bigint | number
+  @column()
+  declare deviceId: string
+  @column()
+  declare errorCount: bigint | number
+  @column()
+  declare harness: string
+  @column()
+  declare inputTokens: bigint | number
+  @column()
+  declare model: string
+  @column()
+  declare outputTokens: bigint | number
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare providerNorm: string
+  @column()
+  declare reasoningEffortNorm: string
+  @column()
+  declare reasoningTokens: bigint | number
+  @column()
+  declare requestCount: bigint | number
+  @column()
+  declare requestType: string
+  @column()
+  declare speedDurationSumMs: bigint | number
+  @column()
+  declare speedOutputTokensSum: bigint | number
+  @column()
+  declare status: string
+  @column()
+  declare totalTokens: bigint | number
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validDurationCount: bigint | number
+  @column()
+  declare validDurationSumMs: bigint | number
+  @column()
+  declare validTtftCount: bigint | number
+  @column()
+  declare validTtftSumMs: bigint | number
+}
+
+export class TelemetryTurnModelRollup1DSchema extends BaseModel {
+  static $columns = ['bucketStart', 'capped30MTurnDurationSumMs', 'dimKey', 'dimKind', 'harness', 'ownerUserId', 'rawTurnDurationSumMs', 'secondaryKey', 'turnCount', 'validTurnDurationCount'] as const
+  $columns = TelemetryTurnModelRollup1DSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column({ columnName: 'capped_30m_turn_duration_sum_ms' })
+  declare capped30MTurnDurationSumMs: bigint | number
+  @column()
+  declare dimKey: string
+  @column()
+  declare dimKind: string
+  @column()
+  declare harness: string
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare rawTurnDurationSumMs: bigint | number
+  @column()
+  declare secondaryKey: string
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validTurnDurationCount: bigint | number
+}
+
+export class TelemetryTurnModelRollup1HSchema extends BaseModel {
+  static $columns = ['bucketStart', 'capped30MTurnDurationSumMs', 'dimKey', 'dimKind', 'harness', 'ownerUserId', 'rawTurnDurationSumMs', 'secondaryKey', 'turnCount', 'validTurnDurationCount'] as const
+  $columns = TelemetryTurnModelRollup1HSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column({ columnName: 'capped_30m_turn_duration_sum_ms' })
+  declare capped30MTurnDurationSumMs: bigint | number
+  @column()
+  declare dimKey: string
+  @column()
+  declare dimKind: string
+  @column()
+  declare harness: string
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare rawTurnDurationSumMs: bigint | number
+  @column()
+  declare secondaryKey: string
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validTurnDurationCount: bigint | number
+}
+
+export class TelemetryTurnRollup1DSchema extends BaseModel {
+  static $columns = ['bucketStart', 'cacheReadTokens', 'cacheSavingsNanoUsd', 'cacheWriteTokens', 'capped30MTurnDurationSumMs', 'costNanoUsd', 'deviceId', 'errorRequestCount', 'harness', 'inputTokens', 'outputTokens', 'ownerUserId', 'projectKeyNorm', 'rawTurnDurationSumMs', 'reasoningTokens', 'requestCount', 'status', 'totalTokens', 'turnCount', 'validTurnDurationCount'] as const
+  $columns = TelemetryTurnRollup1DSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column()
+  declare cacheReadTokens: bigint | number
+  @column()
+  declare cacheSavingsNanoUsd: bigint | number
+  @column()
+  declare cacheWriteTokens: bigint | number
+  @column({ columnName: 'capped_30m_turn_duration_sum_ms' })
+  declare capped30MTurnDurationSumMs: bigint | number
+  @column()
+  declare costNanoUsd: bigint | number
+  @column()
+  declare deviceId: string
+  @column()
+  declare errorRequestCount: bigint | number
+  @column()
+  declare harness: string
+  @column()
+  declare inputTokens: bigint | number
+  @column()
+  declare outputTokens: bigint | number
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare projectKeyNorm: string
+  @column()
+  declare rawTurnDurationSumMs: bigint | number
+  @column()
+  declare reasoningTokens: bigint | number
+  @column()
+  declare requestCount: bigint | number
+  @column()
+  declare status: string
+  @column()
+  declare totalTokens: bigint | number
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validTurnDurationCount: bigint | number
+}
+
+export class TelemetryTurnRollup1HSchema extends BaseModel {
+  static $columns = ['bucketStart', 'cacheReadTokens', 'cacheSavingsNanoUsd', 'cacheWriteTokens', 'capped30MTurnDurationSumMs', 'costNanoUsd', 'deviceId', 'errorRequestCount', 'harness', 'inputTokens', 'outputTokens', 'ownerUserId', 'projectKeyNorm', 'rawTurnDurationSumMs', 'reasoningTokens', 'requestCount', 'status', 'totalTokens', 'turnCount', 'validTurnDurationCount'] as const
+  $columns = TelemetryTurnRollup1HSchema.$columns
+  @column({ isPrimary: true })
+  declare bucketStart: DateTime
+  @column()
+  declare cacheReadTokens: bigint | number
+  @column()
+  declare cacheSavingsNanoUsd: bigint | number
+  @column()
+  declare cacheWriteTokens: bigint | number
+  @column({ columnName: 'capped_30m_turn_duration_sum_ms' })
+  declare capped30MTurnDurationSumMs: bigint | number
+  @column()
+  declare costNanoUsd: bigint | number
+  @column()
+  declare deviceId: string
+  @column()
+  declare errorRequestCount: bigint | number
+  @column()
+  declare harness: string
+  @column()
+  declare inputTokens: bigint | number
+  @column()
+  declare outputTokens: bigint | number
+  @column()
+  declare ownerUserId: number
+  @column()
+  declare projectKeyNorm: string
+  @column()
+  declare rawTurnDurationSumMs: bigint | number
+  @column()
+  declare reasoningTokens: bigint | number
+  @column()
+  declare requestCount: bigint | number
+  @column()
+  declare status: string
+  @column()
+  declare totalTokens: bigint | number
+  @column()
+  declare turnCount: bigint | number
+  @column()
+  declare validTurnDurationCount: bigint | number
+}
+
+export class TelemetryUserWatermarkSchema extends BaseModel {
+  static $columns = ['ownerUserId', 'rollupRevision', 'updatedAt'] as const
+  $columns = TelemetryUserWatermarkSchema.$columns
+  @column({ isPrimary: true })
+  declare ownerUserId: number
+  @column()
+  declare rollupRevision: bigint | number
+  @column.dateTime({ autoCreate: true, autoUpdate: true })
+  declare updatedAt: DateTime
+}
+
 export class UserIdentitySchema extends BaseModel {
   static $columns = ['avatarUrl', 'createdAt', 'displayName', 'email', 'id', 'lastLoginAt', 'phoneNumber', 'provider', 'providerAccountId', 'rawProfile', 'updatedAt', 'userId'] as const
   $columns = UserIdentitySchema.$columns

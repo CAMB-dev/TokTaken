@@ -1,5 +1,16 @@
 import type { AnalyticsScopeType } from '../scope/scope.js'
 
+export const NANO_USD_PER_USD = 1_000_000_000
+
+/**
+ * Converts integer Nano-USD (`1 USD = 1_000_000_000` nano-USD) to 4-decimal USD.
+ */
+export function nanoUsdToUsd(nanoUsd: number): number {
+  return !Number.isFinite(nanoUsd) || nanoUsd <= 0
+    ? 0
+    : Math.round((nanoUsd / NANO_USD_PER_USD) * 10_000) / 10_000
+}
+
 export interface CacheWriteTier {
   /** Positive integer TTL in seconds (e.g. 300 for 5m, 3600 for 1h) */
   ttlSeconds: number
@@ -125,6 +136,8 @@ export interface TelemetryRequestRecord {
   ttftMs: number | null
   durationMs: number
   usage: NormalizedTokenUsage
+  costNanoUsd: number
+  cacheSavingsNanoUsd: number
   tags: Record<string, string> | null
 }
 
@@ -153,6 +166,8 @@ export interface TelemetryTurnRecord {
   requestCount: number
   errorRequestCount: number
   usage: NormalizedTokenUsage
+  costNanoUsd: number
+  cacheSavingsNanoUsd: number
   tags: Record<string, string> | null
 }
 
@@ -168,4 +183,17 @@ export interface TelemetryTurnIngestResponse {
   acceptedRequests: number
   duplicate: boolean
   driver: string
+}
+
+export interface TelemetryTurnBatchIngestInput {
+  turns: TelemetryTurnIngestInput[]
+}
+
+export interface TelemetryTurnBatchIngestResponse {
+  totalTurns: number
+  acceptedTurns: number
+  duplicateTurns: number
+  acceptedRequests: number
+  driver: string
+  results: TelemetryTurnIngestResponse[]
 }

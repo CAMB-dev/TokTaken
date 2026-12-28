@@ -5,7 +5,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
-import { FileCursorStore, type ReporterLogger, type ResolvedReporterConfig } from '@toktaken/harness-core'
+import { pathToFileURL } from 'node:url'
+import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
+import {
+  FileCursorStore,
+  RelayServer,
+  resolveReporterPaths,
+  updateStoredConfig,
+  type ReporterLogger,
+  type ResolvedReporterConfig,
+} from '@toktaken/harness-core'
 import {
   createOpenCodeAdapter,
   extractTurnsFromOpenCodeSession,
@@ -281,6 +290,154 @@ describe('@toktaken/harness-opencode', () => {
       const afterUninstall = JSON.parse(await readFile(configPath, 'utf8')) as { plugins: string[] }
       assert.deepEqual(afterUninstall.plugins, ['custom-user-plugin'])
     } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('streams coalesced message.updated pulses over node:net with outputTokens = output + reasoning and zero SQLite reads', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-opencode-rt-'))
+    const prevStateDir = process.env.TOKTAKEN_STATE_DIR
+    const prevCoalesce = process.env.TOKTAKEN_PLUGIN_COALESCE_MS
+    let relay: RelayServer | null = null
+
+    try {
+      const stateDir = path.join(tmpDir, 'state')
+      const configDir = path.join(tmpDir, 'tt-config')
+      process.env.TOKTAKEN_STATE_DIR = stateDir
+      process.env.TOKTAKEN_PLUGIN_COALESCE_MS = '30'
+
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: configDir,
+          TOKTAKEN_STATE_DIR: stateDir,
+        },
+      })
+      await updateStoredConfig(
+        { apiUrl: 'http://127.0.0.1:9', deviceKey: 'tt_dev_oc_rt_key' },
+        paths
+      )
+
+      const receivedBatches: TelemetryRealtimeIngestInput[] = []
+      relay = new RelayServer({
+        paths,
+        env: {
+          TOKTAKEN_CONFIG_DIR: configDir,
+          TOKTAKEN_STATE_DIR: stateDir,
+        },
+        coalesceMs: 30,
+        fetchImpl: async (_url, init) => {
+          receivedBatches.push(JSON.parse(String(init?.body)) as TelemetryRealtimeIngestInput)
+          return new Response(null, { status: 204 })
+        },
+      })
+      await relay.start()
+
+      // Install OpenCode plugin WITHOUT any SQLite DB or CLI binary on disk.
+      const ocConfigDir = path.join(tmpDir, '.config', 'opencode')
+      const ocDataDir = path.join(tmpDir, '.local', 'share', 'opencode')
+      const adapter = createOpenCodeAdapter({
+        configDir: ocConfigDir,
+        dataDir: ocDataDir,
+        binaryName: null,
+      })
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'nonexistent-cli.js'),
+      })
+
+      const mod = (await import(
+        `${pathToFileURL(adapter.getPluginPath()).href}?t=${Date.now()}`
+      )) as {
+        default: {
+          id: string
+          setup: (ctx: {
+            directory?: string
+            event: { subscribe: (opts: { signal: AbortSignal }) => AsyncIterable<unknown> }
+          }) => () => void
+        }
+      }
+
+      const events = [
+        {
+          type: 'message.updated',
+          properties: {
+            info: {
+              id: 'msg_oc_1',
+              sessionID: 'ses_oc_rt_1',
+              role: 'assistant',
+              modelID: 'anthropic/claude-opus-4-6-high',
+              time: { created: 1791356760500 },
+              tokens: { input: 1200, output: 100, reasoning: 45, cache: { read: 3000, write: 0 } },
+            },
+          },
+        },
+        // Unchanged token total for same requestId -> skipped!
+        {
+          type: 'message.updated',
+          properties: {
+            info: {
+              id: 'msg_oc_1',
+              sessionID: 'ses_oc_rt_1',
+              role: 'assistant',
+              modelID: 'anthropic/claude-opus-4-6-high',
+              time: { created: 1791356760600 },
+              tokens: { input: 1200, output: 100, reasoning: 45, cache: { read: 3000, write: 0 } },
+            },
+          },
+        },
+        // Streamed token growth -> coalesces latest snapshot (`outputTokens = 180 + 60 = 240`)!
+        {
+          type: 'message.updated',
+          properties: {
+            info: {
+              id: 'msg_oc_1',
+              sessionID: 'ses_oc_rt_1',
+              role: 'assistant',
+              modelID: 'anthropic/claude-opus-4-6-high',
+              time: { created: 1791356761000 },
+              tokens: { input: 1200, output: 180, reasoning: 60, cache: { read: 3000, write: 500 } },
+            },
+          },
+        },
+      ]
+
+      const dispose = mod.default.setup({
+        directory: '/tmp/opencode-live-project',
+        event: {
+          async *subscribe() {
+            for (const ev of events) {
+              yield ev
+            }
+          },
+        },
+      })
+
+      const deadline = Date.now() + 2_500
+      while (receivedBatches.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      dispose()
+
+      assert.equal(receivedBatches.length, 1)
+      assert.equal(receivedBatches[0]?.harness, 'opencode')
+      assert.equal(receivedBatches[0]?.projectKey, 'opencode-live-project')
+      assert.deepEqual(receivedBatches[0]?.requests, [
+        {
+          requestId: 'ses_oc_rt_1:msg_oc_1',
+          model: 'claude-opus-4-6',
+          inputTokens: 1200,
+          outputTokens: 240,
+          cacheReadTokens: 3000,
+          cacheWriteTokens: 500,
+          occurredAt: 1791356761000,
+        },
+      ])
+    } finally {
+      if (prevStateDir === undefined) delete process.env.TOKTAKEN_STATE_DIR
+      else process.env.TOKTAKEN_STATE_DIR = prevStateDir
+      if (prevCoalesce === undefined) delete process.env.TOKTAKEN_PLUGIN_COALESCE_MS
+      else process.env.TOKTAKEN_PLUGIN_COALESCE_MS = prevCoalesce
+      await relay?.stop()
       await rm(tmpDir, { recursive: true, force: true })
     }
   })

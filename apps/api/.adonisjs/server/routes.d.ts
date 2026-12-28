@@ -52,7 +52,9 @@ export type ScannedRoutes = {
     'analytics.modelsTools.personal': { paramsTuple?: []; params?: {} }
     'analytics.personal': { paramsTuple?: []; params?: {} }
     'analytics.organization': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'ingest.realtime.store': { paramsTuple?: []; params?: {} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
+    'ingest.turns.storeBatch': { paramsTuple?: []; params?: {} }
   }
   GET: {
     'health.show': { paramsTuple?: []; params?: {} }
@@ -131,7 +133,9 @@ export type ScannedRoutes = {
     'organizations.transferOwnership': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'organizations.leave': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'invitations.accept': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'ingest.realtime.store': { paramsTuple?: []; params?: {} }
     'ingest.turns.store': { paramsTuple?: []; params?: {} }
+    'ingest.turns.storeBatch': { paramsTuple?: []; params?: {} }
   }
   PATCH: {
     'account.profile.visibility': { paramsTuple?: []; params?: {} }

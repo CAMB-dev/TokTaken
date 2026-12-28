@@ -55,6 +55,7 @@ export default defineConfig({
     () => import('#providers/api_provider'),
     () => import('#providers/oauth_provider'),
     () => import('#providers/telemetry_provider'),
+    () => import('#providers/realtime_telemetry_provider'),
   ],
 
   /*

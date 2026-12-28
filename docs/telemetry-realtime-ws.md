@@ -1,0 +1,90 @@
+# TokTaken 30 分钟实时流与双通道 WebSocket 复用架构规范
+
+本文定义 TokTaken 面向 **近 30 分钟实时看板（`OverviewRealtime`）** 与 **按请求次数计费 CDN 场景** 的全链路轻量化实时遥测规范，涵盖极简请求级上报契约、35 分钟内存环形存储、服务端双通道 WebSocket 网关、本机按需单实例复用器（`toktaken relay`）以及前端单连接推送机制。
+
+---
+
+## 1. 设计背景与目标
+
+1. **消除按轮次（Turn）上报的天然滞后性**：
+   - 长周期编码任务单轮 Turn 常持续 10～30 分钟、包含数十次模型请求与工具调用；若仅在 Turn 结束（`Stop` / `agent_end` / `session.idle`）上报，实时柱状图在任务执行期间完全静止。
+2. **适配按 HTTP 请求数计费、WebSocket 按流量计费的 CDN 成本模型**：
+   - 传统前端每 15 秒轮询单标签页每天产生 `5,760` 次 CDN HTTP 请求；高频单步 HTTP `POST` 上报同样显著放大请求次数。
+   - 通过 **服务端双通道 WebSocket + 本机按需单实例本地复用器（`relay.sock`）**，将全机多窗口、多 Harness 的实时请求脉冲与完结 Turn 落库统一复用到每个上游 **1 条 WebSocket 长连接**，前端单标签页跨工作区切换也仅复用 **1 条 WebSocket 长连接**，把单用户日均 CDN HTTP 请求次数压降至 `< 10` 次。
+3. **与持久 OLAP 平面（PostgreSQL / Apache Doris）彻底解耦**：
+   - 实时脉冲流不写入 `telemetry_requests` / `telemetry_turns` 事实表，避免 PostgreSQL 多索引写放大与 Apache Doris 高频小批次 `TOO_MANY_VERSIONS` Compaction 问题；持久分析面得以裁撤 `1m` 预聚合表，收敛为 `1h` + `1d` 两级（参见 [`docs/telemetry-rollups.md`](telemetry-rollups.md)）。
+
+---
+
+## 2. 极简请求级协议与字段裁剪
+
+近 30 分钟实时看板（`OverviewRealtimeCard`）仅消费 `1m` 分桶 Token 总量、预估 USD 金额以及按设备 / 成员 / 项目的每分钟最新值、中位数、最大值与活跃分钟数。
+
+### 2.1 保留与裁剪原则
+
+- **保留的最小字段（`TelemetryRealtimeIngestInput`）**：
+  - 批次级：`harness?`、`projectKey?`
+  - 请求级（`1..100` 条）：`requestId`（幂等/流式覆盖键）、`model`、`inputTokens`、`outputTokens`（含思维链）、`cacheReadTokens?`、`cacheWriteTokens?`、`occurredAt?`
+  - 设备与归属上下文（`deviceId`、`ownerUserId`、`organizationId`）直接由服务端在握手/请求头鉴权后绑定，不在包体重复传输。
+- **刻意裁剪的内容**：
+  - 裁剪 `turnId`、`parentTurnId`、`cacheWriteTiers`、`reasoningTokens` 拆分、`durationMs`、`ttftMs`、`status`、`stopReason`、`provider`、`reasoningEffort`、`tags`；
+  - 实时脉冲在客户端不落盘 `DiskSpoolStore`，不阻塞宿主 Agent，失败快速降级或静默跳过（由 Turn 结束时的持久落库兜底对齐）。
+
+---
+
+## 3. 服务端架构（`@toktaken/api`）
+
+### 3.1 60 秒设备密钥内存鉴权缓存与节流心跳
+
+- `DeviceAuthService` 维护 60 秒内存 LRU 缓存（按 `keyHash` 索引）并对 `devices.last_seen_at` 做每设备 60 秒节流异步更新，使高频上报热路径实现 **0 次数据库查询与写入**。
+- 当设备执行 `updateDevice`、`rotateDeviceKey`、`revokeDevice`、`deleteDevice` 时立即失效缓存；涉及密钥轮换、吊销或删除时主动断开该设备活跃的 `/api/v1/ws/ingest` 连接（关闭码 `4001`）。
+
+### 3.2 35 分钟内存实时存储（`RealtimeTelemetryStoreContract`）
+
+- 默认由单机内存实现 `MemoryRealtimeTelemetryStore` 承载（未来多副本水平扩展可无缝切换 Redis 实现），保留窗口 **35 分钟**，每 60 秒自动清理过期项。
+- **写入即固化整数 `costNanoUsd`**：收到请求时立即通过 `ModelPricingService.estimateUsageCostNano()` 计算整数 `costNanoUsd`（`1 USD = 10^9` Nano-USD），按 `ownerUserId -> Map<"${deviceId}\0${requestId}", Entry>` 幂等 Upsert（流式更新或重试直接覆盖，绝不翻倍）。
+- **与 Turn 落库无感对齐**：
+  - `TelemetryIngestService.ingestTurn` 与 `ingestTurnBatch` 入库成功后，将其中近 35 分钟内的请求（复用已算好的 `costNanoUsd`）按同一 `(deviceId, requestId)` 同步 Upsert 至 `RealtimeTelemetryStoreContract`；
+  - `DeviceService.deleteDevice` 同步调用 `evictByDevice(deviceId)` 即刻清零该设备实时指标；
+  - 服务冷启动时通过 `TelemetryStoreContract.queryRecentRealtimeSeeds()` 从 `telemetry_requests` 一次性预热近 35 分钟种子，避免进程重启后实时柱状图短暂空白。
+
+### 3.3 双通道 WebSocket 网关与 HTTP 降级兜底
+
+挂载于同一 HTTP Server `upgrade` 事件，共享端口与 CDN 域名：
+
+1. **上报通道 `wss://<host>/api/v1/ws/ingest`**：
+   - `Upgrade` 握手通过 `Authorization: Bearer <deviceKey>`（或 `X-TokTaken-Device-Key`）完成一次性鉴权。
+   - 同时承载 `{ type: 'realtime', payload }` 实时脉冲帧与 `{ type: 'turns', seq, turns }` 完结 Turn 落库帧（返回 `turns_ack` / `turns_error`）。
+   - 同时提供无状态 `POST /api/v1/ingest/realtime`（`204 No Content`）与 `POST /api/v1/ingest/turns/batch`，当客户端所处网络代理拦截 WebSocket Upgrade 时自动无缝回退 HTTP。
+2. **看板推送通道 `wss://<host>/api/v1/ws/realtime`**：
+   - `Upgrade` 握手复用浏览器 `web` Session Cookie 鉴权。
+   - 单条连接支持 `{ type: 'subscribe' | 'unsubscribe', scope: 'personal' | 'organization', organizationId? }` 动态切换工作区，无需重新握手。
+   - 当 `RealtimeTelemetryStoreContract` 中某 `ownerUserId` 数据变更时，网关按 200ms 防抖向订阅了该用户个人视图或所属组织视图的连接推送最新 `OverviewRealtimeResponse` 快照。
+
+---
+
+## 4. 客户端单实例复用器与五类 Harness 接入
+
+### 4.1 按需单实例本地复用器（`toktaken relay`）
+
+- 全机所有窗口与所有 Harness 共享同一个本地 Unix Domain Socket（`<stateDir>/relay.sock`，超长路径自动哈希缩短至系统临时目录以兼容 104 字节 `sun_path` 限制；Windows 使用 Named Pipe `\\.\pipe\toktaken-relay-<hash>`）。
+- **多上游单连接复用**：Relay 为 `config.upstreams` 中每个已启用上游仅维护 **1 条 WebSocket 连接**，对收到的实时请求做 **2 秒内存微批合并**（同 `requestId` 去重覆盖），并同步承载本地 `DiskSpoolStore` 的完结 Turn 批量冲刷。
+- **CDN 保活与闲置自毁**：活跃连接每 **45 秒** 发送一次轻量 Ping 帧防止 CDN 60～100 秒空闲断连；当连续 **15 分钟** 无任何本地上报或冲刷活动时，主动优雅关闭 WebSocket、清理 Socket 文件并退出进程（闲时 **0 本地驻留进程、0 服务端连接**）。
+
+### 4.2 各 Harness 原生实时触发方式（零文件轮询进程）
+
+| Harness | 实时脉冲触发点 | Turn 完结落库触发点 | 轻量化机制 |
+| --- | --- | --- | --- |
+| **OpenCode** | `setup(ctx)` 订阅 `message.updated` | `session.idle` / `session.execution.*` | 进程内 1.5s 内存微批直写 `relay.sock`，零子进程、零 SQLite 读取 |
+| **Pi** | 扩展监听 `message_end` | `agent_end` / `session_shutdown` | 进程内 1.5s 内存微批直写 `relay.sock`，零子进程、零文件重扫 |
+| **Antigravity** | `PostInvocation` 钩子 | `Stop` 钩子 | 独立 `byteOffset` 增量读取 `transcript.jsonl` 新增行，完全跳过 SQLite |
+| **Claude Code** | `PostToolUse` 钩子（3s Shell 冷却 + 后台 `&`） | `Stop` / `SubagentStop` / `SessionEnd` | 3s 门禁过滤并发工具风暴，按 `byteOffset` 增量读取主/子代理 JSONL |
+| **Codex** | `PostToolUse` 钩子（3s Shell 冷却 + 后台 `&`） | `Stop` / `SubagentStop` / `SessionEnd` | 3s 门禁 + `byteOffset` 增量读取 rollout JSONL `token_usage_record` |
+
+---
+
+## 5. 前端看板单连接推送与可见性保活（`@toktaken/web`）
+
+- `RealtimeTelemetryWsManager` 在单个浏览器标签页内维护唯一一条 `/api/v1/ws/realtime` 连接，切换个人/组织工作区通过发送 `subscribe` / `unsubscribe` 帧复用同一连接，并将收到的 `snapshot` 直接写入 TanStack Query 缓存（`queryClient.setQueryData`）。
+- **取消固定 15s HTTP 轮询**：连接正常时 HTTP 轮询完全关闭（首屏优先等待 1.5s 内到达的首帧 WS `snapshot`，实现 0 额外 `GET` 请求）；仅当 WS 握手失败进入 `fallback` 模式时才自动启用 30s 低频 HTTP 轮询兜底。
+- **标签页可见性节能**：仅在 `document.visibilityState === 'visible'` 时每 45s 发送保活 Ping；标签页切入后台满 **3 分钟** 自动断开 WebSocket，切回前台时立即重连拉取最新快照。

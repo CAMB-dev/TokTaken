@@ -1,6 +1,15 @@
 import db from '@adonisjs/lucid/services/db'
 import type { PostgresTelemetryDriverConfig } from '#config/telemetry'
-import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import {
+  TelemetryStoreContract,
+  type BackfillRollupsOptions,
+  type BackfillRollupsResult,
+  type FlushDirtyRollupsOptions,
+  type FlushDirtyRollupsResult,
+  type RealtimeSeedRecord,
+  type RepriceTelemetryOptions,
+  type RepriceTelemetryResult,
+} from '#telemetry/contracts/telemetry_store_contract'
 import {
   BUCKET_INTERVAL_SECONDS,
   assertSafeTableName,
@@ -14,27 +23,37 @@ import {
   toNullableRoundedNumber,
   toSafeNumber,
 } from '#telemetry/drivers/postgres/postgres_query_builder'
-import type {
-  HealthDependencyStatus,
-  TelemetryBreakdownItem,
-  TelemetryBreakdownQuery,
-  TelemetryDimension,
-  TelemetryFilterValues,
-  TelemetryFilterValuesQuery,
-  TelemetryRecentTurnItem,
-  TelemetryRecentTurnsQuery,
-  TelemetryRequestRecord,
-  TelemetryRequestType,
-  TelemetrySummaryMetrics,
-  TelemetrySummaryQuery,
-  TelemetryTimeSeriesPoint,
-  TelemetryTimeSeriesQuery,
-  TelemetryTurnIngestRecord,
-  TelemetryTurnIngestResponse,
-  TelemetryTurnRecord,
+import { PostgresRollupQueryRouter } from '#telemetry/drivers/postgres/postgres_rollup_query_router'
+import {
+  PostgresRollupRecomputer,
+  floorToUtcHourIso,
+  markDirtyHourBuckets,
+  type DirtyHourBucketRef,
+} from '#telemetry/drivers/postgres/postgres_rollup_recomputer'
+import {
+  nanoUsdToUsd,
+  type HealthDependencyStatus,
+  type TelemetryBreakdownItem,
+  type TelemetryBreakdownQuery,
+  type TelemetryDimension,
+  type TelemetryFilterValues,
+  type TelemetryFilterValuesQuery,
+  type TelemetryRecentTurnItem,
+  type TelemetryRecentTurnsQuery,
+  type TelemetryRequestRecord,
+  type TelemetryRequestType,
+  type TelemetrySummaryMetrics,
+  type TelemetrySummaryQuery,
+  type TelemetryTimeSeriesPoint,
+  type TelemetryTimeSeriesQuery,
+  type TelemetryTurnBatchIngestResponse,
+  type TelemetryTurnIngestRecord,
+  type TelemetryTurnIngestResponse,
+  type TelemetryTurnRecord,
 } from '@toktaken/shared'
 
 const REQUEST_INSERT_CHUNK_SIZE = 100
+const BATCH_INSERT_CHUNK_SIZE = 200
 const DEFAULT_BREAKDOWN_LIMIT = 12
 const DEFAULT_RECENT_TURNS_LIMIT = 20
 
@@ -50,11 +69,31 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
   readonly driverName = 'postgres' as const
   private readonly safeTurnsTable: string
   private readonly safeRequestsTable: string
+  private readonly rollupRecomputer: PostgresRollupRecomputer
+  private readonly rollupQueryRouter: PostgresRollupQueryRouter
+  private readonly enableRollupReads: boolean
 
   constructor(private readonly config: PostgresTelemetryDriverConfig) {
     super()
     this.safeTurnsTable = assertSafeTableName(this.config.turnsTable)
     this.safeRequestsTable = assertSafeTableName(this.config.requestsTable)
+    this.enableRollupReads = this.config.enableRollupReads !== false
+    this.rollupRecomputer = new PostgresRollupRecomputer(
+      this.config.connection,
+      this.config.turnsTable,
+      this.config.requestsTable
+    )
+    this.rollupQueryRouter = new PostgresRollupQueryRouter(
+      this.config.connection,
+      this.config.turnsTable,
+      this.config.requestsTable,
+      {
+        querySummaryRaw: (q) => this.querySummaryRaw(q),
+        queryTimeSeriesRaw: (q) => this.queryTimeSeriesRaw(q),
+        queryBreakdownRaw: (q) => this.queryBreakdownRaw(q),
+        queryFilterValuesRaw: (q) => this.queryFilterValuesRaw(q),
+      }
+    )
   }
 
   async ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
@@ -93,6 +132,18 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         }
       }
 
+      const dirtyBuckets: DirtyHourBucketRef[] = [
+        {
+          ownerUserId: turn.ownerUserId,
+          hourBucketIso: floorToUtcHourIso(turn.occurredAt),
+        },
+        ...requests.map((req) => ({
+          ownerUserId: req.ownerUserId,
+          hourBucketIso: floorToUtcHourIso(req.occurredAt),
+        })),
+      ]
+      await markDirtyHourBuckets(trx, dirtyBuckets, turn.ingestedAt)
+
       return {
         turnId: turn.turnId,
         sessionId: turn.sessionId,
@@ -104,10 +155,163 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     })
   }
 
+  async ingestTurnBatch(
+    records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    if (records.length === 0) {
+      return {
+        totalTurns: 0,
+        acceptedTurns: 0,
+        duplicateTurns: 0,
+        acceptedRequests: 0,
+        driver: this.driverName,
+        results: [],
+      }
+    }
+
+    const seenInBatch = new Set<string>()
+    const inBatchDuplicateIndices = new Set<number>()
+    const uniqueEntries: Array<{
+      index: number
+      key: string
+      record: TelemetryTurnIngestRecord
+    }> = []
+
+    for (const [index, record] of records.entries()) {
+      const key = buildTurnIdentityKey(
+        record.turn.deviceId,
+        record.turn.sessionId,
+        record.turn.turnId
+      )
+      if (seenInBatch.has(key)) {
+        inBatchDuplicateIndices.add(index)
+      } else {
+        seenInBatch.add(key)
+        uniqueEntries.push({ index, key, record })
+      }
+    }
+
+    return db.connection(this.config.connection).transaction(async (trx) => {
+      const insertedTurnKeys = new Set<string>()
+
+      for (let offset = 0; offset < uniqueEntries.length; offset += BATCH_INSERT_CHUNK_SIZE) {
+        const chunk = uniqueEntries
+          .slice(offset, offset + BATCH_INSERT_CHUNK_SIZE)
+          .map((entry) => this.mapTurnRow(entry.record.turn))
+
+        const insertedRows = (await trx
+          .knexClient(this.config.turnsTable)
+          .insert(chunk)
+          .onConflict(['device_id', 'session_id', 'turn_id'])
+          .ignore()
+          .returning(['device_id', 'session_id', 'turn_id'])) as Array<{
+          device_id: string
+          session_id: string
+          turn_id: string
+        }>
+
+        for (const row of insertedRows) {
+          insertedTurnKeys.add(
+            buildTurnIdentityKey(String(row.device_id), String(row.session_id), String(row.turn_id))
+          )
+        }
+      }
+
+      const requestsToInsert: Array<ReturnType<PostgresTelemetryStore['mapRequestRow']>> = []
+      const dirtyBuckets: DirtyHourBucketRef[] = []
+      let latestIngestedAt = new Date().toISOString()
+
+      for (const entry of uniqueEntries) {
+        if (!insertedTurnKeys.has(entry.key)) {
+          continue
+        }
+        latestIngestedAt = entry.record.turn.ingestedAt
+        dirtyBuckets.push({
+          ownerUserId: entry.record.turn.ownerUserId,
+          hourBucketIso: floorToUtcHourIso(entry.record.turn.occurredAt),
+        })
+        for (const req of entry.record.requests) {
+          requestsToInsert.push(this.mapRequestRow(req))
+          dirtyBuckets.push({
+            ownerUserId: req.ownerUserId,
+            hourBucketIso: floorToUtcHourIso(req.occurredAt),
+          })
+        }
+      }
+
+      for (let offset = 0; offset < requestsToInsert.length; offset += BATCH_INSERT_CHUNK_SIZE) {
+        const chunk = requestsToInsert.slice(offset, offset + BATCH_INSERT_CHUNK_SIZE)
+        await trx
+          .knexClient(this.config.requestsTable)
+          .insert(chunk)
+          .onConflict(['device_id', 'session_id', 'turn_id', 'request_id'])
+          .ignore()
+      }
+
+      if (dirtyBuckets.length > 0) {
+        await markDirtyHourBuckets(trx, dirtyBuckets, latestIngestedAt)
+      }
+
+      const results: TelemetryTurnIngestResponse[] = []
+      let acceptedTurns = 0
+      let duplicateTurns = 0
+      let acceptedRequests = 0
+
+      for (const [index, record] of records.entries()) {
+        const key = buildTurnIdentityKey(
+          record.turn.deviceId,
+          record.turn.sessionId,
+          record.turn.turnId
+        )
+        const isInserted = !inBatchDuplicateIndices.has(index) && insertedTurnKeys.has(key)
+
+        if (isInserted) {
+          acceptedTurns += 1
+          acceptedRequests += record.requests.length
+          results.push({
+            turnId: record.turn.turnId,
+            sessionId: record.turn.sessionId,
+            deviceId: record.turn.deviceId,
+            acceptedRequests: record.requests.length,
+            duplicate: false,
+            driver: this.driverName,
+          })
+        } else {
+          duplicateTurns += 1
+          results.push({
+            turnId: record.turn.turnId,
+            sessionId: record.turn.sessionId,
+            deviceId: record.turn.deviceId,
+            acceptedRequests: 0,
+            duplicate: true,
+            driver: this.driverName,
+          })
+        }
+      }
+
+      return {
+        totalTurns: records.length,
+        acceptedTurns,
+        duplicateTurns,
+        acceptedRequests,
+        driver: this.driverName,
+        results,
+      }
+    })
+  }
+
   async querySummary(query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
+    if (this.enableRollupReads) {
+      return this.rollupQueryRouter.querySummary(query)
+    }
+    return this.querySummaryRaw(query)
+  }
+
+  private async querySummaryRaw(query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
     const connection = db.connection(this.config.connection)
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
     const turnWhere = buildTurnWhereClause(query.timeRange, query.filters, this.safeRequestsTable)
+    const shouldFetchTtl = Boolean(query.includeCacheWriteByTtl)
     const maxTurnDurationMs =
       typeof query.maxTurnDurationMs === 'number' &&
       Number.isFinite(query.maxTurnDurationMs) &&
@@ -134,6 +338,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
           COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
           COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
           COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+          COALESCE(SUM(cost_nano_usd), 0)::bigint AS cost_nano_usd,
+          COALESCE(SUM(cache_savings_nano_usd), 0)::bigint AS cache_savings_nano_usd,
           AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
           AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)::double precision AS avg_ttft_ms,
           CASE
@@ -150,19 +356,21 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         `,
         requestWhere.bindings
       ),
-      connection.rawQuery(
-        `
-        SELECT
-          kv.key AS ttl_key,
-          COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
-        FROM ${this.safeRequestsTable}
-        CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
-        WHERE ${requestWhere.sql}
-        GROUP BY kv.key
-        ORDER BY kv.key ASC
-        `,
-        requestWhere.bindings
-      ),
+      shouldFetchTtl
+        ? connection.rawQuery(
+            `
+            SELECT
+              kv.key AS ttl_key,
+              COALESCE(SUM(kv.value::bigint), 0)::bigint AS tokens
+            FROM ${this.safeRequestsTable}
+            CROSS JOIN LATERAL jsonb_each_text(cache_write_by_ttl) AS kv(key, value)
+            WHERE ${requestWhere.sql}
+            GROUP BY kv.key
+            ORDER BY kv.key ASC
+            `,
+            requestWhere.bindings
+          )
+        : Promise.resolve({ rows: [] }),
       connection.rawQuery(
         `
         SELECT
@@ -202,7 +410,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       cacheWriteByTtl,
       reasoningTokens: toSafeNumber(row.reasoning_tokens),
       totalTokens: toSafeNumber(row.total_tokens),
-      totalCostUsd: 0,
+      totalCostUsd: nanoUsdToUsd(toSafeNumber(row.cost_nano_usd)),
+      cacheSavingsUsd: nanoUsdToUsd(toSafeNumber(row.cache_savings_nano_usd)),
       avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
       avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
       outputTokensPerSec: toNullableRoundedNumber(row.output_tokens_per_sec),
@@ -216,6 +425,15 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
   }
 
   async queryTimeSeries(query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
+    if (this.enableRollupReads) {
+      return this.rollupQueryRouter.queryTimeSeries(query)
+    }
+    return this.queryTimeSeriesRaw(query)
+  }
+
+  private async queryTimeSeriesRaw(
+    query: TelemetryTimeSeriesQuery
+  ): Promise<TelemetryTimeSeriesPoint[]> {
     const connection = db.connection(this.config.connection)
     const bucketSeconds = BUCKET_INTERVAL_SECONDS[query.bucket]
     const tzOffsetSeconds = normalizeTzOffsetSeconds(query.tzOffsetMinutes)
@@ -251,8 +469,10 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
         COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
-        AVG(duration_ms)::double precision AS avg_latency_ms,
-        AVG(ttft_ms)::double precision AS avg_ttft_ms
+        COALESCE(SUM(cost_nano_usd), 0)::bigint AS cost_nano_usd,
+        COALESCE(SUM(cache_savings_nano_usd), 0)::bigint AS cache_savings_nano_usd,
+        AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
+        AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)::double precision AS avg_ttft_ms
       FROM ${this.safeRequestsTable}
       WHERE ${requestWhere.sql}
       GROUP BY ${groupByClause}
@@ -264,7 +484,10 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     const rows = (result.rows ?? []) as Array<Record<string, unknown>>
     const ttlByPointKey = new Map<string, Record<string, number>>()
 
-    if (rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)) {
+    if (
+      Boolean(query.includeCacheWriteByTtl) &&
+      rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)
+    ) {
       const ttlResult = await connection.rawQuery(
         `
         SELECT
@@ -315,7 +538,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         ...(cacheWriteByTtl ? { cacheWriteByTtl } : {}),
         reasoningTokens: toSafeNumber(row.reasoning_tokens),
         totalTokens: toSafeNumber(row.total_tokens),
-        totalCostUsd: 0,
+        totalCostUsd: nanoUsdToUsd(toSafeNumber(row.cost_nano_usd)),
+        cacheSavingsUsd: nanoUsdToUsd(toSafeNumber(row.cache_savings_nano_usd)),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
         avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
       }
@@ -323,6 +547,15 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
   }
 
   async queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    if (this.enableRollupReads) {
+      return this.rollupQueryRouter.queryBreakdown(query)
+    }
+    return this.queryBreakdownRaw(query)
+  }
+
+  private async queryBreakdownRaw(
+    query: TelemetryBreakdownQuery
+  ): Promise<TelemetryBreakdownItem[]> {
     const connection = db.connection(this.config.connection)
     const dimExpr = getDimensionExpression(query.dimension)
     const secExpr = query.secondaryDimension
@@ -351,6 +584,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(SUM(reasoning_tokens), 0)::bigint AS reasoning_tokens,
         COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(SUM(cost_nano_usd), 0)::bigint AS cost_nano_usd,
+        COALESCE(SUM(cache_savings_nano_usd), 0)::bigint AS cache_savings_nano_usd,
         COALESCE(SUM(duration_ms) FILTER (WHERE duration_ms > 0), 0)::bigint AS total_duration_ms,
         AVG(duration_ms) FILTER (WHERE duration_ms > 0)::double precision AS avg_latency_ms,
         AVG(ttft_ms) FILTER (WHERE ttft_ms > 0)::double precision AS avg_ttft_ms,
@@ -378,7 +613,9 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     const keyPlaceholders = uniqueDimKeys.map(() => '?').join(', ')
     const ttlByRowKey = new Map<string, Record<string, number>>()
     const avgTurnDurationByKey = new Map<string, number | null>()
-    const shouldFetchTtl = rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)
+    const shouldFetchTtl =
+      Boolean(query.includeCacheWriteByTtl) &&
+      rows.some((row) => toSafeNumber(row.cache_write_tokens) > 0)
     const shouldFetchTurnDuration = Boolean(query.includeTurnDuration)
 
     const auxiliaryTasks: Array<Promise<void>> = []
@@ -519,6 +756,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         cacheWriteByTtl: ttlByRowKey.get(rowKey) ?? {},
         reasoningTokens: toSafeNumber(row.reasoning_tokens),
         totalTokens: toSafeNumber(row.total_tokens),
+        totalCostUsd: nanoUsdToUsd(toSafeNumber(row.cost_nano_usd)),
+        cacheSavingsUsd: nanoUsdToUsd(toSafeNumber(row.cache_savings_nano_usd)),
         totalDurationMs: toSafeNumber(row.total_duration_ms),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
         avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
@@ -634,6 +873,15 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
   }
 
   async queryFilterValues(query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    if (this.enableRollupReads) {
+      return this.rollupQueryRouter.queryFilterValues(query)
+    }
+    return this.queryFilterValuesRaw(query)
+  }
+
+  private async queryFilterValuesRaw(
+    query: TelemetryFilterValuesQuery
+  ): Promise<TelemetryFilterValues> {
     const connection = db.connection(this.config.connection)
     const requestWhere = buildRequestWhereClause(query.timeRange, query.filters)
 
@@ -645,7 +893,7 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
           harness,
           model,
           request_type,
-          reasoning_effort
+          COALESCE(NULLIF(BTRIM(reasoning_effort), ''), 'none') AS reasoning_effort
         FROM ${this.safeRequestsTable}
         WHERE ${requestWhere.sql}
       )
@@ -698,25 +946,74 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     }
   }
 
+  override async queryRecentRealtimeSeeds(sinceIso: string): Promise<RealtimeSeedRecord[]> {
+    const connection = db.connection(this.config.connection)
+    const result = await connection.rawQuery(
+      `
+      SELECT
+        device_id::text AS device_id,
+        owner_user_id,
+        request_id,
+        occurred_at,
+        project_key,
+        harness,
+        model,
+        total_tokens,
+        cost_nano_usd
+      FROM ${this.safeRequestsTable}
+      WHERE occurred_at >= ?
+      ORDER BY occurred_at DESC
+      `,
+      [sinceIso]
+    )
+
+    const rows = (result.rows ?? []) as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      deviceId: String(row.device_id ?? ''),
+      ownerUserId: toSafeNumber(row.owner_user_id),
+      requestId: String(row.request_id ?? ''),
+      occurredAt: toIsoString(row.occurred_at),
+      projectKey: row.project_key ? String(row.project_key) : null,
+      harness: row.harness ? String(row.harness) : null,
+      model: String(row.model ?? ''),
+      totalTokens: toSafeNumber(row.total_tokens),
+      costNanoUsd: toSafeNumber(row.cost_nano_usd),
+    }))
+  }
+
   async deleteByDevice(
     deviceId: string
   ): Promise<{ deletedTurns: number; deletedRequests: number }> {
     return db.connection(this.config.connection).transaction(async (trx) => {
-      const deletedRequests = await trx
-        .knexClient(this.config.requestsTable)
-        .where('device_id', deviceId)
-        .del()
-
-      const deletedTurns = await trx
-        .knexClient(this.config.turnsTable)
-        .where('device_id', deviceId)
-        .del()
-
+      const purged = await this.rollupRecomputer.purgeDeviceAndMarkDirty(trx, deviceId)
       return {
-        deletedTurns: Number(deletedTurns) || 0,
-        deletedRequests: Number(deletedRequests) || 0,
+        deletedTurns: purged.deletedTurns,
+        deletedRequests: purged.deletedRequests,
       }
     })
+  }
+
+  async recomputeUserWindow(
+    ownerUserId: number,
+    hourBuckets: readonly string[]
+  ): Promise<{ recomputedHours: number; recomputedDays: number }> {
+    return this.rollupRecomputer.recomputeUserWindow(ownerUserId, hourBuckets)
+  }
+
+  override async flushDirtyRollups(
+    options?: FlushDirtyRollupsOptions
+  ): Promise<FlushDirtyRollupsResult> {
+    return this.rollupRecomputer.flushDirtyRollups(options)
+  }
+
+  override async backfillRollups(options?: BackfillRollupsOptions): Promise<BackfillRollupsResult> {
+    return this.rollupRecomputer.backfillRollups(options)
+  }
+
+  override async repriceTelemetry(
+    options: RepriceTelemetryOptions
+  ): Promise<RepriceTelemetryResult> {
+    return this.rollupRecomputer.repriceTelemetry(options)
   }
 
   async healthCheck(): Promise<HealthDependencyStatus> {
@@ -780,6 +1077,8 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       cache_write_by_ttl: JSON.stringify(turn.usage.cacheWriteByTtl),
       reasoning_tokens: turn.usage.reasoningTokens,
       total_tokens: turn.usage.totalTokens,
+      cost_nano_usd: turn.costNanoUsd,
+      cache_savings_nano_usd: turn.cacheSavingsNanoUsd,
       tags: turn.tags ? JSON.stringify(turn.tags) : null,
     }
   }
@@ -820,9 +1119,15 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       cache_write_by_ttl: JSON.stringify(request.usage.cacheWriteByTtl),
       reasoning_tokens: request.usage.reasoningTokens,
       total_tokens: request.usage.totalTokens,
+      cost_nano_usd: request.costNanoUsd,
+      cache_savings_nano_usd: request.cacheSavingsNanoUsd,
       tags: request.tags ? JSON.stringify(request.tags) : null,
     }
   }
+}
+
+function buildTurnIdentityKey(deviceId: string, sessionId: string, turnId: string): string {
+  return `${deviceId.toLowerCase()}\u0000${sessionId}\u0000${turnId}`
 }
 
 const MIN_TZ_OFFSET_SECONDS = -43_200

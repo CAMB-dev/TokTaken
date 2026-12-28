@@ -7,6 +7,7 @@ import { dbAssertions } from '@adonisjs/lucid/plugins/db'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { authApiClient } from '@adonisjs/auth/plugins/api_client'
 import { sessionApiClient } from '@adonisjs/session/plugins/api_client'
+import RealtimeWsGateway from '#telemetry/realtime/realtime_ws_gateway'
 import type { Registry } from '../.adonisjs/client/registry/schema.d.ts'
 
 declare module '@japa/api-client/types' {
@@ -31,7 +32,19 @@ export const configureSuite: Config['configureSuite'] = (suite) => {
   if (['browser', 'functional', 'e2e'].includes(suite.name)) {
     return suite.setup(async () => {
       await testUtils.db().migrate()
-      return testUtils.httpServer().start()
+      const stopServer = await testUtils.httpServer().start()
+      const [server, gateway] = await Promise.all([
+        app.container.make('server'),
+        app.container.make(RealtimeWsGateway),
+      ])
+      const nodeServer = server.getNodeServer()
+      const detachWs = nodeServer ? gateway.attachToServer(nodeServer) : () => {}
+
+      return async () => {
+        detachWs()
+        await gateway.close()
+        await stopServer()
+      }
     })
   }
 }

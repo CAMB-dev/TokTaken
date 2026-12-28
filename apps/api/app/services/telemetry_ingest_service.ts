@@ -2,33 +2,74 @@ import { inject } from '@adonisjs/core'
 import type {
   NormalizedTokenUsage,
   RequestTokenUsageInput,
+  TelemetryRealtimeIngestInput,
   TelemetryRequestRecord,
+  TelemetryTurnBatchIngestInput,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestInput,
+  TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
   TelemetryTurnRecord,
 } from '@toktaken/shared'
 import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
 import { TelemetryPayloadValidationException } from '#exceptions/telemetry_exception'
+import ModelPricingService from '#services/model_pricing_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import { RealtimeTelemetryStoreContract } from '#telemetry/realtime/realtime_store_contract'
 
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
 /**
- * Application service responsible for validating, normalizing, aggregating, and
+ * Application service responsible for validating, normalizing, pricing, aggregating, and
  * persisting turn-level LLM token telemetry batches reported by registered devices.
  *
- * Depends strictly on `TelemetryStoreContract`, making it completely agnostic
- * to whether events are persisted into PostgreSQL/TimescaleDB or Apache Doris.
+ * Depends strictly on `TelemetryStoreContract` and `ModelPricingService`, making it
+ * completely agnostic to whether events are persisted into PostgreSQL/TimescaleDB or Apache Doris.
  */
 @inject()
 export default class TelemetryIngestService {
-  constructor(private readonly telemetryStore: TelemetryStoreContract) {}
+  constructor(
+    private readonly telemetryStore: TelemetryStoreContract,
+    private readonly modelPricingService: ModelPricingService,
+    private readonly realtimeStore: RealtimeTelemetryStoreContract
+  ) {}
+
+  ingestRealtime(
+    input: TelemetryRealtimeIngestInput,
+    deviceContext: AuthenticatedDeviceContext
+  ): number {
+    return this.realtimeStore.ingestRealtime(input, deviceContext)
+  }
 
   async ingestTurn(
     input: TelemetryTurnIngestInput,
     deviceContext: AuthenticatedDeviceContext
   ): Promise<TelemetryTurnIngestResponse> {
     const ingestedAt = new Date().toISOString()
+    const record = this.buildTurnIngestRecord(input, deviceContext, ingestedAt)
+    const response = await this.telemetryStore.ingestTurn(record)
+    this.realtimeStore.syncFromTurnRecords([record])
+    return response
+  }
+
+  async ingestTurnBatch(
+    input: TelemetryTurnBatchIngestInput,
+    deviceContext: AuthenticatedDeviceContext
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    const ingestedAt = new Date().toISOString()
+    const records = input.turns.map((turn) =>
+      this.buildTurnIngestRecord(turn, deviceContext, ingestedAt)
+    )
+    const response = await this.telemetryStore.ingestTurnBatch(records)
+    this.realtimeStore.syncFromTurnRecords(records)
+    return response
+  }
+
+  buildTurnIngestRecord(
+    input: TelemetryTurnIngestInput,
+    deviceContext: AuthenticatedDeviceContext,
+    ingestedAt: string
+  ): TelemetryTurnIngestRecord {
     const endedAt = parseIsoTimestamp(input.endedAt, 'endedAt')
     const turnStartedAt = input.startedAt ? parseIsoTimestamp(input.startedAt, 'startedAt') : null
 
@@ -46,6 +87,8 @@ export default class TelemetryIngestService {
     let turnCacheWriteTokens = 0
     let turnReasoningTokens = 0
     let turnTotalTokens = 0
+    let turnCostNanoUsd = 0
+    let turnCacheSavingsNanoUsd = 0
     let errorRequestCount = 0
     const turnCacheWriteByTtl: Record<string, number> = {}
 
@@ -67,7 +110,12 @@ export default class TelemetryIngestService {
         ? new Date(Date.parse(requestStartedAt) + req.durationMs).toISOString()
         : endedAt
 
+      const model = req.model.trim()
       const normalizedUsage = normalizeRequestUsage(req.usage, requestId)
+      const { costNanoUsd, cacheSavingsNanoUsd } = this.modelPricingService.estimateUsageCostNano(
+        model,
+        normalizedUsage
+      )
       const requestStatus = req.status ?? 'ok'
       if (requestStatus !== 'ok') {
         errorRequestCount += 1
@@ -79,6 +127,8 @@ export default class TelemetryIngestService {
       turnCacheWriteTokens += normalizedUsage.cacheWriteTokens
       turnReasoningTokens += normalizedUsage.reasoningTokens
       turnTotalTokens += normalizedUsage.totalTokens
+      turnCostNanoUsd += costNanoUsd
+      turnCacheSavingsNanoUsd += cacheSavingsNanoUsd
 
       for (const [ttlKey, tokens] of Object.entries(normalizedUsage.cacheWriteByTtl)) {
         turnCacheWriteByTtl[ttlKey] = (turnCacheWriteByTtl[ttlKey] ?? 0) + tokens
@@ -100,7 +150,7 @@ export default class TelemetryIngestService {
         harnessVersion,
         projectKey,
         provider: normalizeOptionalString(req.provider),
-        model: req.model.trim(),
+        model,
         type: req.type,
         subagentRole: normalizeOptionalString(req.subagentRole),
         reasoningEffort: normalizeReasoningEffort(req.reasoningEffort),
@@ -113,6 +163,8 @@ export default class TelemetryIngestService {
         ttftMs: req.ttftMs ?? null,
         durationMs: req.durationMs,
         usage: normalizedUsage,
+        costNanoUsd,
+        cacheSavingsNanoUsd,
         tags: req.tags ? { ...req.tags } : null,
       })
     }
@@ -146,13 +198,15 @@ export default class TelemetryIngestService {
         reasoningTokens: turnReasoningTokens,
         totalTokens: turnTotalTokens,
       },
+      costNanoUsd: turnCostNanoUsd,
+      cacheSavingsNanoUsd: turnCacheSavingsNanoUsd,
       tags: input.tags ? { ...input.tags } : null,
     }
 
-    return this.telemetryStore.ingestTurn({
+    return {
       turn: turnRecord,
       requests: normalizedRequests,
-    })
+    }
   }
 }
 

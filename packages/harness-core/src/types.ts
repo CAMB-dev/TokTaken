@@ -1,4 +1,7 @@
-import type { TelemetryTurnIngestInput } from '@toktaken/shared'
+import type {
+  TelemetryRealtimeIngestInput,
+  TelemetryTurnIngestInput,
+} from '@toktaken/shared'
 
 export type HarnessId = string
 
@@ -9,6 +12,8 @@ export interface ReporterPaths {
   spoolDir: string
   deadLetterDir: string
   cursorDir: string
+  realtimeCursorDir: string
+  relaySocketPath: string
   logDir: string
   logFile: string
 }
@@ -123,6 +128,19 @@ export interface ReportTurnResult {
   error?: string
 }
 
+export interface RealtimeFileCursor {
+  key: string
+  byteOffset: number
+  updatedAt: string
+  /** Optional adapter-specific streaming state (e.g. last model or token_count fingerprint). */
+  meta?: Record<string, string | number | boolean>
+}
+
+export interface RealtimeCursorStoreLike {
+  get(harness: HarnessId, key: string): Promise<RealtimeFileCursor | null>
+  setMany(harness: HarnessId, cursors: readonly RealtimeFileCursor[]): Promise<void>
+}
+
 export interface HarnessHookContext {
   event: string
   rawStdin: string
@@ -132,6 +150,7 @@ export interface HarnessHookContext {
   }
   config: ResolvedReporterConfig
   cursorStore: CursorStoreLike
+  realtimeCursorStore?: RealtimeCursorStoreLike
   logger: ReporterLogger
   now: Date
 }
@@ -143,6 +162,10 @@ export interface HarnessHookOutput {
   stdoutJson: Record<string, unknown>
   /** Cursor updates to persist once turns are accepted into spool/API */
   cursorUpdates?: SessionCursor[]
+  /** Optional real-time request-level telemetry pulses extracted mid-turn */
+  realtime?: TelemetryRealtimeIngestInput[]
+  /** Optional incremental byte-offset cursors for real-time transcript readers */
+  realtimeCursorUpdates?: RealtimeFileCursor[]
 }
 
 export interface HarnessSyncOptions {

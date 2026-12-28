@@ -13,6 +13,7 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
@@ -39,6 +40,12 @@ export default class DorisTelemetryStore extends TelemetryStoreContract {
 
   async ingestTurn(_record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
     throw new TelemetryDriverNotImplementedException(this.driverName, 'ingestTurn')
+  }
+
+  async ingestTurnBatch(
+    _records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    throw new TelemetryDriverNotImplementedException(this.driverName, 'ingestTurnBatch')
   }
 
   async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {

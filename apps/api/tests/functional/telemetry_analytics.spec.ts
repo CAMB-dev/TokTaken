@@ -20,6 +20,7 @@ import OrganizationMember from '#models/organization_member'
 import User from '#models/user'
 import DeviceService from '#services/device_service'
 import OrganizationService from '#services/organization_service'
+import { cleanupTelemetryForTest } from '#tests/helpers/telemetry_test_cleanup'
 import PersonalTelemetrySeeder from '../../database/seeders/personal_telemetry_seeder.js'
 
 function unwrapData<T>(body: unknown): T {
@@ -79,11 +80,10 @@ test.group('GET /api/v1/analytics/personal (PostgreSQL functional)', (group) => 
   })
 
   group.teardown(async () => {
-    const deviceIds = [deviceA1Id, deviceA2Id, deviceB1Id].filter(Boolean)
-    if (deviceIds.length > 0) {
-      await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-      await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-    }
+    await cleanupTelemetryForTest({
+      deviceIds: [deviceA1Id, deviceA2Id, deviceB1Id],
+      userIds: [userA?.id, userB?.id],
+    })
     if (userA) {
       await userA.delete()
     }
@@ -505,16 +505,7 @@ test.group('GET /api/v1/analytics/personal (PostgreSQL functional)', (group) => 
         process.env.SEED_USER_ID = prevSeedUserId
       }
 
-      await db
-        .from('telemetry_requests')
-        .where('scope_type', 'personal')
-        .where('scope_id', String(seedUser.id))
-        .delete()
-      await db
-        .from('telemetry_turns')
-        .where('scope_type', 'personal')
-        .where('scope_id', String(seedUser.id))
-        .delete()
+      await cleanupTelemetryForTest({ userIds: [seedUser.id] })
       await seedUser.delete()
     }
   })
@@ -608,11 +599,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDeviceId, memberDeviceId, outsiderDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDeviceId, memberDeviceId, outsiderDeviceId],
+        userIds: [owner?.id, member?.id, inactiveMember?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -892,11 +882,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDevice1Id, ownerDevice2Id, memberDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDevice1Id, ownerDevice2Id, memberDeviceId],
+        userIds: [owner?.id, member?.id, quietMember?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -1432,11 +1421,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDeviceId, memberDeviceId, outsiderDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDeviceId, memberDeviceId, outsiderDeviceId],
+        userIds: [owner?.id, member?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -1853,7 +1841,7 @@ test.group(
       assert.isDefined(ownerBucket)
       assert.equal(ownerBucket!.totalTokens, 84_000)
       assert.closeTo(ownerBucket!.estimatedCostUsd, 0.5, 1e-4)
-      assert.equal(ownerBucket!.turnCount, 1)
+      assert.equal(ownerBucket!.turnCount, 0)
       assert.equal(ownerBucket!.requestCount, 2)
 
       // All other 29 minute buckets are zero-filled
@@ -1862,7 +1850,7 @@ test.group(
 
       assert.equal(personal.totals.totalTokens, 84_000)
       assert.closeTo(personal.totals.estimatedCostUsd, 0.5, 1e-4)
-      assert.equal(personal.totals.turnCount, 1)
+      assert.equal(personal.totals.turnCount, 0)
       assert.equal(personal.totals.requestCount, 2)
 
       // Personal realtime rankings include devices + projects (no members)
@@ -1904,12 +1892,12 @@ test.group(
       assert.isDefined(orgMemberBucket)
       assert.equal(orgMemberBucket!.totalTokens, 120_000)
       assert.closeTo(orgMemberBucket!.estimatedCostUsd, 0.455, 1e-4)
-      assert.equal(orgMemberBucket!.turnCount, 1)
+      assert.equal(orgMemberBucket!.turnCount, 0)
       assert.equal(orgMemberBucket!.requestCount, 1)
 
       assert.equal(orgRealtime.totals.totalTokens, 204_000)
       assert.closeTo(orgRealtime.totals.estimatedCostUsd, 0.955, 1e-4)
-      assert.equal(orgRealtime.totals.turnCount, 2)
+      assert.equal(orgRealtime.totals.turnCount, 0)
       assert.equal(orgRealtime.totals.requestCount, 3)
 
       // Organization realtime rankings include members + projects and NEVER expose private devices
@@ -1992,11 +1980,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDeviceId, memberDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDeviceId, memberDeviceId],
+        userIds: [owner?.id, member?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -2188,11 +2175,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDevice1Id, ownerDevice2Id, memberDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDevice1Id, ownerDevice2Id, memberDeviceId],
+        userIds: [owner?.id, member?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -2431,11 +2417,10 @@ test.group(
     })
 
     group.teardown(async () => {
-      const deviceIds = [ownerDeviceId, memberDeviceId].filter(Boolean)
-      if (deviceIds.length > 0) {
-        await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-        await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-      }
+      await cleanupTelemetryForTest({
+        deviceIds: [ownerDeviceId, memberDeviceId],
+        userIds: [owner?.id, member?.id, outsider?.id],
+      })
       if (orgId) {
         await Organization.query().where('id', orgId).delete()
       }
@@ -2584,11 +2569,10 @@ test.group('GET /api/v1/analytics/models-tools/personal (PostgreSQL functional)'
   })
 
   group.teardown(async () => {
-    const deviceIds = [ownerDeviceId, otherDeviceId].filter(Boolean)
-    if (deviceIds.length > 0) {
-      await db.from('telemetry_requests').whereIn('device_id', deviceIds).delete()
-      await db.from('telemetry_turns').whereIn('device_id', deviceIds).delete()
-    }
+    await cleanupTelemetryForTest({
+      deviceIds: [ownerDeviceId, otherDeviceId],
+      userIds: [owner?.id, otherUser?.id],
+    })
     for (const user of [owner, otherUser]) {
       if (user) await user.delete()
     }

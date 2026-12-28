@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { DiskSpoolStore, resolveReporterPaths } from '@toktaken/harness-core'
+import { DiskSpoolStore, RelayServer, resolveReporterPaths } from '@toktaken/harness-core'
+import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
 import { createDefaultHarnessRegistry, runCli } from '../src/index.js'
 
 describe('toktaken CLI', () => {
@@ -536,6 +537,220 @@ describe('toktaken CLI', () => {
         0
       )
     } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('supports `toktaken relay status|stop`, reports relay state in status/doctor, and routes realtime + turn hooks through RelayServer', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-relay-'))
+    let relay: RelayServer | null = null
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await runCli({
+        argv: ['config', 'set', '--api-url', 'http://127.0.0.1:9', '--device-key', 'tt_dev_relay_cli_key_123'],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+
+      // 1. Before starting relay: `relay status` and `doctor` report `stopped (on-demand)`.
+      let stoppedStatusOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['relay', 'status'],
+          registry,
+          paths,
+          env,
+          stdout: (c) => {
+            stoppedStatusOut += c
+          },
+        }),
+        0
+      )
+      assert.match(stoppedStatusOut, /stopped \(on-demand\)/)
+
+      // 2. Start RelayServer and verify `relay status --json`, `status`, and `doctor` report running pid.
+      const realtimeReceived: TelemetryRealtimeIngestInput[] = []
+      const turnsReceived: string[] = []
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith('/api/v1/health')) {
+          return new Response(JSON.stringify({ data: { service: 'api', telemetryDriver: 'postgres' } }), {
+            status: 200,
+          })
+        }
+        if (url.endsWith('/api/v1/ingest/realtime')) {
+          realtimeReceived.push(JSON.parse(String(init?.body)) as TelemetryRealtimeIngestInput)
+          return new Response(null, { status: 204 })
+        }
+        const body = JSON.parse(String(init?.body)) as { turnId: string; sessionId: string; requests: unknown[] }
+        turnsReceived.push(body.turnId)
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: body.turnId,
+              sessionId: body.sessionId,
+              deviceId: 'dev_cli_relay',
+              acceptedRequests: body.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      relay = new RelayServer({
+        paths,
+        env,
+        coalesceMs: 25,
+        fetchImpl: mockFetch,
+      })
+      await relay.start()
+
+      let relayJsonOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['relay', 'status', '--json'],
+          registry,
+          paths,
+          env,
+          stdout: (c) => {
+            relayJsonOut += c
+          },
+        }),
+        0
+      )
+      const parsedRelayStatus = JSON.parse(relayJsonOut) as { running: boolean; pid: number }
+      assert.equal(parsedRelayStatus.running, true)
+      assert.equal(parsedRelayStatus.pid, process.pid)
+
+      let doctorOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['doctor'],
+          registry,
+          paths,
+          env,
+          fetchImpl: mockFetch,
+          stdout: (c) => {
+            doctorOut += c
+          },
+        }),
+        0
+      )
+      assert.match(doctorOut, /Relay\s+:\s+running \(pid=/)
+
+      // 3. Invoke `hook antigravity-cli PostInvocation` -> sends realtime pulse through RelayServer!
+      const convId = '77777777-8888-9999-aaaa-bbbbbbbbbbbb'
+      const logsDir = path.join(
+        tmpDir,
+        '.gemini',
+        'antigravity-cli',
+        'brain',
+        convId,
+        '.system_generated',
+        'logs'
+      )
+      await mkdir(logsDir, { recursive: true })
+      const transcriptPath = path.join(logsDir, 'transcript.jsonl')
+      await writeFile(
+        transcriptPath,
+        `${[
+          JSON.stringify({
+            step_index: 0,
+            type: 'USER_INPUT',
+            status: 'DONE',
+            created_at: '2026-12-28T02:00:00Z',
+          }),
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: '2026-12-28T02:00:02Z',
+            model: 'gemini-4-neon-high',
+            input_tokens: 900,
+            output_tokens: 60,
+          }),
+        ].join('\n')}\n`,
+        'utf8'
+      )
+
+      let postInvOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['hook', 'antigravity-cli', 'PostInvocation'],
+          registry,
+          paths,
+          env,
+          fetchImpl: mockFetch,
+          stdinText: JSON.stringify({
+            conversationId: convId,
+            transcriptPath,
+            cwd: '/tmp/cli-relay-project',
+            hookEventName: 'PostInvocation',
+          }),
+          stdout: (c) => {
+            postInvOut += c
+          },
+        }),
+        0
+      )
+      assert.deepEqual(JSON.parse(postInvOut), {})
+
+      const deadline = Date.now() + 2_000
+      while (realtimeReceived.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      assert.equal(realtimeReceived.length, 1)
+      assert.equal(realtimeReceived[0]?.requests[0]?.requestId, `${convId}:step:1`)
+
+      // 4. Invoke `hook antigravity-cli Stop --sync` -> routes spool flush through RelayServer!
+      assert.equal(
+        await runCli({
+          argv: ['hook', 'antigravity-cli', 'Stop', '--sync'],
+          registry,
+          paths,
+          env,
+          fetchImpl: mockFetch,
+          stdinText: JSON.stringify({
+            conversationId: convId,
+            transcriptPath,
+            cwd: '/tmp/cli-relay-project',
+            terminationReason: 'NO_TOOL_CALL',
+          }),
+          stdout: () => {},
+        }),
+        0
+      )
+      assert.deepEqual(turnsReceived, [`${convId}:t:0`])
+
+      // 5. `toktaken relay stop` shuts down the running relay cleanly.
+      let stopOut = ''
+      assert.equal(
+        await runCli({
+          argv: ['relay', 'stop'],
+          registry,
+          paths,
+          env,
+          stdout: (c) => {
+            stopOut += c
+          },
+        }),
+        0
+      )
+      assert.match(stopOut, /Stopped relay/)
+      await relay.waitUntilStopped()
+      relay = null
+    } finally {
+      await relay?.stop()
       await rm(tmpDir, { recursive: true, force: true })
     }
   })

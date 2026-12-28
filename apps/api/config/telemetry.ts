@@ -10,6 +10,8 @@ export interface PostgresTelemetryDriverConfig {
   requestsTable: string
   /** Whether TimescaleDB hypertable optimizations may be used when installed */
   enableTimescaleExtensions: boolean
+  /** Whether analytical queries route through 1h/1d pre-aggregated rollup tables (defaults to true) */
+  enableRollupReads?: boolean
 }
 
 export interface DorisTelemetryDriverConfig {
@@ -28,8 +30,18 @@ export interface DorisTelemetryDriverConfig {
   requestsTable: string
 }
 
+export interface TelemetryRollupWorkerConfig {
+  /** Whether to run the embedded periodic dirty-rollup worker inside the HTTP web process */
+  enabled: boolean
+  /** Poll interval in milliseconds between dirty-bucket flush passes */
+  intervalMs: number
+  /** Maximum dirty hour buckets processed per tick */
+  batchSize: number
+}
+
 export interface TelemetryConfig {
   default: TelemetryStoreDriverName
+  rollupWorker?: TelemetryRollupWorkerConfig
   drivers: {
     postgres: PostgresTelemetryDriverConfig
     doris: DorisTelemetryDriverConfig
@@ -39,12 +51,19 @@ export interface TelemetryConfig {
 const telemetryConfig: TelemetryConfig = {
   default: env.get('TELEMETRY_STORE_DRIVER') ?? 'postgres',
 
+  rollupWorker: {
+    enabled: env.get('TELEMETRY_EMBEDDED_ROLLUP_WORKER') ?? env.get('NODE_ENV') === 'development',
+    intervalMs: Math.max(250, env.get('TELEMETRY_ROLLUP_WORKER_INTERVAL_MS') ?? 5_000),
+    batchSize: 100,
+  },
+
   drivers: {
     postgres: {
       connection: 'pg',
       turnsTable: 'telemetry_turns',
       requestsTable: 'telemetry_requests',
       enableTimescaleExtensions: true,
+      enableRollupReads: env.get('TELEMETRY_ROLLUP_READS_ENABLED') ?? true,
     },
 
     doris: {

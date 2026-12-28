@@ -92,8 +92,12 @@ export interface ApiDefinition {
     organization: typeof routes['analytics.organization']
   }
   ingest: {
+    realtime: {
+      store: typeof routes['ingest.realtime.store']
+    }
     turns: {
       store: typeof routes['ingest.turns.store']
+      storeBatch: typeof routes['ingest.turns.storeBatch']
     }
   }
 }

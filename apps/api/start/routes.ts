@@ -191,7 +191,11 @@ router
 
     router
       .group(() => {
+        router.post('realtime', [controllers.TelemetryIngest, 'storeRealtime']).as('realtime.store')
         router.post('turns', [controllers.TelemetryIngest, 'storeTurn']).as('turns.store')
+        router
+          .post('turns/batch', [controllers.TelemetryIngest, 'storeTurnBatch'])
+          .as('turns.storeBatch')
       })
       .prefix('ingest')
       .as('ingest')

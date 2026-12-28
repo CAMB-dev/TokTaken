@@ -11,6 +11,7 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
@@ -44,6 +45,19 @@ class StubTelemetryStore extends TelemetryStoreContract {
       acceptedRequests: 0,
       duplicate: false,
       driver: 'postgres',
+    }
+  }
+
+  async ingestTurnBatch(
+    _records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    return {
+      totalTurns: 0,
+      acceptedTurns: 0,
+      duplicateTurns: 0,
+      acceptedRequests: 0,
+      driver: 'postgres',
+      results: [],
     }
   }
 

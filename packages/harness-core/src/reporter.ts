@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
-import { IngestHttpError, TokTakenIngestClient } from './client.js'
+import {
+  IngestHttpError,
+  TokTakenIngestClient,
+  type TokTakenTransportClient,
+} from './client.js'
 import { DEFAULT_UPSTREAM_NAME, normalizeUpstreamName } from './config.js'
 import { sanitizeTurnPayload } from './normalizer.js'
 import { DiskSpoolStore, isPendingForUpstream } from './spool.js'
@@ -16,15 +20,25 @@ import type {
 } from './types.js'
 
 const MAX_RETRY_ATTEMPTS = 20
+const BATCH_FLUSH_SIZE = 50
+
+interface PreparedFlushItem {
+  entry: SpoolEntry
+  deliveries: Record<string, SpoolTargetDelivery>
+  mutated: boolean
+  maxAttempts: number
+  latestAttemptAt?: string
+  latestError?: string
+}
 
 export interface TelemetryReporterOptions {
   config: ResolvedReporterConfig
   spool: DiskSpoolStore
   logger: ReporterLogger
   /** Legacy single-upstream client override (bound to the primary upstream). */
-  client?: TokTakenIngestClient
+  client?: TokTakenTransportClient
   /** Optional per-upstream client map keyed by upstream name. */
-  clients?: Record<string, TokTakenIngestClient>
+  clients?: Record<string, TokTakenTransportClient>
   /** Optional custom fetch implementation used when constructing upstream clients. */
   fetchImpl?: typeof fetch
 }
@@ -49,7 +63,7 @@ export class TelemetryReporter {
   private readonly spool: DiskSpoolStore
   private readonly logger: ReporterLogger
   private readonly allUpstreams: ResolvedUpstreamConfig[]
-  private readonly clientByUpstream: Map<string, TokTakenIngestClient>
+  private readonly clientByUpstream: Map<string, TokTakenTransportClient>
 
   constructor(options: TelemetryReporterOptions) {
     this.config = options.config
@@ -260,173 +274,121 @@ export class TelemetryReporter {
     // Per-upstream circuit breaker: if one upstream hits auth failure or network outage,
     // stop sending further turns to THAT upstream in this flush while healthy upstreams keep draining.
     const abortedUpstreams = new Set<string>()
+    const batchUnsupportedUpstreams = new Set<string>()
     let processedCount = 0
+    let entryCursor = 0
 
-    for (const entry of entries) {
-      if (processedCount >= limit) break
+    while (entryCursor < entries.length && processedCount < limit) {
+      const chunk: PreparedFlushItem[] = []
+      const maxChunkItems = Math.min(BATCH_FLUSH_SIZE, limit - processedCount)
 
-      // Materialize legacy entries (without explicit `deliveries`) against all currently enabled upstreams.
-      const deliveries: Record<string, SpoolTargetDelivery> = entry.deliveries
-        ? cloneDeliveries(entry.deliveries)
-        : Object.fromEntries(
-            enabledNames.map((name) => [
-              name,
-              {
-                status: 'pending' as const,
-                attempts: entry.attempts,
-                ...(entry.lastAttemptAt ? { lastAttemptAt: entry.lastAttemptAt } : {}),
-                ...(entry.lastError ? { lastError: entry.lastError } : {}),
-              },
-            ])
-          )
+      while (entryCursor < entries.length && chunk.length < maxChunkItems) {
+        const entry = entries[entryCursor]!
+        entryCursor += 1
 
-      // Determine which selected upstreams still need delivery and haven't tripped their circuit breaker.
-      const dueUpstreams = targetUpstreams.filter(
-        (u) => !abortedUpstreams.has(u.name) && deliveries[u.name]?.status === 'pending'
-      )
+        // Materialize legacy entries (without explicit `deliveries`) against all currently enabled upstreams.
+        const deliveries: Record<string, SpoolTargetDelivery> = entry.deliveries
+          ? cloneDeliveries(entry.deliveries)
+          : Object.fromEntries(
+              enabledNames.map((name) => [
+                name,
+                {
+                  status: 'pending' as const,
+                  attempts: entry.attempts,
+                  ...(entry.lastAttemptAt ? { lastAttemptAt: entry.lastAttemptAt } : {}),
+                  ...(entry.lastError ? { lastError: entry.lastError } : {}),
+                },
+              ])
+            )
 
-      if (dueUpstreams.length === 0) {
-        // Clean up orphaned entries whose only pending targets were removed from config.
-        if (!hasActivePendingDelivery(deliveries, configuredNames)) {
-          await this.spool.remove(entry.id)
+        // Determine which selected upstreams still need delivery and haven't tripped their circuit breaker.
+        const dueUpstreams = targetUpstreams.filter(
+          (u) => !abortedUpstreams.has(u.name) && deliveries[u.name]?.status === 'pending'
+        )
+
+        if (dueUpstreams.length === 0) {
+          // Clean up orphaned entries whose only pending targets were removed from config.
+          if (!hasActivePendingDelivery(deliveries, configuredNames)) {
+            await this.spool.remove(entry.id)
+          }
+          continue
         }
-        continue
+
+        chunk.push({
+          entry,
+          deliveries,
+          mutated: !entry.deliveries,
+          maxAttempts: entry.attempts,
+          ...(entry.lastAttemptAt ? { latestAttemptAt: entry.lastAttemptAt } : {}),
+          ...(entry.lastError ? { latestError: entry.lastError } : {}),
+        })
+        processedCount += 1
       }
 
-      processedCount += 1
-      let mutated = !entry.deliveries
-      let maxAttempts = entry.attempts
-      let latestAttemptAt = entry.lastAttemptAt
-      let latestError = entry.lastError
+      if (chunk.length === 0) {
+        break
+      }
+
+      const activeUpstreams = targetUpstreams.filter((u) => !abortedUpstreams.has(u.name))
 
       await Promise.all(
-        dueUpstreams.map(async (upstream) => {
+        activeUpstreams.map(async (upstream) => {
+          const upstreamItems = chunk.filter(
+            (item) => item.deliveries[upstream.name]?.status === 'pending'
+          )
+          if (upstreamItems.length === 0) {
+            return
+          }
+
           const client = this.clientByUpstream.get(upstream.name)!
           const stats = statsByUpstream.get(upstream.name)!
-          const currentState = deliveries[upstream.name] ?? {
-            status: 'pending' as const,
-            attempts: 0,
-          }
-          const nowIso = new Date().toISOString()
 
-          try {
-            const result = await client.ingestTurn(entry.payload)
-            deliveries[upstream.name] = {
-              status: result.duplicate ? 'duplicate' : 'sent',
-              attempts: currentState.attempts + 1,
-              lastAttemptAt: nowIso,
-            }
-            mutated = true
-            if (result.duplicate) {
-              stats.duplicates += 1
-            } else {
-              stats.sent += 1
-            }
-            this.logger.debug('Flushed spooled turn', {
-              upstream: upstream.name,
-              spoolId: entry.id,
-              turnId: result.turnId,
-              duplicate: result.duplicate,
+          if (
+            upstreamItems.length > 1 &&
+            !batchUnsupportedUpstreams.has(upstream.name) &&
+            typeof client.ingestTurnsBatch === 'function'
+          ) {
+            await this.deliverChunkBatchWithFallback({
+              upstream,
+              client,
+              items: upstreamItems,
+              stats,
+              abortedUpstreams,
+              batchUnsupportedUpstreams,
+              isMultiUpstream,
             })
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            const nextAttempts = currentState.attempts + 1
-            maxAttempts = Math.max(maxAttempts, nextAttempts)
-            latestAttemptAt = nowIso
-            latestError = message.slice(0, 500)
+            return
+          }
 
-            if (error instanceof IngestHttpError) {
-              if (!error.retryable) {
-                const reason = `${error.code}: ${error.message}`
-                await this.spool.writeDeadLetterForUpstream(
-                  entry,
-                  upstream.name,
-                  reason,
-                  isMultiUpstream
-                )
-                deliveries[upstream.name] = {
-                  status: 'dropped',
-                  attempts: nextAttempts,
-                  lastAttemptAt: nowIso,
-                  lastError: reason.slice(0, 500),
-                }
-                mutated = true
-                stats.dropped += 1
-                this.logger.error('Moved invalid turn payload to dead-letter', {
-                  upstream: upstream.name,
-                  spoolId: entry.id,
-                  code: error.code,
-                  error: error.message,
-                })
-                return
-              }
-
-              if (error.authFailure) {
-                // Keep pending items intact until credentials are fixed; stop hammering this upstream.
-                stats.deferred += 1
-                abortedUpstreams.add(upstream.name)
-                this.logger.warn('Deferred spool flush due to missing or rejected device key', {
-                  upstream: upstream.name,
-                  code: error.code,
-                  error: error.message,
-                })
-                return
-              }
+          for (const item of upstreamItems) {
+            if (abortedUpstreams.has(upstream.name)) {
+              break
             }
-
-            if (nextAttempts >= MAX_RETRY_ATTEMPTS) {
-              const reason = `Exceeded max retries: ${message}`
-              await this.spool.writeDeadLetterForUpstream(
-                entry,
-                upstream.name,
-                reason,
-                isMultiUpstream
-              )
-              deliveries[upstream.name] = {
-                status: 'dropped',
-                attempts: nextAttempts,
-                lastAttemptAt: nowIso,
-                lastError: reason.slice(0, 500),
-              }
-              mutated = true
-              stats.dropped += 1
-              this.logger.error('Moved turn payload to dead-letter after max retries', {
-                upstream: upstream.name,
-                spoolId: entry.id,
-                error: message,
-              })
-              return
-            }
-
-            deliveries[upstream.name] = {
-              status: 'pending',
-              attempts: nextAttempts,
-              lastAttemptAt: nowIso,
-              lastError: message.slice(0, 500),
-            }
-            mutated = true
-            stats.deferred += 1
-            abortedUpstreams.add(upstream.name)
-            this.logger.warn('Deferred spool flush after transient failure', {
-              upstream: upstream.name,
-              spoolId: entry.id,
-              error: message,
+            await this.deliverSingleItem({
+              upstream,
+              client,
+              item,
+              stats,
+              abortedUpstreams,
+              isMultiUpstream,
             })
           }
         })
       )
 
-      if (!hasActivePendingDelivery(deliveries, configuredNames)) {
-        await this.spool.remove(entry.id)
-      } else if (mutated) {
-        const updatedEntry: SpoolEntry = {
-          ...entry,
-          attempts: maxAttempts,
-          ...(latestAttemptAt ? { lastAttemptAt: latestAttemptAt } : {}),
-          ...(latestError ? { lastError: latestError } : {}),
-          deliveries,
+      for (const item of chunk) {
+        if (!hasActivePendingDelivery(item.deliveries, configuredNames)) {
+          await this.spool.remove(item.entry.id)
+        } else if (item.mutated) {
+          const updatedEntry: SpoolEntry = {
+            ...item.entry,
+            attempts: item.maxAttempts,
+            ...(item.latestAttemptAt ? { lastAttemptAt: item.latestAttemptAt } : {}),
+            ...(item.latestError ? { lastError: item.latestError } : {}),
+            deliveries: item.deliveries,
+          }
+          await this.spool.updateEntry(updatedEntry)
         }
-        await this.spool.updateEntry(updatedEntry)
       }
 
       if (abortedUpstreams.size >= targetUpstreams.length) {
@@ -481,6 +443,273 @@ export class TelemetryReporter {
     } catch (error) {
       this.logger.warn('Failed to spawn detached background flush', {
         error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  private async deliverChunkBatchWithFallback(params: {
+    upstream: ResolvedUpstreamConfig
+    client: TokTakenTransportClient
+    items: PreparedFlushItem[]
+    stats: UpstreamFlushSummary
+    abortedUpstreams: Set<string>
+    batchUnsupportedUpstreams: Set<string>
+    isMultiUpstream: boolean
+  }): Promise<void> {
+    const {
+      upstream,
+      client,
+      items,
+      stats,
+      abortedUpstreams,
+      batchUnsupportedUpstreams,
+      isMultiUpstream,
+    } = params
+    const nowIso = new Date().toISOString()
+
+    try {
+      const batchResult = await client.ingestTurnsBatch!(items.map((item) => item.entry.payload))
+
+      for (const [idx, item] of items.entries()) {
+        const turnResult = batchResult.results[idx]
+        const isDuplicate = Boolean(turnResult?.duplicate)
+        const currentState = item.deliveries[upstream.name] ?? {
+          status: 'pending' as const,
+          attempts: 0,
+        }
+        item.deliveries[upstream.name] = {
+          status: isDuplicate ? 'duplicate' : 'sent',
+          attempts: currentState.attempts + 1,
+          lastAttemptAt: nowIso,
+        }
+        item.mutated = true
+        if (isDuplicate) {
+          stats.duplicates += 1
+        } else {
+          stats.sent += 1
+        }
+      }
+
+      this.logger.debug('Flushed spooled turn batch', {
+        upstream: upstream.name,
+        totalTurns: batchResult.totalTurns,
+        acceptedTurns: batchResult.acceptedTurns,
+        duplicateTurns: batchResult.duplicateTurns,
+      })
+    } catch (error) {
+      if (
+        error instanceof IngestHttpError &&
+        (error.status === 404 || error.status === 400 || error.status === 422 || !error.retryable)
+      ) {
+        if (error.status === 404) {
+          batchUnsupportedUpstreams.add(upstream.name)
+        }
+        this.logger.warn('Batch ingest rejected or unsupported; falling back to per-turn flush', {
+          upstream: upstream.name,
+          status: error.status,
+          code: error.code,
+          chunkSize: items.length,
+        })
+
+        for (const item of items) {
+          if (abortedUpstreams.has(upstream.name)) {
+            break
+          }
+          await this.deliverSingleItem({
+            upstream,
+            client,
+            item,
+            stats,
+            abortedUpstreams,
+            isMultiUpstream,
+          })
+        }
+        return
+      }
+
+      const message = error instanceof Error ? error.message : String(error)
+
+      if (error instanceof IngestHttpError && error.authFailure) {
+        stats.deferred += items.length
+        abortedUpstreams.add(upstream.name)
+        this.logger.warn('Deferred batch spool flush due to missing or rejected device key', {
+          upstream: upstream.name,
+          code: error.code,
+          error: error.message,
+          chunkSize: items.length,
+        })
+        return
+      }
+
+      for (const item of items) {
+        const currentState = item.deliveries[upstream.name] ?? {
+          status: 'pending' as const,
+          attempts: 0,
+        }
+        const nextAttempts = currentState.attempts + 1
+        item.maxAttempts = Math.max(item.maxAttempts, nextAttempts)
+        item.latestAttemptAt = nowIso
+        item.latestError = message.slice(0, 500)
+
+        if (nextAttempts >= MAX_RETRY_ATTEMPTS) {
+          const reason = `Exceeded max retries: ${message}`
+          await this.spool.writeDeadLetterForUpstream(
+            item.entry,
+            upstream.name,
+            reason,
+            isMultiUpstream
+          )
+          item.deliveries[upstream.name] = {
+            status: 'dropped',
+            attempts: nextAttempts,
+            lastAttemptAt: nowIso,
+            lastError: reason.slice(0, 500),
+          }
+          item.mutated = true
+          stats.dropped += 1
+          this.logger.error('Moved turn payload to dead-letter after max retries', {
+            upstream: upstream.name,
+            spoolId: item.entry.id,
+            error: message,
+          })
+        } else {
+          item.deliveries[upstream.name] = {
+            status: 'pending',
+            attempts: nextAttempts,
+            lastAttemptAt: nowIso,
+            lastError: message.slice(0, 500),
+          }
+          item.mutated = true
+          stats.deferred += 1
+        }
+      }
+
+      abortedUpstreams.add(upstream.name)
+      this.logger.warn('Deferred batch spool flush after transient failure', {
+        upstream: upstream.name,
+        chunkSize: items.length,
+        error: message,
+      })
+    }
+  }
+
+  private async deliverSingleItem(params: {
+    upstream: ResolvedUpstreamConfig
+    client: TokTakenTransportClient
+    item: PreparedFlushItem
+    stats: UpstreamFlushSummary
+    abortedUpstreams: Set<string>
+    isMultiUpstream: boolean
+  }): Promise<void> {
+    const { upstream, client, item, stats, abortedUpstreams, isMultiUpstream } = params
+    const currentState = item.deliveries[upstream.name] ?? {
+      status: 'pending' as const,
+      attempts: 0,
+    }
+    const nowIso = new Date().toISOString()
+
+    try {
+      const result = await client.ingestTurn(item.entry.payload)
+      item.deliveries[upstream.name] = {
+        status: result.duplicate ? 'duplicate' : 'sent',
+        attempts: currentState.attempts + 1,
+        lastAttemptAt: nowIso,
+      }
+      item.mutated = true
+      if (result.duplicate) {
+        stats.duplicates += 1
+      } else {
+        stats.sent += 1
+      }
+      this.logger.debug('Flushed spooled turn', {
+        upstream: upstream.name,
+        spoolId: item.entry.id,
+        turnId: result.turnId,
+        duplicate: result.duplicate,
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const nextAttempts = currentState.attempts + 1
+      item.maxAttempts = Math.max(item.maxAttempts, nextAttempts)
+      item.latestAttemptAt = nowIso
+      item.latestError = message.slice(0, 500)
+
+      if (error instanceof IngestHttpError) {
+        if (!error.retryable) {
+          const reason = `${error.code}: ${error.message}`
+          await this.spool.writeDeadLetterForUpstream(
+            item.entry,
+            upstream.name,
+            reason,
+            isMultiUpstream
+          )
+          item.deliveries[upstream.name] = {
+            status: 'dropped',
+            attempts: nextAttempts,
+            lastAttemptAt: nowIso,
+            lastError: reason.slice(0, 500),
+          }
+          item.mutated = true
+          stats.dropped += 1
+          this.logger.error('Moved invalid turn payload to dead-letter', {
+            upstream: upstream.name,
+            spoolId: item.entry.id,
+            code: error.code,
+            error: error.message,
+          })
+          return
+        }
+
+        if (error.authFailure) {
+          // Keep pending items intact until credentials are fixed; stop hammering this upstream.
+          stats.deferred += 1
+          abortedUpstreams.add(upstream.name)
+          this.logger.warn('Deferred spool flush due to missing or rejected device key', {
+            upstream: upstream.name,
+            code: error.code,
+            error: error.message,
+          })
+          return
+        }
+      }
+
+      if (nextAttempts >= MAX_RETRY_ATTEMPTS) {
+        const reason = `Exceeded max retries: ${message}`
+        await this.spool.writeDeadLetterForUpstream(
+          item.entry,
+          upstream.name,
+          reason,
+          isMultiUpstream
+        )
+        item.deliveries[upstream.name] = {
+          status: 'dropped',
+          attempts: nextAttempts,
+          lastAttemptAt: nowIso,
+          lastError: reason.slice(0, 500),
+        }
+        item.mutated = true
+        stats.dropped += 1
+        this.logger.error('Moved turn payload to dead-letter after max retries', {
+          upstream: upstream.name,
+          spoolId: item.entry.id,
+          error: message,
+        })
+        return
+      }
+
+      item.deliveries[upstream.name] = {
+        status: 'pending',
+        attempts: nextAttempts,
+        lastAttemptAt: nowIso,
+        lastError: message.slice(0, 500),
+      }
+      item.mutated = true
+      stats.deferred += 1
+      abortedUpstreams.add(upstream.name)
+      this.logger.warn('Deferred spool flush after transient failure', {
+        upstream: upstream.name,
+        spoolId: item.entry.id,
+        error: message,
       })
     }
   }

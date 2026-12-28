@@ -48,6 +48,11 @@ function normalizeTzOffsetMinutes(value?: number): number {
   return Math.max(-720, Math.min(840, Math.trunc(value)))
 }
 
+function roundUsd4(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.round(value * 10_000) / 10_000
+}
+
 function clampedRate(numerator: number, denominator: number): number {
   if (
     !Number.isFinite(numerator) ||
@@ -195,9 +200,12 @@ export function buildOrganizationLeaderboardMembers(options: {
 
   const topModelByUser = pickTopSecondaryByPrimary(userModelBreakdowns)
   const topHarnessByUser = pickTopSecondaryByPrimary(userHarnessBreakdowns)
-  const costByUser = buildCostByKeyFromModelPairs(userModelBreakdowns, modelPricingService, {
-    keySide: 'primary',
-  })
+  const needsFallbackCost = userBreakdowns.some((row) => typeof row.totalCostUsd !== 'number')
+  const costByUser = needsFallbackCost
+    ? buildCostByKeyFromModelPairs(userModelBreakdowns, modelPricingService, {
+        keySide: 'primary',
+      })
+    : null
 
   const candidates: MemberCandidate[] = []
   let sumTotalTokens = 0
@@ -217,7 +225,10 @@ export function buildOrganizationLeaderboardMembers(options: {
     const outputTokens = Math.max(0, row.outputTokens)
     const reasoningTokens = Math.min(outputTokens, Math.max(0, row.reasoningTokens))
     const cacheReadTokens = Math.max(0, row.cacheReadTokens)
-    const estimatedCostUsd = Math.max(0, costByUser.get(row.key) ?? 0)
+    const estimatedCostUsd =
+      typeof row.totalCostUsd === 'number'
+        ? Math.max(0, row.totalCostUsd)
+        : Math.max(0, costByUser?.get(row.key) ?? 0)
     const turnCount = Math.max(0, row.turnCount)
     const requestCount = Math.max(0, row.requestCount)
     const cacheDenom = inputTokens + cacheReadTokens
@@ -304,7 +315,7 @@ export function buildOrganizationLeaderboardMembers(options: {
       memberCount: members.length,
       activeMemberCount: allRanked.length,
       totalTokens: sumTotalTokens,
-      estimatedCostUsd: sumEstimatedCostUsd,
+      estimatedCostUsd: roundUsd4(sumEstimatedCostUsd),
       turnCount: sumTurnCount,
       requestCount: sumRequestCount,
       reasoningTokens: sumReasoningTokens,
@@ -449,8 +460,9 @@ export function buildOrganizationLeaderboardDimensionRankings(options: {
   } = options
 
   const memberCounts = countDistinctMembersByDimension(userDimensionBreakdowns, memberUserIds)
+  const needsFallbackCost = dimensionBreakdowns.some((row) => typeof row.totalCostUsd !== 'number')
   const costByHarness =
-    dimension === 'harness'
+    dimension === 'harness' && needsFallbackCost
       ? buildCostByKeyFromModelPairs(modelHarnessBreakdowns, modelPricingService, {
           keySide: 'secondary',
         })
@@ -473,18 +485,20 @@ export function buildOrganizationLeaderboardDimensionRankings(options: {
     const requestCount = Math.max(0, row.requestCount)
     const cacheDenom = inputTokens + cacheReadTokens
     const estimatedCostUsd =
-      dimension === 'model'
-        ? Math.max(
-            0,
-            modelPricingService.estimateUsageCost(key, {
-              inputTokens: row.inputTokens,
-              outputTokens: row.outputTokens,
-              cacheReadTokens: row.cacheReadTokens,
-              cacheWriteTokens: row.cacheWriteTokens,
-              cacheWriteByTtl: row.cacheWriteByTtl,
-            }).estimatedCostUsd
-          )
-        : Math.max(0, costByHarness?.get(key) ?? 0)
+      typeof row.totalCostUsd === 'number'
+        ? Math.max(0, row.totalCostUsd)
+        : dimension === 'model'
+          ? Math.max(
+              0,
+              modelPricingService.estimateUsageCost(key, {
+                inputTokens: row.inputTokens,
+                outputTokens: row.outputTokens,
+                cacheReadTokens: row.cacheReadTokens,
+                cacheWriteTokens: row.cacheWriteTokens,
+                cacheWriteByTtl: row.cacheWriteByTtl,
+              }).estimatedCostUsd
+            )
+          : Math.max(0, costByHarness?.get(key) ?? 0)
 
     sumTotalTokens += totalTokens
     sumEstimatedCostUsd += estimatedCostUsd
@@ -666,6 +680,10 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
   const perSlotMaps: Array<Map<string, RawSegmentAcc>> = slots.slotStartsMs.map(() => new Map())
   const globalTotals = new Map<string, RawSegmentAcc>()
 
+  const hasExplicitHarnessCostAttribution = Boolean(
+    dimension === 'harness' && costAttributionPoints && costAttributionPoints.length > 0
+  )
+
   for (const row of rawPoints) {
     const dimKey = (row.dimensions[dimension] ?? '').trim()
     if (!dimKey) continue
@@ -679,19 +697,23 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
     const turnCount = Math.max(0, row.turnCount ?? 0)
     const outputTokens = Math.max(0, row.outputTokens)
     const reasoningTokens = Math.min(outputTokens, Math.max(0, row.reasoningTokens))
-    const estimatedCostUsd =
-      dimension === 'model'
-        ? Math.max(
-            0,
-            modelPricingService.estimateUsageCost(dimKey, {
-              inputTokens: row.inputTokens,
-              outputTokens: row.outputTokens,
-              cacheReadTokens: row.cacheReadTokens,
-              cacheWriteTokens: row.cacheWriteTokens,
-              cacheWriteByTtl: row.cacheWriteByTtl,
-            }).estimatedCostUsd
-          )
-        : 0
+    const hasPointMaterializedCost = typeof row.cacheSavingsUsd === 'number' || row.totalCostUsd > 0
+    const estimatedCostUsd = hasExplicitHarnessCostAttribution
+      ? 0
+      : hasPointMaterializedCost
+        ? Math.max(0, row.totalCostUsd)
+        : dimension === 'model'
+          ? Math.max(
+              0,
+              modelPricingService.estimateUsageCost(dimKey, {
+                inputTokens: row.inputTokens,
+                outputTokens: row.outputTokens,
+                cacheReadTokens: row.cacheReadTokens,
+                cacheWriteTokens: row.cacheWriteTokens,
+                cacheWriteByTtl: row.cacheWriteByTtl,
+              }).estimatedCostUsd
+            )
+          : Math.max(0, row.totalCostUsd)
 
     if (totalTokens <= 0 && turnCount <= 0 && reasoningTokens <= 0 && estimatedCostUsd <= 0) {
       continue
@@ -787,7 +809,7 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
     key,
     label: labelByKey?.get(key) || key,
     totalTokens: acc.totalTokens,
-    estimatedCostUsd: acc.estimatedCostUsd,
+    estimatedCostUsd: roundUsd4(acc.estimatedCostUsd),
   }))
 
   let otherTotalTokens = 0
@@ -812,7 +834,7 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
       label: STACKED_SERIES_OTHER_LABEL,
       isOther: true,
       totalTokens: otherTotalTokens,
-      estimatedCostUsd: otherEstimatedCostUsd,
+      estimatedCostUsd: roundUsd4(otherEstimatedCostUsd),
     })
   }
 
@@ -853,15 +875,16 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
         ) {
           continue
         }
+        const segCost = roundUsd4(acc.estimatedCostUsd)
         segments.push({
           key: item.key,
           totalTokens: acc.totalTokens,
-          estimatedCostUsd: acc.estimatedCostUsd,
+          estimatedCostUsd: segCost,
           turnCount: acc.turnCount,
           reasoningTokens: acc.reasoningTokens,
         })
         bucketTotalTokens += acc.totalTokens
-        bucketEstimatedCostUsd += acc.estimatedCostUsd
+        bucketEstimatedCostUsd += segCost
         bucketTurnCount += acc.turnCount
         bucketReasoningTokens += acc.reasoningTokens
       }
@@ -870,7 +893,7 @@ export function buildOrganizationLeaderboardStackedSeries(options: {
         bucketStart: new Date(slotStartMs).toISOString(),
         label: formatLocalTrendBucketLabel(slotStartMs, window.tzOffsetMinutes, labelFormatBucket),
         totalTokens: bucketTotalTokens,
-        estimatedCostUsd: bucketEstimatedCostUsd,
+        estimatedCostUsd: roundUsd4(bucketEstimatedCostUsd),
         turnCount: bucketTurnCount,
         reasoningTokens: bucketReasoningTokens,
         segments,
@@ -989,7 +1012,6 @@ export default class OrganizationLeaderboardService {
       modelHarnessBreakdowns,
       modelTimeSeriesRows,
       harnessTimeSeriesRows,
-      harnessModelTimeSeriesRows,
     ] = await Promise.all([
       this.telemetryStore.queryBreakdown({
         timeRange: window.timeRange,
@@ -1043,13 +1065,6 @@ export default class OrganizationLeaderboardService {
         tzOffsetMinutes,
         filters,
         groupBy: ['harness'],
-      }),
-      this.telemetryStore.queryTimeSeries({
-        timeRange: window.timeRange,
-        bucket: window.bucket,
-        tzOffsetMinutes,
-        filters,
-        groupBy: ['harness', 'model'],
       }),
     ])
 
@@ -1113,7 +1128,6 @@ export default class OrganizationLeaderboardService {
       window,
       dimension: 'harness',
       points: harnessTimeSeriesRows,
-      costAttributionPoints: harnessModelTimeSeriesRows,
       modelPricingService: this.modelPricingService,
       sortBy,
       labelByKey: harnessLabels,

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import type { ReporterPaths } from './types.js'
@@ -5,6 +6,41 @@ import type { ReporterPaths } from './types.js'
 export interface PathOptions {
   homeDir?: string
   env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+}
+
+/**
+ * Resolves the local IPC endpoint (`relay.sock` or Windows named pipe) for the singleton relay.
+ *
+ * Unix domain sockets have a hard OS `sun_path` limit (104 bytes on macOS/BSD, 108 on Linux).
+ * When `<stateDir>/relay.sock` exceeds 90 UTF-8 bytes (e.g. deep temp directories), falls back
+ * deterministically to `<os.tmpdir()>/tt-relay-<sha256(stateDir)[0..16]>.sock`.
+ */
+export function resolveRelaySocketPath(
+  stateDir: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const normalizedStateDir = path.resolve(stateDir)
+  const hash = crypto
+    .createHash('sha256')
+    .update(normalizedStateDir)
+    .digest('hex')
+    .slice(0, 16)
+
+  if (platform === 'win32') {
+    return `\\\\.\\pipe\\toktaken-relay-${hash}`
+  }
+
+  const candidatePath = path.join(normalizedStateDir, 'relay.sock')
+  if (Buffer.byteLength(candidatePath, 'utf8') > 90) {
+    const tmpCandidate = path.join(os.tmpdir(), `tt-relay-${hash}.sock`)
+    if (Buffer.byteLength(tmpCandidate, 'utf8') > 100) {
+      return `/tmp/tt-relay-${hash}.sock`
+    }
+    return tmpCandidate
+  }
+
+  return candidatePath
 }
 
 /**
@@ -13,6 +49,7 @@ export interface PathOptions {
 export function resolveReporterPaths(options: PathOptions = {}): ReporterPaths {
   const env = options.env ?? process.env
   const homeDir = options.homeDir ?? os.homedir()
+  const platform = options.platform ?? process.platform
 
   const configRoot = env.TOKTAKEN_CONFIG_DIR?.trim()
     ? path.resolve(env.TOKTAKEN_CONFIG_DIR.trim())
@@ -32,6 +69,8 @@ export function resolveReporterPaths(options: PathOptions = {}): ReporterPaths {
     spoolDir: path.join(stateRoot, 'spool'),
     deadLetterDir: path.join(stateRoot, 'dead-letter'),
     cursorDir: path.join(stateRoot, 'cursors'),
+    realtimeCursorDir: path.join(stateRoot, 'realtime-cursors'),
+    relaySocketPath: resolveRelaySocketPath(stateRoot, platform),
     logDir: path.join(stateRoot, 'logs'),
     logFile: path.join(stateRoot, 'logs', 'reporter.log'),
   }

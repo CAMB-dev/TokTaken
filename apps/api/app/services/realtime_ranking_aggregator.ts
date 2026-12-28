@@ -16,6 +16,8 @@ export interface AggregateRealtimeRankingsOptions {
 
 interface MinuteBucketAccumulator {
   totalTokens: number
+  directCostUsd: number
+  hasAllMaterializedCost: boolean
   usages: ModelUsageEntry[]
 }
 
@@ -60,11 +62,18 @@ export function aggregateRealtimeRankings(
 
     let acc = buckets.get(bucketMs)
     if (!acc) {
-      acc = { totalTokens: 0, usages: [] }
+      acc = { totalTokens: 0, directCostUsd: 0, hasAllMaterializedCost: true, usages: [] }
       buckets.set(bucketMs, acc)
     }
 
+    const hasPointMaterializedCost =
+      typeof point.cacheSavingsUsd === 'number' || point.totalCostUsd > 0
     acc.totalTokens += point.totalTokens
+    if (hasPointMaterializedCost) {
+      acc.directCostUsd += Math.max(0, point.totalCostUsd)
+    } else {
+      acc.hasAllMaterializedCost = false
+    }
     acc.usages.push({
       model: point.dimensions.model ?? '',
       usage: {
@@ -91,7 +100,11 @@ export function aggregateRealtimeRankings(
 
     for (const [, acc] of ordered) {
       minuteTokens.push(acc.totalTokens)
-      minuteCosts.push(modelPricingService.estimateUsagesCost(acc.usages).estimatedCostUsd)
+      minuteCosts.push(
+        acc.hasAllMaterializedCost
+          ? roundUsd4(acc.directCostUsd)
+          : modelPricingService.estimateUsagesCost(acc.usages).estimatedCostUsd
+      )
     }
 
     const lastIndex = ordered.length - 1

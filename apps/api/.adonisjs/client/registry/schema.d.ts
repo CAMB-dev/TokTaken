@@ -632,6 +632,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organization']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'ingest.realtime.store': {
+    methods: ["POST"]
+    pattern: '/api/v1/ingest/realtime'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/telemetry').ingestRealtimeValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/telemetry').ingestRealtimeValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeRealtime']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeRealtime']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeRealtime']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'ingest.turns.store': {
     methods: ["POST"]
     pattern: '/api/v1/ingest/turns'
@@ -643,6 +656,19 @@ export interface Registry {
       response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>>
       errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>> | { status: 422; response: { errors: SimpleError[] } }
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurn']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'ingest.turns.storeBatch': {
+    methods: ["POST"]
+    pattern: '/api/v1/ingest/turns/batch'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/telemetry').ingestTurnBatchValidator)>>
+      paramsTuple: []
+      params: {}
+      query: ExtractQuery<InferInput<(typeof import('#validators/telemetry').ingestTurnBatchValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurnBatch']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurnBatch']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_ingest_controller').default['storeTurnBatch']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
 }

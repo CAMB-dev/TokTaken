@@ -5,7 +5,8 @@ import TelemetryManager from '#telemetry/telemetry_manager'
 
 /**
  * Binds the pluggable telemetry store manager and default TelemetryStoreContract
- * into the AdonisJS IoC container.
+ * into the AdonisJS IoC container, and manages the optional embedded dirty-rollup
+ * background worker for the HTTP web server process.
  */
 export default class TelemetryProvider {
   constructor(protected app: ApplicationService) {}
@@ -18,6 +19,26 @@ export default class TelemetryProvider {
     this.app.container.bind(TelemetryStoreContract, async (resolver) => {
       const manager = await resolver.make(TelemetryManager)
       return manager.use()
+    })
+  }
+
+  async ready() {
+    const workerConfig = telemetryConfig.rollupWorker
+    if (!workerConfig?.enabled || this.app.inTest || this.app.getEnvironment() !== 'web') {
+      return
+    }
+
+    const [store, logger] = await Promise.all([
+      this.app.container.make(TelemetryStoreContract),
+      this.app.container.make('logger'),
+    ])
+
+    store.startEmbeddedRollupWorker({
+      intervalMs: workerConfig.intervalMs,
+      batchSize: workerConfig.batchSize,
+      onError: (error) => {
+        logger.error({ err: error }, 'Embedded telemetry rollup worker tick failed')
+      },
     })
   }
 

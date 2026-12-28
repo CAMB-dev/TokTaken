@@ -1,0 +1,780 @@
+import { randomUUID } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { configProvider } from '@adonisjs/core'
+import { CookieClient } from '@adonisjs/core/http'
+import app from '@adonisjs/core/services/app'
+import db from '@adonisjs/lucid/services/db'
+import type { ResolvedSessionConfig } from '@adonisjs/session/types'
+import { test } from '@japa/runner'
+import {
+  REALTIME_HTTP_INGEST_PATH,
+  REALTIME_WS_DASHBOARD_PATH,
+  REALTIME_WS_INGEST_PATH,
+  type OverviewRealtimeResponse,
+  type TelemetryIngestWsClientMessage,
+  type TelemetryIngestWsServerMessage,
+  type TelemetryRealtimeWsClientMessage,
+  type TelemetryRealtimeWsServerMessage,
+  type TelemetryTurnIngestInput,
+} from '@toktaken/shared'
+import { WebSocket } from 'ws'
+import Organization from '#models/organization'
+import OrganizationMember from '#models/organization_member'
+import User from '#models/user'
+import DeviceService from '#services/device_service'
+import OrganizationService from '#services/organization_service'
+import { RealtimeTelemetryStoreContract } from '#telemetry/realtime/realtime_store_contract'
+import { cleanupTelemetryForTest } from '#tests/helpers/telemetry_test_cleanup'
+
+function unwrapData<T>(body: unknown): T {
+  return (body as { data: T }).data
+}
+
+async function resolveWsBaseUrl(): Promise<string> {
+  const server = await app.container.make('server')
+  const nodeServer = server.getNodeServer()
+  if (!nodeServer) {
+    throw new Error('Expected Node HTTP server to be running in functional suite')
+  }
+  const address = nodeServer.address() as AddressInfo
+  const host =
+    address.address === '::' || address.address === '0.0.0.0' ? '127.0.0.1' : address.address
+  return `ws://${host}:${address.port}`
+}
+
+interface TestSessionCookieHandle {
+  cookieHeader: string
+  cleanup: () => Promise<void>
+}
+
+async function createWebSessionCookie(user: User): Promise<TestSessionCookieHandle> {
+  const [encryption, authManager] = await Promise.all([
+    app.container.make('encryption'),
+    app.container.make('auth.manager'),
+  ])
+  const sessionConfig = await configProvider.resolve<ResolvedSessionConfig>(
+    app,
+    app.config.get('session')
+  )
+
+  if (!sessionConfig) {
+    throw new Error('Expected resolved session config')
+  }
+
+  const cookieClient = new CookieClient(encryption.use())
+  const authData = await authManager
+    .createAuthenticatorClient()
+    .use('web')
+    .authenticateAsClient(user)
+
+  const sessionId = randomUUID()
+  const signedSessionId = cookieClient.sign(sessionConfig.cookieName, sessionId)
+  if (!signedSessionId) {
+    throw new Error('Failed to sign session ID cookie')
+  }
+
+  const cookies = [`${sessionConfig.cookieName}=${encodeURIComponent(signedSessionId)}`]
+  const sessionValues = (authData.session ?? {}) as Record<string, any>
+
+  if (sessionConfig.store === 'cookie') {
+    const encryptedValues = cookieClient.encrypt(sessionId, sessionValues)
+    if (!encryptedValues) {
+      throw new Error('Failed to encrypt cookie session store payload')
+    }
+    cookies.push(`${sessionId}=${encodeURIComponent(encryptedValues)}`)
+    return {
+      cookieHeader: cookies.join('; '),
+      cleanup: async () => {},
+    }
+  }
+
+  const storeFactory = sessionConfig.stores[sessionConfig.store]
+  const store = storeFactory(null as never, sessionConfig)
+  await store.write(sessionId, sessionValues)
+
+  return {
+    cookieHeader: cookies.join('; '),
+    cleanup: async () => {
+      await store.destroy(sessionId)
+    },
+  }
+}
+
+class WsMessageQueue<T> {
+  readonly #messages: T[] = []
+  readonly #waiters: Array<{
+    predicate: (msg: T) => boolean
+    resolve: (msg: T) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+  }> = []
+
+  constructor(readonly ws: WebSocket) {
+    ws.on('message', (raw) => {
+      const parsed = JSON.parse(raw.toString('utf8')) as T
+      const waiterIndex = this.#waiters.findIndex((w) => w.predicate(parsed))
+      if (waiterIndex >= 0) {
+        const waiter = this.#waiters.splice(waiterIndex, 1)[0]!
+        clearTimeout(waiter.timer)
+        waiter.resolve(parsed)
+      } else {
+        this.#messages.push(parsed)
+      }
+    })
+  }
+
+  next(predicate: (msg: T) => boolean = () => true, timeoutMs = 4000): Promise<T> {
+    const bufferedIndex = this.#messages.findIndex(predicate)
+    if (bufferedIndex >= 0) {
+      return Promise.resolve(this.#messages.splice(bufferedIndex, 1)[0]!)
+    }
+
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.#waiters.findIndex((w) => w.timer === timer)
+        if (idx >= 0) {
+          this.#waiters.splice(idx, 1)
+        }
+        reject(new Error(`Timed out after ${timeoutMs}ms waiting for WebSocket message`))
+      }, timeoutMs)
+
+      this.#waiters.push({ predicate, resolve, reject, timer })
+    })
+  }
+
+  drain(): T[] {
+    return this.#messages.splice(0, this.#messages.length)
+  }
+
+  async close(): Promise<void> {
+    if (this.ws.readyState === WebSocket.CLOSED) {
+      return
+    }
+    await new Promise<void>((resolve) => {
+      this.ws.once('close', () => resolve())
+      this.ws.close()
+    })
+  }
+}
+
+async function connectWs<T>(
+  url: string,
+  headers: Record<string, string> = {}
+): Promise<WsMessageQueue<T>> {
+  const ws = new WebSocket(url, { headers })
+  const queue = new WsMessageQueue<T>(ws)
+
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve())
+    ws.once('unexpected-response', (_req, res) => {
+      reject(new Error(`Unexpected HTTP status ${res.statusCode}`))
+    })
+    ws.once('error', (err) => reject(err))
+  })
+
+  return queue
+}
+
+async function expectUpgradeStatus(
+  url: string,
+  headers: Record<string, string> = {}
+): Promise<number> {
+  const ws = new WebSocket(url, { headers })
+  return new Promise<number>((resolve, reject) => {
+    ws.once('unexpected-response', (_req, res) => {
+      res.resume()
+      ws.terminate()
+      resolve(res.statusCode ?? 0)
+    })
+    ws.once('open', () => {
+      ws.close()
+      reject(new Error('Expected WebSocket upgrade to fail, but connection opened'))
+    })
+    ws.once('error', (err) => reject(err))
+  })
+}
+
+test.group('Realtime HTTP Fallback & Dual-Channel WebSocket Gateway (functional)', (group) => {
+  const suffix = randomUUID().slice(0, 8)
+  const createdDeviceIds: string[] = []
+  let owner: User
+  let member: User
+  let outsider: User
+  let orgId: number
+  let ownerDeviceId: string
+  let ownerDeviceKey: string
+  let memberDeviceId: string
+  let memberDeviceKey: string
+
+  group.setup(async () => {
+    owner = await User.create({
+      displayName: `RT Owner ${suffix}`,
+      email: `rt-owner-${suffix}@toktaken.test`,
+      phoneNumber: null,
+      avatarUrl: null,
+      personalSlug: `rt-owner-${suffix}`,
+    })
+    member = await User.create({
+      displayName: `RT Member ${suffix}`,
+      email: `rt-member-${suffix}@toktaken.test`,
+      phoneNumber: null,
+      avatarUrl: null,
+      personalSlug: `rt-member-${suffix}`,
+    })
+    outsider = await User.create({
+      displayName: `RT Outsider ${suffix}`,
+      email: `rt-outsider-${suffix}@toktaken.test`,
+      phoneNumber: null,
+      avatarUrl: null,
+      personalSlug: `rt-outsider-${suffix}`,
+    })
+
+    const orgService = await app.container.make(OrganizationService)
+    const createdOrg = await orgService.createOrganization(owner.id, {
+      name: `Realtime Org ${suffix}`,
+      slug: `rt-org-${suffix}`,
+    })
+    orgId = createdOrg.organization.id
+
+    await OrganizationMember.create({
+      organizationId: orgId,
+      userId: member.id,
+      role: 'member',
+    })
+
+    const deviceService = await app.container.make(DeviceService)
+    const dOwner = await deviceService.createDevice(owner.id, {
+      name: 'Owner Realtime Mac',
+      kind: 'mac',
+    })
+    ownerDeviceId = dOwner.device.id
+    ownerDeviceKey = dOwner.deviceKey
+    createdDeviceIds.push(ownerDeviceId)
+
+    const dMember = await deviceService.createDevice(member.id, {
+      name: 'Member Realtime Linux',
+      kind: 'desktop',
+    })
+    memberDeviceId = dMember.device.id
+    memberDeviceKey = dMember.deviceKey
+    createdDeviceIds.push(memberDeviceId)
+  })
+
+  group.each.setup(async () => {
+    await cleanupTelemetryForTest({
+      deviceIds: createdDeviceIds,
+      userIds: [owner?.id, member?.id, outsider?.id],
+    })
+  })
+
+  group.teardown(async () => {
+    await cleanupTelemetryForTest({
+      deviceIds: createdDeviceIds,
+      userIds: [owner?.id, member?.id, outsider?.id],
+    })
+    if (createdDeviceIds.length > 0) {
+      await db.from('devices').whereIn('id', createdDeviceIds).delete()
+    }
+    if (orgId) {
+      await Organization.query().where('id', orgId).delete()
+    }
+    for (const user of [owner, member, outsider]) {
+      if (user) {
+        await user.delete()
+      }
+    }
+  })
+
+  test('POST /api/v1/ingest/realtime returns 204, validates payloads, upserts streaming requests, and hydrates after cold restart', async ({
+    client,
+    assert,
+  }) => {
+    // 1. Rejects missing device key with 401
+    const unauth = await client.post(REALTIME_HTTP_INGEST_PATH).json({
+      requests: [
+        {
+          requestId: 'unauth-req',
+          model: 'claude-sonnet-4-6',
+          inputTokens: 100,
+          outputTokens: 50,
+        },
+      ],
+    })
+    unauth.assertStatus(401)
+
+    // 2. Rejects malformed payload with 422
+    const badPayload = await client
+      .post(REALTIME_HTTP_INGEST_PATH)
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        requests: [
+          {
+            requestId: 'bad-ts-req',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 100,
+            outputTokens: 50,
+            occurredAt: 'not-an-iso-date',
+          },
+        ],
+      })
+    badPayload.assertStatus(422)
+
+    // 3. Accepts epoch ms + ISO-8601 + default occurredAt and returns 204 No Content
+    const nowMs = Date.now()
+    const pulse1 = await client
+      .post(REALTIME_HTTP_INGEST_PATH)
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        harness: 'claude-code',
+        projectKey: 'toktaken-realtime',
+        requests: [
+          {
+            requestId: `http-stream-1-${suffix}`,
+            model: 'claude-sonnet-4-6',
+            inputTokens: 100_000,
+            outputTokens: 10_000,
+            occurredAt: nowMs - 3_000,
+          },
+          {
+            requestId: `http-stream-2-${suffix}`,
+            model: 'claude-opus-4-6',
+            inputTokens: 20_000,
+            outputTokens: 4_000,
+            occurredAt: new Date(nowMs - 2_000).toISOString(),
+          },
+        ],
+      })
+    pulse1.assertStatus(204)
+
+    // Streaming update on http-stream-1 overwrites 110k -> 120k (without double-counting!)
+    const pulse2 = await client
+      .post(REALTIME_HTTP_INGEST_PATH)
+      .header('X-TokTaken-Device-Key', ownerDeviceKey)
+      .json({
+        harness: 'claude-code',
+        projectKey: 'toktaken-realtime',
+        requests: [
+          {
+            requestId: `http-stream-1-${suffix}`,
+            model: 'claude-sonnet-4-6',
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            occurredAt: nowMs - 1_000,
+          },
+        ],
+      })
+    pulse2.assertStatus(204)
+
+    const personalRes = await client.get('/api/v1/analytics/realtime/personal').loginAs(owner)
+    personalRes.assertStatus(200)
+    const personal = unwrapData<OverviewRealtimeResponse>(personalRes.body())
+
+    // 120k ($0.60) + 24k ($0.20) = 144k tokens, $0.80, 2 requests, 0 turns
+    assert.equal(personal.totals.totalTokens, 144_000)
+    assert.equal(personal.totals.requestCount, 2)
+    assert.equal(personal.totals.turnCount, 0)
+    assert.closeTo(personal.totals.estimatedCostUsd, 0.8, 1e-4)
+    assert.equal(personal.rankings.projects[0]?.key, 'toktaken-realtime')
+    assert.equal(personal.rankings.devices?.[0]?.label, 'Owner Realtime Mac')
+
+    // 4. Persist a finalized turn and simulate server restart (`realtimeStore.clear()`):
+    //    `ensureHydrated` seeds recent requests from Postgres so realtime view is not blank!
+    const turnIso = new Date(nowMs - 10_000).toISOString()
+    const turnIngest = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${ownerDeviceKey}`)
+      .json({
+        sessionId: `cold-sess-${suffix}`,
+        turnId: `cold-turn-${suffix}`,
+        harness: 'claude-code',
+        projectKey: 'hydrated-project',
+        startedAt: turnIso,
+        endedAt: turnIso,
+        durationMs: 2000,
+        requests: [
+          {
+            requestId: `cold-req-${suffix}`,
+            model: 'claude-sonnet-4-6',
+            type: 'main',
+            startedAt: turnIso,
+            durationMs: 2000,
+            usage: { inputTokens: 50_000, outputTokens: 10_000 },
+          },
+        ],
+      } satisfies TelemetryTurnIngestInput)
+    turnIngest.assertStatus(201)
+
+    const realtimeStore = await app.container.make(RealtimeTelemetryStoreContract)
+    realtimeStore.clear()
+
+    const hydratedRes = await client.get('/api/v1/analytics/realtime/personal').loginAs(owner)
+    hydratedRes.assertStatus(200)
+    const hydrated = unwrapData<OverviewRealtimeResponse>(hydratedRes.body())
+    assert.equal(hydrated.totals.totalTokens, 60_000)
+    assert.equal(hydrated.totals.requestCount, 1)
+    assert.closeTo(hydrated.totals.estimatedCostUsd, 0.3, 1e-4)
+    assert.equal(hydrated.rankings.projects[0]?.key, 'hydrated-project')
+  })
+
+  test('WS /api/v1/ws/ingest enforces 401 auth, handles realtime + turns + ping, and closes with 4001 on device revocation', async ({
+    client,
+    assert,
+  }) => {
+    const wsBase = await resolveWsBaseUrl()
+    const ingestWsUrl = `${wsBase}${REALTIME_WS_INGEST_PATH}`
+
+    // 1. Missing and invalid device keys rejected on HTTP upgrade with 401
+    assert.equal(await expectUpgradeStatus(ingestWsUrl), 401)
+    assert.equal(
+      await expectUpgradeStatus(ingestWsUrl, {
+        Authorization: 'Bearer tt_dev_invalid_secret_key_0000000000000000000000',
+      }),
+      401
+    )
+
+    // Create a dedicated temporary device to test rename vs revocation disconnect
+    const deviceService = await app.container.make(DeviceService)
+    const tempDev = await deviceService.createDevice(owner.id, {
+      name: 'Ephemeral WS Device',
+      kind: 'server',
+    })
+    createdDeviceIds.push(tempDev.device.id)
+
+    const ingestQueue = await connectWs<TelemetryIngestWsServerMessage>(ingestWsUrl, {
+      'X-TokTaken-Device-Key': tempDev.deviceKey,
+    })
+
+    try {
+      // 2. Ping -> Pong
+      ingestQueue.ws.send(
+        JSON.stringify({ type: 'ping', ts: 1766900000123 } satisfies TelemetryIngestWsClientMessage)
+      )
+      const pong = await ingestQueue.next((m) => m.type === 'pong')
+      assert.deepEqual(pong, { type: 'pong', ts: 1766900000123 })
+
+      // 3. Realtime pulse with seq -> realtime_ack
+      ingestQueue.ws.send(
+        JSON.stringify({
+          type: 'realtime',
+          seq: 10,
+          payload: {
+            harness: 'antigravity-cli',
+            projectKey: 'ws-ingest-proj',
+            requests: [
+              {
+                requestId: `ws-rt-1-${suffix}`,
+                model: 'claude-sonnet-4-6',
+                inputTokens: 40_000,
+                outputTokens: 10_000,
+              },
+            ],
+          },
+        } satisfies TelemetryIngestWsClientMessage)
+      )
+      const rtAck = await ingestQueue.next((m) => m.type === 'realtime_ack')
+      assert.deepEqual(rtAck, {
+        type: 'realtime_ack',
+        seq: 10,
+        acceptedRequests: 1,
+      })
+
+      // Invalid realtime payload -> error frame with seq
+      ingestQueue.ws.send(
+        JSON.stringify({
+          type: 'realtime',
+          seq: 11,
+          payload: { requests: [] },
+        })
+      )
+      const rtErr = await ingestQueue.next((m) => m.type === 'error')
+      assert.equal(rtErr.type, 'error')
+      if (rtErr.type === 'error') {
+        assert.equal(rtErr.seq, 11)
+        assert.equal(rtErr.code, 'E_VALIDATION_ERROR')
+      }
+
+      // 4. Durable turns over WS -> turns_ack & persisted in PostgreSQL
+      const nowIso = new Date().toISOString()
+      const wsTurnId = `ws-turn-1-${suffix}`
+      const wsSessionId = `ws-sess-1-${suffix}`
+      ingestQueue.ws.send(
+        JSON.stringify({
+          type: 'turns',
+          seq: 20,
+          turns: [
+            {
+              sessionId: wsSessionId,
+              turnId: wsTurnId,
+              harness: 'antigravity-cli',
+              projectKey: 'ws-ingest-proj',
+              startedAt: nowIso,
+              endedAt: nowIso,
+              durationMs: 2500,
+              requests: [
+                {
+                  requestId: `ws-rt-1-${suffix}`,
+                  model: 'claude-sonnet-4-6',
+                  type: 'main',
+                  startedAt: nowIso,
+                  durationMs: 2500,
+                  usage: {
+                    inputTokens: 50_000,
+                    outputTokens: 10_000,
+                  },
+                },
+              ],
+            },
+          ],
+        } satisfies TelemetryIngestWsClientMessage)
+      )
+
+      const turnsAck = await ingestQueue.next((m) => m.type === 'turns_ack')
+      assert.equal(turnsAck.type, 'turns_ack')
+      if (turnsAck.type === 'turns_ack') {
+        assert.equal(turnsAck.seq, 20)
+        assert.equal(turnsAck.data.acceptedTurns, 1)
+        assert.equal(turnsAck.data.acceptedRequests, 1)
+      }
+
+      const persistedTurn = await db
+        .from('telemetry_turns')
+        .where('device_id', tempDev.device.id)
+        .where('session_id', wsSessionId)
+        .where('turn_id', wsTurnId)
+        .first()
+      assert.isNotNull(persistedTurn)
+      assert.equal(Number(persistedTurn.total_tokens), 60_000)
+
+      // Invalid turns payload (reasoningTokens > outputTokens) -> turns_error with retryable: false
+      ingestQueue.ws.send(
+        JSON.stringify({
+          type: 'turns',
+          seq: 21,
+          turns: [
+            {
+              sessionId: wsSessionId,
+              turnId: `ws-turn-bad-${suffix}`,
+              harness: 'antigravity-cli',
+              endedAt: nowIso,
+              durationMs: 500,
+              requests: [
+                {
+                  requestId: 'bad-req',
+                  model: 'claude-sonnet-4-6',
+                  type: 'main',
+                  durationMs: 500,
+                  usage: {
+                    inputTokens: 100,
+                    outputTokens: 50,
+                    reasoningTokens: 90,
+                  },
+                },
+              ],
+            },
+          ],
+        } satisfies TelemetryIngestWsClientMessage)
+      )
+      const turnsErr = await ingestQueue.next((m) => m.type === 'turns_error')
+      assert.equal(turnsErr.type, 'turns_error')
+      if (turnsErr.type === 'turns_error') {
+        assert.equal(turnsErr.seq, 21)
+        assert.isFalse(turnsErr.retryable)
+        assert.equal(turnsErr.code, 'E_INVALID_TELEMETRY_PAYLOAD')
+      }
+
+      // 5. Renaming device does NOT disconnect active ingest WS socket
+      const renameRes = await client
+        .patch(`/api/v1/devices/${tempDev.device.id}`)
+        .loginAs(owner)
+        .json({ name: 'Renamed Live WS Device' })
+      renameRes.assertStatus(200)
+      assert.equal(ingestQueue.ws.readyState, WebSocket.OPEN)
+
+      // 6. Revoking device immediately closes active ingest WS socket with code 4001
+      const closedPromise = new Promise<number>((resolve) => {
+        ingestQueue.ws.once('close', (code) => resolve(code))
+      })
+      const revokeRes = await client
+        .post(`/api/v1/devices/${tempDev.device.id}/revoke`)
+        .loginAs(owner)
+      revokeRes.assertStatus(200)
+
+      const closeCode = await closedPromise
+      assert.equal(closeCode, 4001)
+    } finally {
+      await ingestQueue.close()
+    }
+  })
+
+  test('WS /api/v1/ws/realtime authenticates session cookie, pushes coalesced personal snapshots, and supports dynamic org subscribe/unsubscribe', async ({
+    assert,
+  }) => {
+    const wsBase = await resolveWsBaseUrl()
+    const dashboardWsUrl = `${wsBase}${REALTIME_WS_DASHBOARD_PATH}`
+    const ingestWsUrl = `${wsBase}${REALTIME_WS_INGEST_PATH}`
+
+    // 1. Unauthenticated or forged session cookie rejected on upgrade with 401
+    assert.equal(await expectUpgradeStatus(`${dashboardWsUrl}?scope=personal`), 401)
+    assert.equal(
+      await expectUpgradeStatus(`${dashboardWsUrl}?scope=personal`, {
+        Cookie: 'adonis-session=forged_invalid_cookie',
+      }),
+      401
+    )
+
+    const ownerSession = await createWebSessionCookie(owner)
+    const outsiderSession = await createWebSessionCookie(outsider)
+
+    const ownerDashboard = await connectWs<TelemetryRealtimeWsServerMessage>(
+      `${dashboardWsUrl}?scope=personal`,
+      { Cookie: ownerSession.cookieHeader }
+    )
+    const outsiderDashboard = await connectWs<TelemetryRealtimeWsServerMessage>(dashboardWsUrl, {
+      Cookie: outsiderSession.cookieHeader,
+    })
+    const ownerIngest = await connectWs<TelemetryIngestWsServerMessage>(ingestWsUrl, {
+      Authorization: `Bearer ${ownerDeviceKey}`,
+    })
+    const memberIngest = await connectWs<TelemetryIngestWsServerMessage>(ingestWsUrl, {
+      Authorization: `Bearer ${memberDeviceKey}`,
+    })
+
+    try {
+      // 2. Owner immediately receives initial personal snapshot from ?scope=personal
+      const initialPersonal = await ownerDashboard.next(
+        (m) => m.type === 'snapshot' && m.scope === 'personal'
+      )
+      assert.equal(initialPersonal.type, 'snapshot')
+      if (initialPersonal.type === 'snapshot') {
+        assert.equal(initialPersonal.data.totals.totalTokens, 0)
+        assert.lengthOf(initialPersonal.data.points, 30)
+      }
+
+      // 3. Outsider attempting to subscribe to owner's organization receives E_ORGANIZATION_NOT_FOUND
+      outsiderDashboard.ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          scope: 'organization',
+          organizationId: orgId,
+        } satisfies TelemetryRealtimeWsClientMessage)
+      )
+      const outsiderErr = await outsiderDashboard.next((m) => m.type === 'error')
+      assert.equal(outsiderErr.type, 'error')
+      if (outsiderErr.type === 'error') {
+        assert.equal(outsiderErr.code, 'E_ORGANIZATION_NOT_FOUND')
+        assert.equal(outsiderErr.scope, 'organization')
+        assert.equal(outsiderErr.organizationId, orgId)
+      }
+
+      // 4. Owner sends 3 rapid streaming pulses over ingest WS -> dashboard WS receives coalesced personal snapshot push!
+      for (const outTokens of [2_000, 6_000, 10_000]) {
+        ownerIngest.ws.send(
+          JSON.stringify({
+            type: 'realtime',
+            payload: {
+              harness: 'claude-code',
+              projectKey: 'live-stream-ui',
+              requests: [
+                {
+                  requestId: `live-push-1-${suffix}`,
+                  model: 'claude-sonnet-4-6',
+                  inputTokens: 50_000,
+                  outputTokens: outTokens,
+                },
+              ],
+            },
+          } satisfies TelemetryIngestWsClientMessage)
+        )
+      }
+
+      const pushedPersonal = await ownerDashboard.next(
+        (m) =>
+          m.type === 'snapshot' && m.scope === 'personal' && m.data.totals.totalTokens === 60_000
+      )
+      assert.equal(pushedPersonal.type, 'snapshot')
+      if (pushedPersonal.type === 'snapshot') {
+        assert.equal(pushedPersonal.data.totals.requestCount, 1)
+        assert.closeTo(pushedPersonal.data.totals.estimatedCostUsd, 0.3, 1e-4)
+        assert.equal(pushedPersonal.data.rankings.projects[0]?.key, 'live-stream-ui')
+      }
+
+      // 5. Dynamic organization subscribe over the SAME dashboard connection
+      ownerDashboard.ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          scope: 'organization',
+          organizationId: orgId,
+        } satisfies TelemetryRealtimeWsClientMessage)
+      )
+
+      const initialOrg = await ownerDashboard.next(
+        (m) => m.type === 'snapshot' && m.scope === 'organization' && m.organizationId === orgId
+      )
+      assert.equal(initialOrg.type, 'snapshot')
+      if (initialOrg.type === 'snapshot') {
+        assert.equal(initialOrg.data.totals.totalTokens, 60_000)
+      }
+
+      // 6. Teammate (`member`) sends tokens over their ingest WS -> owner's dashboard WS receives live organization push!
+      memberIngest.ws.send(
+        JSON.stringify({
+          type: 'realtime',
+          seq: 1,
+          payload: {
+            harness: 'opencode',
+            projectKey: 'team-backend',
+            requests: [
+              {
+                requestId: `member-live-1-${suffix}`,
+                model: 'gpt-5.2',
+                inputTokens: 100_000,
+                outputTokens: 20_000,
+              },
+            ],
+          },
+        } satisfies TelemetryIngestWsClientMessage)
+      )
+      await memberIngest.next((m) => m.type === 'realtime_ack' && m.seq === 1)
+
+      const pushedOrg = await ownerDashboard.next(
+        (m) =>
+          m.type === 'snapshot' &&
+          m.scope === 'organization' &&
+          m.organizationId === orgId &&
+          m.data.totals.totalTokens === 180_000
+      )
+      assert.equal(pushedOrg.type, 'snapshot')
+      if (pushedOrg.type === 'snapshot') {
+        assert.equal(pushedOrg.data.totals.requestCount, 2)
+        assert.isUndefined(pushedOrg.data.rankings.devices)
+        assert.lengthOf(pushedOrg.data.rankings.members!, 2)
+      }
+
+      // 7. Unsubscribe from organization + ping/pong check
+      ownerDashboard.ws.send(
+        JSON.stringify({
+          type: 'unsubscribe',
+          scope: 'organization',
+          organizationId: orgId,
+        } satisfies TelemetryRealtimeWsClientMessage)
+      )
+      ownerDashboard.ws.send(
+        JSON.stringify({
+          type: 'ping',
+          ts: 424242,
+        } satisfies TelemetryRealtimeWsClientMessage)
+      )
+      const dashPong = await ownerDashboard.next((m) => m.type === 'pong')
+      assert.deepEqual(dashPong, { type: 'pong', ts: 424242 })
+    } finally {
+      await Promise.all([
+        ownerDashboard.close(),
+        outsiderDashboard.close(),
+        ownerIngest.close(),
+        memberIngest.close(),
+        ownerSession.cleanup(),
+        outsiderSession.cleanup(),
+      ])
+    }
+  })
+})

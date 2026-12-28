@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import {
   createReporterLogger,
   FileCursorStore,
+  FileRealtimeCursorStore,
   loadReporterConfig,
   resolveReporterPaths,
   type HarnessHookContext,
@@ -362,7 +363,12 @@ async function writeFixtureProject(claudeDir: string): Promise<{ transcriptPath:
   return { transcriptPath }
 }
 
-async function makeCtx(dir: string, event: string, stdin: string): Promise<HarnessHookContext> {
+async function makeCtx(
+  dir: string,
+  event: string,
+  stdin: string,
+  realtimeCursorStore?: FileRealtimeCursorStore
+): Promise<HarnessHookContext> {
   const env = {
     TOKTAKEN_CONFIG_DIR: path.join(dir, 'tt-config'),
     TOKTAKEN_STATE_DIR: path.join(dir, 'tt-state'),
@@ -374,6 +380,8 @@ async function makeCtx(dir: string, event: string, stdin: string): Promise<Harne
     cliCommand: { nodePath: process.execPath, cliEntryPath: path.join(dir, 'bin.js') },
     config: await loadReporterConfig({ paths, env }),
     cursorStore: new FileCursorStore(paths.cursorDir),
+    realtimeCursorStore:
+      realtimeCursorStore ?? new FileRealtimeCursorStore(paths.realtimeCursorDir),
     logger: createReporterLogger({ logFile: paths.logFile, debug: false }),
     now: new Date(),
   }
@@ -413,7 +421,9 @@ describe('ClaudeCodeHarnessAdapter', () => {
       assert.equal(parsed.hooks.Stop?.length, 2)
       assert.equal(parsed.hooks.SubagentStop?.length, 1)
       assert.equal(parsed.hooks.SessionEnd?.length, 1)
+      assert.equal(parsed.hooks.PostToolUse?.length, 1)
       assert.match(parsed.hooks.SubagentStop?.[0]?.hooks[0]?.command ?? '', /SubagentStop$/)
+      assert.match(parsed.hooks.PostToolUse?.[0]?.hooks[0]?.command ?? '', /PostToolUse$/)
 
       const second = await adapter.install(installOpts)
       assert.match(second.details.join('\n'), /already up to date/)
@@ -524,6 +534,93 @@ describe('ClaudeCodeHarnessAdapter', () => {
       assert.equal((await adapter.collectTurns({}, deps)).turns.length, 0)
       assert.equal((await adapter.collectTurns({ includeReported: true }, deps)).turns.length, 3)
       assert.equal((await adapter.collectTurns({ sessionId: 'nope' }, deps)).scannedSessions, 0)
+    })
+  })
+
+  it('throttles PostToolUse runner with 3s cooldown and extracts incremental realtime pulses without advancing durable turn cursors', async () => {
+    await withTmp(async (dir) => {
+      const claudeDir = path.join(dir, '.claude')
+      const { transcriptPath } = await writeFixtureProject(claudeDir)
+      await appendFile(
+        path.join(path.dirname(transcriptPath), SID, 'subagents', 'agent-sub1.jsonl'),
+        '\n',
+        'utf8'
+      )
+      const adapter = createClaudeCodeAdapter({ homeDir: dir, binaryName: null })
+      const rtStore = new FileRealtimeCursorStore(path.join(dir, 'rt-cursors'))
+
+      const stdin = JSON.stringify({
+        session_id: SID,
+        transcript_path: transcriptPath,
+        cwd: '/tmp/demo-project',
+        hook_event_name: 'PostToolUse',
+      })
+
+      // 1. First PostToolUse pulse reads main transcript + subagent transcript incrementally.
+      const ctx1 = await makeCtx(dir, 'PostToolUse', stdin, rtStore)
+      const pulse1 = await adapter.handleHook(ctx1)
+      assert.deepEqual(pulse1.stdoutJson, {})
+      assert.equal(pulse1.turns.length, 0)
+      assert.equal(pulse1.realtime?.length, 1)
+      assert.equal(pulse1.realtime?.[0]?.harness, 'claude-code')
+      assert.equal(pulse1.realtime?.[0]?.projectKey, 'demo-project')
+      assert.deepEqual(
+        pulse1.realtime?.[0]?.requests.map((r) => r.requestId).sort(),
+        [`${SID}:msg_a`, `${SID}:msg_b`, `${SID}:msg_c`, `${SID}:msg_s`].sort()
+      )
+      await rtStore.setMany(adapter.id, pulse1.realtimeCursorUpdates ?? [])
+      assert.equal(await ctx1.cursorStore.getSession(adapter.id, SID), null)
+
+      // 2. Append one new mid-turn assistant message -> second PostToolUse emits ONLY the new message!
+      await appendFile(
+        transcriptPath,
+        `${prompt('u-live', 90, 3)}\n${assistant('msg_live_mid', 92, 'tool_use', U2)}\n`,
+        'utf8'
+      )
+      const pulse2 = await adapter.handleHook(await makeCtx(dir, 'PostToolUse', stdin, rtStore))
+      assert.equal(pulse2.turns.length, 0)
+      assert.deepEqual(
+        pulse2.realtime?.[0]?.requests.map((r) => r.requestId),
+        [`${SID}:msg_live_mid`]
+      )
+      await rtStore.setMany(adapter.id, pulse2.realtimeCursorUpdates ?? [])
+
+      // 3. Stop hook afterwards still collects ALL durable turns because FileCursorStore was untouched!
+      const stopCtx = await makeCtx(
+        dir,
+        'Stop',
+        JSON.stringify({
+          session_id: SID,
+          transcript_path: transcriptPath,
+          cwd: '/tmp/demo-project',
+          hook_event_name: 'Stop',
+        }),
+        rtStore
+      )
+      const stopOut = await adapter.handleHook(stopCtx)
+      assert.equal(stopOut.turns.length, 4)
+
+      // 4. Verify runner script 3-second cooldown on burst PostToolUse invocations.
+      const counterFile = path.join(dir, 'pulse-count.log')
+      const stampFile = path.join(dir, 'pulse.ts')
+      const fakeCli = path.join(dir, 'count-cli.js')
+      await writeFile(path.join(dir, 'package.json'), '{"type":"commonjs"}')
+      await writeFile(
+        fakeCli,
+        `require('fs').appendFileSync(${JSON.stringify(counterFile)}, 'hit\\n')\n`
+      )
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: fakeCli,
+        targetDir: claudeDir,
+      })
+      const runner = adapter.getRunnerPath(claudeDir)
+      const env = { ...process.env, TOKTAKEN_PULSE_STAMP_FILE: stampFile }
+      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      await new Promise((r) => setTimeout(r, 120))
+      const hits = (await readFile(counterFile, 'utf8')).trim().split('\n').filter(Boolean)
+      assert.equal(hits.length, 1)
     })
   })
 })

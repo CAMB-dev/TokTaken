@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import type { TelemetryBreakdownItem } from '@toktaken/shared'
+import { NANO_USD_PER_USD, nanoUsdToUsd, type TelemetryBreakdownItem } from '@toktaken/shared'
 import ModelPricingService from '#services/model_pricing_service'
 
 function makeModelItem(
@@ -124,5 +124,64 @@ test.group('ModelPricingService', () => {
     }))
     assert.equal(service.estimateUsageCost('gpt-5-nano', tinyEntries[0]!.usage).estimatedCostUsd, 0)
     assert.equal(service.estimateUsagesCost(tinyEntries).estimatedCostUsd, 0.0004)
+  })
+
+  test('estimateUsageCostNano computes exact integer nano-USD and nanoUsdToUsd converts cleanly without drift', ({
+    assert,
+  }) => {
+    assert.equal(NANO_USD_PER_USD, 1_000_000_000)
+    assert.equal(nanoUsdToUsd(0), 0)
+    assert.equal(nanoUsdToUsd(-500), 0)
+    assert.equal(nanoUsdToUsd(Number.NaN), 0)
+    assert.equal(nanoUsdToUsd(Number.POSITIVE_INFINITY), 0)
+
+    // claude-sonnet-4-6: input=$3/M, output=$15/M, cacheRead=$0.30/M, write5m=$3.75/M, write1h=$6/M
+    const sonnetNano = service.estimateUsageCostNano('claude-sonnet-4-6', {
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      cacheReadTokens: 2_000_000,
+      cacheWriteTokens: 1_000_000,
+      cacheWriteByTtl: { '300': 600_000, '3600': 400_000 },
+    })
+    assert.equal(sonnetNano.costNanoUsd, 15_750_000_000)
+    assert.equal(sonnetNano.cacheSavingsNanoUsd, 5_400_000_000)
+    assert.equal(nanoUsdToUsd(sonnetNano.costNanoUsd), 15.75)
+    assert.equal(nanoUsdToUsd(sonnetNano.cacheSavingsNanoUsd), 5.4)
+
+    // gpt-5-nano: input=$0.05/M (50 nano-USD/token), cacheRead=$0.005/M (5 nano-USD/token, saving=45 nano-USD/token)
+    // 1 single cacheRead token = 5 nano-USD (zero truncation to 0!)
+    const singleTokenNano = service.estimateUsageCostNano('gpt-5-nano', {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 1,
+      cacheWriteTokens: 0,
+    })
+    assert.equal(singleTokenNano.costNanoUsd, 5)
+    assert.equal(singleTokenNano.cacheSavingsNanoUsd, 45)
+
+    // 10 tiny requests of 800 input tokens on gpt-5-nano: 800 * 50 = 40_000 nano-USD each -> sum = 400_000 nano-USD -> $0.0004
+    let summedNano = 0
+    for (let i = 0; i < 10; i++) {
+      const item = service.estimateUsageCostNano('gpt-5-nano', {
+        inputTokens: 800,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      })
+      assert.equal(item.costNanoUsd, 40_000)
+      summedNano += item.costNanoUsd
+    }
+    assert.equal(summedNano, 400_000)
+    assert.equal(nanoUsdToUsd(summedNano), 0.0004)
+
+    // deepseek-reasoner ($0.55 input, $0.14 cacheRead -> 410 nano-USD saving/token): verify zero IEEE-754 float drift
+    const deepseekNano = service.estimateUsageCostNano('deepseek-reasoner', {
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 0,
+    })
+    assert.equal(deepseekNano.costNanoUsd, 690_000_000)
+    assert.equal(deepseekNano.cacheSavingsNanoUsd, 410_000_000)
   })
 })

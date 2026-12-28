@@ -50,8 +50,8 @@ export function buildActivityHeatmap(options: {
   startMs: number
   tzOffsetMinutes: number
   dailySeries: readonly TelemetryTimeSeriesPoint[]
-  dailyByModelSeries: readonly TelemetryTimeSeriesPoint[]
-  modelPricingService: ModelPricingService
+  dailyByModelSeries?: readonly TelemetryTimeSeriesPoint[]
+  modelPricingService?: ModelPricingService
   dayCount?: number
 }): {
   days: OverviewHeatmapDay[]
@@ -74,22 +74,27 @@ export function buildActivityHeatmap(options: {
     }
   }
 
+  const hasLegacyModelSeries = Boolean(
+    dailyByModelSeries && dailyByModelSeries.length > 0 && modelPricingService
+  )
   const modelEntriesByBucketMs = new Map<number, ModelUsageEntry[]>()
-  for (const point of dailyByModelSeries) {
-    const parsedMs = Date.parse(point.bucketStart)
-    if (Number.isNaN(parsedMs)) continue
-    const list = modelEntriesByBucketMs.get(parsedMs) ?? []
-    list.push({
-      model: point.dimensions.model ?? '',
-      usage: {
-        inputTokens: point.inputTokens,
-        outputTokens: point.outputTokens,
-        cacheReadTokens: point.cacheReadTokens,
-        cacheWriteTokens: point.cacheWriteTokens,
-        cacheWriteByTtl: point.cacheWriteByTtl,
-      },
-    })
-    modelEntriesByBucketMs.set(parsedMs, list)
+  if (hasLegacyModelSeries && dailyByModelSeries) {
+    for (const point of dailyByModelSeries) {
+      const parsedMs = Date.parse(point.bucketStart)
+      if (Number.isNaN(parsedMs)) continue
+      const list = modelEntriesByBucketMs.get(parsedMs) ?? []
+      list.push({
+        model: point.dimensions.model ?? '',
+        usage: {
+          inputTokens: point.inputTokens,
+          outputTokens: point.outputTokens,
+          cacheReadTokens: point.cacheReadTokens,
+          cacheWriteTokens: point.cacheWriteTokens,
+          cacheWriteByTtl: point.cacheWriteByTtl,
+        },
+      })
+      modelEntriesByBucketMs.set(parsedMs, list)
+    }
   }
 
   const days: OverviewHeatmapDay[] = []
@@ -99,6 +104,7 @@ export function buildActivityHeatmap(options: {
   let longestStreakDays = 0
   let runningStreak = 0
   let totalTokens = 0
+  let sumDailyCostUsd = 0
   let maxDailyTokens = 0
 
   for (let index = 0; index < dayCount; index++) {
@@ -110,10 +116,13 @@ export function buildActivityHeatmap(options: {
     }
 
     const dayTokens = point?.totalTokens ?? 0
-    const dayCost =
-      dayModelEntries.length > 0
+    const hasMaterializedPointCost =
+      point !== undefined && (typeof point.cacheSavingsUsd === 'number' || point.totalCostUsd > 0)
+    const dayCost = hasMaterializedPointCost
+      ? Math.max(0, point.totalCostUsd)
+      : dayModelEntries.length > 0 && modelPricingService
         ? modelPricingService.estimateUsagesCost(dayModelEntries).estimatedCostUsd
-        : 0
+        : Math.max(0, point?.totalCostUsd ?? 0)
 
     if (dayTokens > 0) {
       activeDays += 1
@@ -129,6 +138,7 @@ export function buildActivityHeatmap(options: {
     }
 
     totalTokens += dayTokens
+    sumDailyCostUsd += dayCost
 
     days.push({
       date: formatLocalDate(bucketStartMs, tzOffsetMinutes),
@@ -150,9 +160,11 @@ export function buildActivityHeatmap(options: {
   }
 
   const estimatedCostUsd =
-    allModelEntries.length > 0
-      ? modelPricingService.estimateUsagesCost(allModelEntries).estimatedCostUsd
-      : 0
+    !hasLegacyModelSeries || sumDailyCostUsd > 0
+      ? roundUsd4(sumDailyCostUsd)
+      : allModelEntries.length > 0 && modelPricingService
+        ? modelPricingService.estimateUsagesCost(allModelEntries).estimatedCostUsd
+        : 0
 
   return {
     days,
@@ -165,6 +177,11 @@ export function buildActivityHeatmap(options: {
       maxDailyTokens,
     },
   }
+}
+
+function roundUsd4(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.round(value * 10_000) / 10_000
 }
 
 function formatLocalDate(bucketStartMs: number, tzOffsetMinutes: number): string {

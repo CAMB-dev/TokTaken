@@ -28,8 +28,10 @@ TokTaken/
 ├── packages/
 │   └── shared/            # @toktaken/shared — Cross-app domain types, telemetry event/query specs, API envelopes
 ├── docs/
-│   ├── design-system.md       # Living frontend design system specification (single source of truth)
-│   └── telemetry-duration.md  # Turn/request duration reliability, zero-duration exclusion & capping rules
+│   ├── design-system.md          # Living frontend design system specification (single source of truth)
+│   ├── telemetry-duration.md     # Turn/request duration reliability, zero-duration exclusion & capping rules
+│   ├── telemetry-rollups.md      # Ingest-time Nano-USD cost, 1h/1d dual-cluster rollups & backfill recomputation
+│   └── telemetry-realtime-ws.md  # 30m request-level ephemeral store, dual-channel WS & local singleton relay
 ├── docker-compose.yml     # Local PostgreSQL (TimescaleDB-ready PG 17)
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -187,6 +189,8 @@ TokTaken's time-series telemetry plane starts on **PostgreSQL (with TimescaleDB 
 4. **Batch-First Write Path**: Always ingest via `TelemetryStoreContract.ingestBatch(events)` so the write path maps efficiently to PostgreSQL multi-row `INSERT`/`COPY` today and Apache Doris HTTP Stream Load tomorrow.
 5. **Migration Path**: When migrating live data to Doris, implement a `DualWriteTelemetryStore` adapter registered via `TelemetryManager.extend()` to shadow-write, validate parity, and switch reads with zero downtime.
 6. **Duration Reliability & Capping Semantics**: Follow [`docs/telemetry-duration.md`](docs/telemetry-duration.md) across all harness adapters and telemetry store drivers (`durationMs = 0` means unreliable/unknown duration excluded from runtime sums/averages/denominators; `TelemetrySummaryQuery.maxTurnDurationMs` is enforced inside each driver).
+7. **Pre-Aggregation, Ingest-Time Nano-USD Cost & Backfill Recomputation**: Follow [`docs/telemetry-rollups.md`](docs/telemetry-rollups.md) (`cost_nano_usd` / `cache_savings_nano_usd` BIGINT materialized at ingestion; `1h` + `1d` dual-cluster rollups keyed by `(bucket_start, owner_user_id, ...)` without `organization_id`; user-scoped dirty-bucket recomputation on historical backfills and `deleteByDevice`).
+8. **30-Minute Ephemeral Realtime Stream & Multiplexed WebSockets**: Follow [`docs/telemetry-realtime-ws.md`](docs/telemetry-realtime-ws.md) (decoupled 35m in-memory `RealtimeTelemetryStoreContract` with integer `costNanoUsd`, dual-channel `/api/v1/ws/ingest` & `/api/v1/ws/realtime` plus HTTP fallback, and on-demand local singleton `toktaken relay` multiplexing all harnesses over one WS per upstream).
 
 ---
 

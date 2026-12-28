@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { FileCursorStore, type ReporterLogger, type ResolvedReporterConfig } from '@toktaken/harness-core'
+import {
+  FileCursorStore,
+  FileRealtimeCursorStore,
+  type ReporterLogger,
+  type ResolvedReporterConfig,
+} from '@toktaken/harness-core'
 import {
   classifyCodexHarness,
   createCodexAdapter,
@@ -303,6 +309,7 @@ describe('@toktaken/harness-codex', () => {
       assert.equal(savedHooks.hooks.Stop?.length, 2)
       assert.equal(savedHooks.hooks.SubagentStop?.length, 1)
       assert.equal(savedHooks.hooks.SessionEnd?.length, 1)
+      assert.equal(savedHooks.hooks.PostToolUse?.length, 1)
 
       const status = await adapter.getStatus()
       assert.equal(status.installed, true)
@@ -389,6 +396,169 @@ describe('@toktaken/harness-codex', () => {
       assert.equal(afterUninstall.hooks.Stop?.length, 1)
       assert.equal(afterUninstall.hooks.Stop?.[0]?.hooks[0]?.command, 'echo user-hook')
       assert.equal(afterUninstall.hooks.SubagentStop, undefined)
+      assert.equal(afterUninstall.hooks.PostToolUse, undefined)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('throttles PostToolUse runner with 3s cooldown and incrementally extracts codex-app realtime pulses', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-codex-pulse-'))
+    try {
+      const codexHome = path.join(tmpDir, '.codex')
+      const sessionDir = path.join(codexHome, 'sessions', '2026', '12', '28')
+      await mkdir(sessionDir, { recursive: true })
+      const sid = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
+      const rolloutPath = path.join(sessionDir, `rollout-2026-12-28T00-00-00-${sid}.jsonl`)
+
+      await writeFile(
+        rolloutPath,
+        [
+          JSON.stringify({
+            timestamp: '2026-12-28T00:00:00.000Z',
+            type: 'session_meta',
+            payload: {
+              id: sid,
+              cwd: '/tmp/codex-app-repo',
+              originator: 'T3 Code',
+              cli_version: '0.171.0',
+              source: 'vscode',
+            },
+          }),
+          JSON.stringify({
+            timestamp: '2026-12-28T00:00:01.000Z',
+            type: 'turn_context',
+            payload: { turn_id: 't1', model: 'gpt-6.2-sol', effort: 'high' },
+          }),
+          JSON.stringify({
+            timestamp: '2026-12-28T00:00:03.000Z',
+            type: 'token_usage_record',
+            payload: {
+              turn_id: 't1',
+              response_id: 'resp_rt_1',
+              usage: {
+                input_tokens: 12000,
+                cached_input_tokens: 10000,
+                cache_write_input_tokens: 0,
+                output_tokens: 150,
+                reasoning_output_tokens: 50,
+                total_tokens: 12150,
+              },
+            },
+          }),
+          JSON.stringify({
+            timestamp: '2026-12-28T00:00:03.002Z',
+            type: 'event_msg',
+            payload: {
+              type: 'token_count',
+              info: {
+                last_token_usage: {
+                  input_tokens: 12000,
+                  cached_input_tokens: 10000,
+                  output_tokens: 150,
+                  total_tokens: 12150,
+                },
+              },
+            },
+          }),
+        ].join('\n') + '\n',
+        'utf8'
+      )
+
+      const adapter = createCodexAdapter({ codexHome, binaryName: null })
+      const cursorStore = new FileCursorStore(path.join(tmpDir, 'cursors'))
+      const realtimeCursorStore = new FileRealtimeCursorStore(path.join(tmpDir, 'rt-cursors'))
+
+      const pulse1 = await adapter.handleHook({
+        event: 'PostToolUse',
+        rawStdin: JSON.stringify({
+          session_id: sid,
+          transcript_path: rolloutPath,
+          hook_event_name: 'PostToolUse',
+        }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: path.join(tmpDir, 'bin.js') },
+        config: dummyConfig,
+        cursorStore,
+        realtimeCursorStore,
+        logger: noopLogger,
+        now: new Date('2026-12-28T00:00:04.000Z'),
+      })
+
+      assert.deepEqual(pulse1.stdoutJson, {})
+      assert.equal(pulse1.turns.length, 0)
+      assert.equal(pulse1.realtime?.length, 1)
+      assert.equal(pulse1.realtime?.[0]?.harness, 'codex-app')
+      assert.equal(pulse1.realtime?.[0]?.projectKey, 'codex-app-repo')
+      assert.deepEqual(pulse1.realtime?.[0]?.requests, [
+        {
+          requestId: `${sid}:resp_rt_1`,
+          model: 'gpt-6.2-sol',
+          inputTokens: 2000,
+          outputTokens: 150,
+          cacheReadTokens: 10000,
+          occurredAt: '2026-12-28T00:00:03.000Z',
+        },
+      ])
+      await realtimeCursorStore.setMany(adapter.id, pulse1.realtimeCursorUpdates ?? [])
+      assert.equal(await cursorStore.getSession(adapter.id, sid), null)
+
+      // Append a second response without repeating session_meta/turn_context -> retains codex-app & model!
+      await appendFile(
+        rolloutPath,
+        `${JSON.stringify({
+          timestamp: '2026-12-28T00:00:06.000Z',
+          type: 'token_usage_record',
+          payload: {
+            turn_id: 't1',
+            response_id: 'resp_rt_2',
+            usage: {
+              input_tokens: 14000,
+              cached_input_tokens: 11500,
+              output_tokens: 90,
+              total_tokens: 14090,
+            },
+          },
+        })}\n`,
+        'utf8'
+      )
+
+      const pulse2 = await adapter.handleHook({
+        event: 'PostToolUse',
+        rawStdin: JSON.stringify({
+          session_id: sid,
+          transcript_path: rolloutPath,
+          hook_event_name: 'PostToolUse',
+        }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: path.join(tmpDir, 'bin.js') },
+        config: dummyConfig,
+        cursorStore,
+        realtimeCursorStore,
+        logger: noopLogger,
+        now: new Date('2026-12-28T00:00:07.000Z'),
+      })
+      assert.equal(pulse2.realtime?.[0]?.harness, 'codex-app')
+      assert.equal(pulse2.realtime?.[0]?.requests.length, 1)
+      assert.equal(pulse2.realtime?.[0]?.requests[0]?.requestId, `${sid}:resp_rt_2`)
+      assert.equal(pulse2.realtime?.[0]?.requests[0]?.model, 'gpt-6.2-sol')
+      assert.equal(pulse2.realtime?.[0]?.requests[0]?.inputTokens, 2500)
+
+      // Verify runner script 3-second cooldown on burst PostToolUse calls.
+      const counterFile = path.join(tmpDir, 'codex-pulse-count.log')
+      const stampFile = path.join(tmpDir, 'codex-pulse.ts')
+      const fakeCli = path.join(tmpDir, 'count-cli.js')
+      await writeFile(path.join(tmpDir, 'package.json'), '{"type":"commonjs"}')
+      await writeFile(
+        fakeCli,
+        `require('fs').appendFileSync(${JSON.stringify(counterFile)}, 'hit\\n')\n`
+      )
+      await adapter.install({ nodePath: process.execPath, cliEntryPath: fakeCli })
+      const runner = adapter.getRunnerPath()
+      const env = { ...process.env, TOKTAKEN_PULSE_STAMP_FILE: stampFile }
+      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      await new Promise((r) => setTimeout(r, 120))
+      const hits = (await readFile(counterFile, 'utf8')).trim().split('\n').filter(Boolean)
+      assert.equal(hits.length, 1)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

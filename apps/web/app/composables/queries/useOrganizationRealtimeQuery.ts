@@ -1,8 +1,11 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import { computed, toValue } from 'vue'
+import { useRealtimeWsSubscription } from '~/composables/shared/useRealtimeWsSubscription'
 import { queryKeys } from '~/lib/query-keys'
 import { analyticsService } from '~/services/analytics.service'
+
+const HTTP_FALLBACK_REFETCH_INTERVAL_MS = 30_000
 
 export function useOrganizationRealtimeQuery(
   organizationIdSource: MaybeRefOrGetter<number | null | undefined>
@@ -12,26 +15,56 @@ export function useOrganizationRealtimeQuery(
     return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
   })
 
+  const wsTarget = computed(() =>
+    organizationId.value !== null
+      ? ({ scope: 'organization', organizationId: organizationId.value } as const)
+      : null
+  )
+
+  const { isWsFallback, reconnect } = useRealtimeWsSubscription(wsTarget)
+  const shouldEnableHttp = computed(() => organizationId.value !== null && isWsFallback.value)
+
   const query = useQuery({
     queryKey: computed(() => queryKeys.analytics.organizationRealtime(organizationId.value ?? 0)),
-    queryFn: () => analyticsService.fetchOrganizationRealtime(organizationId.value as number),
-    enabled: computed(() => organizationId.value !== null),
+    queryFn: () => {
+      const id = organizationId.value
+      if (id === null) {
+        throw new Error('Invalid organizationId')
+      }
+      return analyticsService.fetchOrganizationRealtime(id)
+    },
+    enabled: shouldEnableHttp,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
-    refetchInterval: 15_000,
+    refetchInterval: computed(() =>
+      shouldEnableHttp.value ? HTTP_FALLBACK_REFETCH_INTERVAL_MS : false
+    ),
     retry: 1,
   })
+
+  const isLoadFailed = computed(
+    () => organizationId.value !== null && query.isError.value && !query.data.value
+  )
+  const isInitialLoading = computed(
+    () => organizationId.value !== null && !query.data.value && !isLoadFailed.value
+  )
 
   const errorMessage = computed(() => {
     const err = query.error.value as { data?: { error?: { message?: string } } } | null
     return err?.data?.error?.message ?? '请检查网络后重试。'
   })
 
+  function refetch() {
+    reconnect()
+    return query.refetch()
+  }
+
   return {
     ...query,
+    refetch,
     realtime: computed(() => query.data.value ?? null),
-    isInitialLoading: computed(() => query.isPending.value && !query.data.value),
-    isLoadFailed: computed(() => query.isError.value && !query.data.value),
+    isInitialLoading,
+    isLoadFailed,
     errorMessage,
   }
 }

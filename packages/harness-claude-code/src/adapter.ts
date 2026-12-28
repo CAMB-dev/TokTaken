@@ -5,7 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  normalizeModelIdentifier,
+  readIncrementalJsonlLines,
   resolveProjectKey,
+  toValidIsoTimestamp,
   type CursorStoreLike,
   type HarnessAdapter,
   type HarnessHookContext,
@@ -16,10 +19,16 @@ import {
   type HarnessSyncOptions,
   type HarnessSyncOutput,
   type HarnessUninstallResult,
+  type RealtimeFileCursor,
   type ReporterLogger,
   type SessionCursor,
 } from '@toktaken/harness-core'
-import type { TelemetryTurnIngestInput } from '@toktaken/shared'
+import {
+  REALTIME_MAX_REQUESTS_PER_BATCH,
+  type TelemetryRealtimeIngestInput,
+  type TelemetryRealtimeRequestItem,
+  type TelemetryTurnIngestInput,
+} from '@toktaken/shared'
 import {
   listInstalledTokTakenEvents,
   mergeTokTakenHooks,
@@ -29,6 +38,7 @@ import {
 } from './settings.js'
 import {
   extractTurnsFromTranscript,
+  mapClaudeUsage,
   parseTranscriptFile,
   type TranscriptLine,
 } from './transcript-parser.js'
@@ -37,6 +47,7 @@ import {
   CLAUDE_CODE_HOOK_EVENTS,
   CLAUDE_CODE_RUNNER_FILENAME,
   type ClaudeCodeHookStdin,
+  type ClaudeCodeTranscriptEntry,
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
@@ -240,6 +251,11 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
 
       const event = payload.hook_event_name?.trim() || ctx.event
       const cwd = payload.cwd?.trim() || undefined
+
+      if (event === 'PostToolUse') {
+        return await this.handleRealtimePulse(ctx, sessionId, transcriptPath, cwd)
+      }
+
       const turns: TelemetryTurnIngestInput[] = []
       const cursorUpdates: SessionCursor[] = []
       const collect = (result: ProcessResult): void => {
@@ -439,6 +455,156 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private async handleRealtimePulse(
+    ctx: HarnessHookContext,
+    sessionId: string,
+    transcriptPath: string,
+    fallbackCwd: string | undefined
+  ): Promise<HarnessHookOutput> {
+    const stdoutJson: Record<string, unknown> = {}
+    const itemsById = new Map<string, TelemetryRealtimeRequestItem>()
+    const realtimeCursorUpdates: RealtimeFileCursor[] = []
+
+    const mainCursor = ctx.realtimeCursorStore
+      ? await ctx.realtimeCursorStore.get(this.id, sessionId)
+      : null
+    const mainDelta = await readIncrementalJsonlLines(transcriptPath, mainCursor)
+
+    let resolvedCwd =
+      fallbackCwd ||
+      (typeof mainCursor?.meta?.cwd === 'string' && mainCursor.meta.cwd
+        ? mainCursor.meta.cwd
+        : undefined)
+
+    const consumeLines = (
+      rawLines: readonly string[],
+      cursorKey: string,
+      baseOffset: number,
+      strictSession: boolean
+    ): void => {
+      for (const [idx, line] of rawLines.entries()) {
+        try {
+          const entry = JSON.parse(line) as ClaudeCodeTranscriptEntry
+          if (!resolvedCwd && typeof entry.cwd === 'string' && entry.cwd.trim()) {
+            resolvedCwd = entry.cwd.trim()
+          }
+          if (strictSession && entry.sessionId && entry.sessionId !== sessionId) {
+            continue
+          }
+          if (entry.type !== 'assistant' || !entry.message) {
+            continue
+          }
+          if (entry.message.model === '<synthetic>' || entry.isApiErrorMessage) {
+            continue
+          }
+          if (!entry.message.usage) {
+            continue
+          }
+
+          const usage = mapClaudeUsage(entry.message.usage)
+          const totalTokens =
+            usage.inputTokens +
+            usage.outputTokens +
+            (usage.cacheReadTokens ?? 0) +
+            (usage.cacheWriteTokens ?? 0)
+          if (totalTokens <= 0) {
+            continue
+          }
+
+          const normalized = normalizeModelIdentifier(entry.message.model ?? 'unknown')
+          const requestId = entry.message.id
+            ? `${sessionId}:${entry.message.id}`
+            : entry.uuid
+              ? `${sessionId}:${entry.uuid}`
+              : `${cursorKey}:offset:${baseOffset}:${idx}`
+          const occurredAt =
+            toValidIsoTimestamp(entry.timestamp) ?? ctx.now.toISOString()
+
+          itemsById.set(requestId, {
+            requestId,
+            model: normalized.model,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            ...(usage.cacheReadTokens && usage.cacheReadTokens > 0
+              ? { cacheReadTokens: usage.cacheReadTokens }
+              : {}),
+            ...(usage.cacheWriteTokens && usage.cacheWriteTokens > 0
+              ? { cacheWriteTokens: usage.cacheWriteTokens }
+              : {}),
+            occurredAt,
+          })
+        } catch {
+          // Skip malformed JSONL line.
+        }
+      }
+    }
+
+    consumeLines(mainDelta.lines, sessionId, mainCursor?.byteOffset ?? 0, true)
+    if (
+      !mainCursor ||
+      mainDelta.nextByteOffset !== mainCursor.byteOffset ||
+      (resolvedCwd && mainCursor.meta?.cwd !== resolvedCwd)
+    ) {
+      realtimeCursorUpdates.push({
+        key: sessionId,
+        byteOffset: mainDelta.nextByteOffset,
+        updatedAt: ctx.now.toISOString(),
+        ...(resolvedCwd ? { meta: { cwd: resolvedCwd } } : {}),
+      })
+    }
+
+    // Incrementally inspect recently modified subagent transcripts under `<sessionDir>/subagents/*.jsonl`.
+    const sessionDir = path.join(path.dirname(transcriptPath), sessionId)
+    const subagentFiles = await listSubagentTranscripts(sessionDir)
+    const recentCutoffMs = ctx.now.getTime() - 35 * 60_000
+
+    for (const subFile of subagentFiles) {
+      const subStat = await stat(subFile.filePath).catch(() => null)
+      if (!subStat) continue
+
+      const subKey = subagentCursorKey(sessionId, subFile.agentId)
+      const subCursor = ctx.realtimeCursorStore
+        ? await ctx.realtimeCursorStore.get(this.id, subKey)
+        : null
+
+      if (!subCursor && subStat.mtimeMs < recentCutoffMs) {
+        continue
+      }
+      if (subCursor && subStat.size === subCursor.byteOffset) {
+        continue
+      }
+
+      const subDelta = await readIncrementalJsonlLines(subFile.filePath, subCursor)
+      consumeLines(subDelta.lines, subKey, subCursor?.byteOffset ?? 0, false)
+
+      if (!subCursor || subDelta.nextByteOffset !== subCursor.byteOffset) {
+        realtimeCursorUpdates.push({
+          key: subKey,
+          byteOffset: subDelta.nextByteOffset,
+          updatedAt: ctx.now.toISOString(),
+        })
+      }
+    }
+
+    const projectKey = resolvedCwd ? resolveProjectKey(undefined, resolvedCwd) : undefined
+    const allItems = Array.from(itemsById.values())
+    const realtime: TelemetryRealtimeIngestInput[] = []
+    for (let i = 0; i < allItems.length; i += REALTIME_MAX_REQUESTS_PER_BATCH) {
+      realtime.push({
+        harness: this.id,
+        ...(projectKey ? { projectKey } : {}),
+        requests: allItems.slice(i, i + REALTIME_MAX_REQUESTS_PER_BATCH),
+      })
+    }
+
+    return {
+      turns: [],
+      stdoutJson,
+      ...(realtime.length > 0 ? { realtime } : {}),
+      ...(realtimeCursorUpdates.length > 0 ? { realtimeCursorUpdates } : {}),
+    }
+  }
+
   private async detectBinaryVersion(): Promise<string | undefined> {
     if (this.cachedVersion !== undefined) return this.cachedVersion || undefined
     if (!this.binaryName) {
@@ -549,6 +715,23 @@ export function buildRunnerScript(nodePath: string, cliEntryPath: string, harnes
 # Managed by TokTaken harness reporter (${harnessId}). Do not edit; re-run \`toktaken install ${harnessId}\`.
 EVENT="\${1:-Stop}"
 PAYLOAD="$(cat 2>/dev/null || true)"
+if [ "$EVENT" = "PostToolUse" ]; then
+  printf '{}\\n'
+  if [ -x ${quotedNode} ] && [ -f ${quotedCli} ]; then
+    STAMP_FILE="\${TOKTAKEN_PULSE_STAMP_FILE:-\${TMPDIR:-/tmp}/toktaken-${harnessId}-pulse-$(id -u 2>/dev/null || echo 0).ts}"
+    NOW="$(date +%s 2>/dev/null || echo 0)"
+    LAST="0"
+    if [ -f "$STAMP_FILE" ]; then
+      read -r LAST < "$STAMP_FILE" 2>/dev/null || LAST="0"
+    fi
+    case "$LAST" in ''|*[!0-9]*) LAST="0" ;; esac
+    if [ "$NOW" -le 0 ] || [ "$NOW" -lt "$LAST" ] || [ $((NOW - LAST)) -ge 3 ]; then
+      printf '%s\\n' "$NOW" > "$STAMP_FILE" 2>/dev/null || true
+      (printf '%s' "$PAYLOAD" | ${quotedNode} ${quotedCli} hook ${quotedHarness} "$EVENT" >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
+    fi
+  fi
+  exit 0
+fi
 if [ -x ${quotedNode} ] && [ -f ${quotedCli} ]; then
   printf '%s' "$PAYLOAD" | ${quotedNode} ${quotedCli} hook ${quotedHarness} "$EVENT" >/dev/null 2>&1 || true
 fi

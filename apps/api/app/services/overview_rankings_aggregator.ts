@@ -15,29 +15,35 @@ function sortRankingItems(items: OverviewRankingItem[]): OverviewRankingItem[] {
 }
 
 /**
- * Builds model ranking items directly from model breakdown rows using ModelPricingService.
+ * Builds model ranking items from model breakdown rows, preferring store-materialized
+ * Nano-USD `totalCostUsd` and falling back to `ModelPricingService` when omitted.
  */
 export function buildModelRankingItems(
   modelBreakdowns: readonly TelemetryBreakdownItem[],
-  modelPricingService: ModelPricingService
+  modelPricingService?: ModelPricingService
 ): OverviewRankingItem[] {
   const items: OverviewRankingItem[] = []
 
   for (const row of modelBreakdowns) {
     if (!row.key || row.totalTokens <= 0) continue
-    const cost = modelPricingService.estimateUsageCost(row.key, {
-      inputTokens: row.inputTokens,
-      outputTokens: row.outputTokens,
-      cacheReadTokens: row.cacheReadTokens,
-      cacheWriteTokens: row.cacheWriteTokens,
-      cacheWriteByTtl: row.cacheWriteByTtl,
-    })
+    const estimatedCostUsd =
+      typeof row.totalCostUsd === 'number'
+        ? Math.max(0, row.totalCostUsd)
+        : modelPricingService
+          ? modelPricingService.estimateUsageCost(row.key, {
+              inputTokens: row.inputTokens,
+              outputTokens: row.outputTokens,
+              cacheReadTokens: row.cacheReadTokens,
+              cacheWriteTokens: row.cacheWriteTokens,
+              cacheWriteByTtl: row.cacheWriteByTtl,
+            }).estimatedCostUsd
+          : 0
 
     items.push({
       key: row.key,
       label: row.label?.trim() || row.key,
       totalTokens: row.totalTokens,
-      estimatedCostUsd: cost.estimatedCostUsd,
+      estimatedCostUsd,
       requestCount: row.requestCount,
       turnCount: row.turnCount,
     })
@@ -47,13 +53,14 @@ export function buildModelRankingItems(
 }
 
 /**
- * Builds dimension ranking items (harness, device, member) by pairing exact primary breakdown
- * totals/turns with model-attributed USD cost computed from `(dimension, model)` rows.
+ * Builds dimension ranking items (harness, device, member) from primary breakdown rows,
+ * preferring store-materialized `row.totalCostUsd` and falling back to `(dimension, model)`
+ * pairs via `ModelPricingService` when omitted.
  */
 export function buildDimensionRankingItems(options: {
   primaryBreakdowns: readonly TelemetryBreakdownItem[]
-  dimensionModelBreakdowns: readonly TelemetryBreakdownItem[]
-  modelPricingService: ModelPricingService
+  dimensionModelBreakdowns?: readonly TelemetryBreakdownItem[]
+  modelPricingService?: ModelPricingService
   resolveLabel: (key: string) => string
   resolveMeta?: (key: string) => { avatarUrl?: string | null; initials?: string } | undefined
 }): OverviewRankingItem[] {
@@ -66,29 +73,35 @@ export function buildDimensionRankingItems(options: {
   } = options
   const usagesByKey = new Map<string, ModelUsageEntry[]>()
 
-  for (const pair of dimensionModelBreakdowns) {
-    if (!pair.key || pair.totalTokens <= 0) continue
-    const list = usagesByKey.get(pair.key) ?? []
-    list.push({
-      model: pair.secondaryKey ?? '',
-      usage: {
-        inputTokens: pair.inputTokens,
-        outputTokens: pair.outputTokens,
-        cacheReadTokens: pair.cacheReadTokens,
-        cacheWriteTokens: pair.cacheWriteTokens,
-        cacheWriteByTtl: pair.cacheWriteByTtl,
-      },
-    })
-    usagesByKey.set(pair.key, list)
+  if (dimensionModelBreakdowns && dimensionModelBreakdowns.length > 0) {
+    for (const pair of dimensionModelBreakdowns) {
+      if (!pair.key || pair.totalTokens <= 0) continue
+      const list = usagesByKey.get(pair.key) ?? []
+      list.push({
+        model: pair.secondaryKey ?? '',
+        usage: {
+          inputTokens: pair.inputTokens,
+          outputTokens: pair.outputTokens,
+          cacheReadTokens: pair.cacheReadTokens,
+          cacheWriteTokens: pair.cacheWriteTokens,
+          cacheWriteByTtl: pair.cacheWriteByTtl,
+        },
+      })
+      usagesByKey.set(pair.key, list)
+    }
   }
 
   const items: OverviewRankingItem[] = []
 
   for (const row of primaryBreakdowns) {
     if (!row.key || row.totalTokens <= 0) continue
-    const usages = usagesByKey.get(row.key) ?? []
-    const cost =
-      usages.length > 0 ? modelPricingService.estimateUsagesCost(usages).estimatedCostUsd : 0
+    let cost = 0
+    if (typeof row.totalCostUsd === 'number') {
+      cost = Math.max(0, row.totalCostUsd)
+    } else if (modelPricingService) {
+      const usages = usagesByKey.get(row.key) ?? []
+      cost = usages.length > 0 ? modelPricingService.estimateUsagesCost(usages).estimatedCostUsd : 0
+    }
     const meta = resolveMeta?.(row.key)
 
     items.push({
@@ -110,13 +123,13 @@ const USD_RANKING_PRECISION = 10_000
 
 /**
  * Computes the viewer's 1-based competition rank among today's active organization members,
- * separately by total tokens and by model-attributed estimated USD value.
+ * separately by total tokens and by estimated USD value.
  */
 export function computeOrganizationViewerRanking(options: {
   viewerUserId: number
   memberBreakdowns: readonly TelemetryBreakdownItem[]
-  memberModelBreakdowns: readonly TelemetryBreakdownItem[]
-  modelPricingService: ModelPricingService
+  memberModelBreakdowns?: readonly TelemetryBreakdownItem[]
+  modelPricingService?: ModelPricingService
   activeMemberCount: number
 }): OrganizationOverviewViewerRanking {
   const {
@@ -128,28 +141,35 @@ export function computeOrganizationViewerRanking(options: {
   } = options
 
   const usagesByKey = new Map<string, ModelUsageEntry[]>()
-  for (const pair of memberModelBreakdowns) {
-    if (!pair.key || (pair.requestCount <= 0 && pair.totalTokens <= 0)) continue
-    const list = usagesByKey.get(pair.key) ?? []
-    list.push({
-      model: pair.secondaryKey ?? '',
-      usage: {
-        inputTokens: pair.inputTokens,
-        outputTokens: pair.outputTokens,
-        cacheReadTokens: pair.cacheReadTokens,
-        cacheWriteTokens: pair.cacheWriteTokens,
-        cacheWriteByTtl: pair.cacheWriteByTtl,
-      },
-    })
-    usagesByKey.set(pair.key, list)
+  if (memberModelBreakdowns && memberModelBreakdowns.length > 0) {
+    for (const pair of memberModelBreakdowns) {
+      if (!pair.key || (pair.requestCount <= 0 && pair.totalTokens <= 0)) continue
+      const list = usagesByKey.get(pair.key) ?? []
+      list.push({
+        model: pair.secondaryKey ?? '',
+        usage: {
+          inputTokens: pair.inputTokens,
+          outputTokens: pair.outputTokens,
+          cacheReadTokens: pair.cacheReadTokens,
+          cacheWriteTokens: pair.cacheWriteTokens,
+          cacheWriteByTtl: pair.cacheWriteByTtl,
+        },
+      })
+      usagesByKey.set(pair.key, list)
+    }
   }
 
   const activeEntries: Array<{ key: string; totalTokens: number; estimatedCostUsd: number }> = []
   for (const row of memberBreakdowns) {
     if (!row.key || (row.requestCount <= 0 && row.totalTokens <= 0)) continue
-    const usages = usagesByKey.get(row.key) ?? []
-    const estimatedCostUsd =
-      usages.length > 0 ? modelPricingService.estimateUsagesCost(usages).estimatedCostUsd : 0
+    let estimatedCostUsd = 0
+    if (typeof row.totalCostUsd === 'number') {
+      estimatedCostUsd = Math.max(0, row.totalCostUsd)
+    } else if (modelPricingService) {
+      const usages = usagesByKey.get(row.key) ?? []
+      estimatedCostUsd =
+        usages.length > 0 ? modelPricingService.estimateUsagesCost(usages).estimatedCostUsd : 0
+    }
     activeEntries.push({
       key: row.key,
       totalTokens: Math.max(0, row.totalTokens),

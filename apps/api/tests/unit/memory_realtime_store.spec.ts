@@ -1,0 +1,561 @@
+import { test } from '@japa/runner'
+import type {
+  HealthDependencyStatus,
+  TelemetryBreakdownItem,
+  TelemetryBreakdownQuery,
+  TelemetryFilterValues,
+  TelemetryFilterValuesQuery,
+  TelemetryRecentTurnItem,
+  TelemetryRecentTurnsQuery,
+  TelemetrySummaryMetrics,
+  TelemetrySummaryQuery,
+  TelemetryTimeSeriesPoint,
+  TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
+  TelemetryTurnIngestRecord,
+  TelemetryTurnIngestResponse,
+} from '@toktaken/shared'
+import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
+import ModelPricingService from '#services/model_pricing_service'
+import {
+  TelemetryStoreContract,
+  type RealtimeSeedRecord,
+} from '#telemetry/contracts/telemetry_store_contract'
+import MemoryRealtimeTelemetryStore from '#telemetry/realtime/memory_realtime_store'
+
+const MINUTE_MS = 60_000
+
+function makeDevice(
+  deviceId: string,
+  ownerUserId: number,
+  name = 'Test Mac'
+): AuthenticatedDeviceContext {
+  return {
+    deviceId,
+    ownerUserId,
+    organizationId: null,
+    scopeType: 'personal',
+    scopeId: String(ownerUserId),
+    name,
+    kind: 'mac',
+  }
+}
+
+class SeedableTelemetryStore extends TelemetryStoreContract {
+  readonly driverName = 'memory'
+  seedQueryCalls = 0
+  lastSinceIso: string | null = null
+  seeds: RealtimeSeedRecord[] = []
+
+  override async queryRecentRealtimeSeeds(sinceIso: string): Promise<RealtimeSeedRecord[]> {
+    this.seedQueryCalls += 1
+    this.lastSinceIso = sinceIso
+    return this.seeds
+  }
+
+  async ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+    return {
+      turnId: record.turn.turnId,
+      sessionId: record.turn.sessionId,
+      deviceId: record.turn.deviceId,
+      acceptedRequests: record.requests.length,
+      duplicate: false,
+      driver: this.driverName,
+    }
+  }
+
+  async ingestTurnBatch(
+    records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    return {
+      totalTurns: records.length,
+      acceptedTurns: records.length,
+      duplicateTurns: 0,
+      acceptedRequests: 0,
+      driver: this.driverName,
+      results: [],
+    }
+  }
+
+  async queryTimeSeries(_query: TelemetryTimeSeriesQuery): Promise<TelemetryTimeSeriesPoint[]> {
+    return []
+  }
+
+  async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {
+    return {
+      eventCount: 0,
+      requestCount: 0,
+      turnCount: 0,
+      errorCount: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      totalCostUsd: 0,
+      avgLatencyMs: null,
+    }
+  }
+
+  async queryBreakdown(_query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {
+    return []
+  }
+
+  async queryRecentTurns(_query: TelemetryRecentTurnsQuery): Promise<TelemetryRecentTurnItem[]> {
+    return []
+  }
+
+  async queryFilterValues(_query: TelemetryFilterValuesQuery): Promise<TelemetryFilterValues> {
+    return {
+      deviceIds: [],
+      harnesses: [],
+      models: [],
+      requestTypes: [],
+      reasoningEfforts: [],
+    }
+  }
+
+  async deleteByDevice(): Promise<{ deletedTurns: number; deletedRequests: number }> {
+    return { deletedTurns: 0, deletedRequests: 0 }
+  }
+
+  async healthCheck(): Promise<HealthDependencyStatus> {
+    return { status: 'up', driver: this.driverName }
+  }
+}
+
+test.group('MemoryRealtimeTelemetryStore', () => {
+  test('upserts streaming pulses idempotently by (deviceId, requestId), isolates devices, and notifies dirty users', ({
+    assert,
+  }) => {
+    const store = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+      sweepIntervalMs: 0,
+    })
+    const dirtyNotifications: number[][] = []
+    const unsub = store.onUsersDirty((users) => {
+      dirtyNotifications.push([...users])
+    })
+
+    const nowMs = Date.parse('2026-12-28T08:15:30.000Z')
+    const devA = makeDevice('aaaa1111-0000-0000-0000-000000000001', 101, 'Alpha Mac')
+    const devB = makeDevice('bbbb2222-0000-0000-0000-000000000002', 101, 'Beta Linux')
+
+    // Initial streaming chunk for req-1 on devA: 100k input + 5k output = 105k
+    const accepted1 = store.ingestRealtime(
+      {
+        harness: 'claude-code',
+        projectKey: 'toktaken',
+        requests: [
+          {
+            requestId: 'sess-1:msg-1',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 100_000,
+            outputTokens: 5_000,
+            occurredAt: nowMs - 5_000,
+          },
+        ],
+      },
+      devA,
+      nowMs
+    )
+    assert.equal(accepted1, 1)
+
+    // Second streaming chunk for SAME (devA, sess-1:msg-1): output grows to 20k + 50k cacheRead = 170k
+    // MUST overwrite (requestCount stays 1, totalTokens = 170k, NOT 275k!)
+    const accepted2 = store.ingestRealtime(
+      {
+        harness: 'claude-code',
+        projectKey: 'toktaken',
+        requests: [
+          {
+            requestId: 'sess-1:msg-1',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            cacheReadTokens: 50_000,
+            occurredAt: new Date(nowMs - 2_000).toISOString(),
+          },
+        ],
+      },
+      devA,
+      nowMs
+    )
+    assert.equal(accepted2, 1)
+
+    // Same requestId on DIFFERENT device devB is a separate entry
+    store.ingestRealtime(
+      {
+        harness: 'opencode',
+        projectKey: 'toktaken',
+        requests: [
+          {
+            requestId: 'sess-1:msg-1',
+            model: 'claude-opus-4-6',
+            inputTokens: 20_000,
+            outputTokens: 4_000,
+          },
+        ],
+      },
+      devB,
+      nowMs
+    )
+
+    assert.deepEqual(dirtyNotifications, [[101], [101], [101]])
+    unsub()
+
+    const snapshot = store.buildPersonalSnapshot(
+      101,
+      [
+        { id: devA.deviceId, name: 'Alpha Mac' },
+        { id: devB.deviceId, name: 'Beta Linux' },
+      ],
+      nowMs
+    )
+
+    // 170k + 24k = 194k tokens; 2 distinct device requests; turnCount = 0
+    // devA sonnet: 100k*$3/M ($0.30) + 20k*$15/M ($0.30) + 50k*$0.30/M ($0.015) = $0.615
+    // devB opus: 20k*$5/M ($0.10) + 4k*$25/M ($0.10) = $0.20
+    // total cost = $0.815
+    assert.equal(snapshot.windowMinutes, 30)
+    assert.lengthOf(snapshot.points, 30)
+    assert.equal(snapshot.totals.totalTokens, 194_000)
+    assert.equal(snapshot.totals.requestCount, 2)
+    assert.equal(snapshot.totals.turnCount, 0)
+    assert.closeTo(snapshot.totals.estimatedCostUsd, 0.815, 1e-4)
+
+    assert.lengthOf(snapshot.rankings.devices!, 2)
+    assert.equal(snapshot.rankings.devices![0]!.key, devA.deviceId)
+    assert.equal(snapshot.rankings.devices![0]!.label, 'Alpha Mac')
+    assert.equal(snapshot.rankings.devices![0]!.latestTokens, 170_000)
+    assert.equal(snapshot.rankings.devices![1]!.key, devB.deviceId)
+    assert.equal(snapshot.rankings.devices![1]!.latestTokens, 24_000)
+  })
+
+  test('ignores items older than 35m, clamps timestamps > now + 2m, and sweeps expired entries', ({
+    assert,
+  }) => {
+    const store = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+      sweepIntervalMs: 0,
+    })
+    const nowMs = Date.parse('2026-12-28T10:30:25.000Z')
+    const currentMinuteIso = '2026-12-28T10:30:00.000Z'
+    const dev = makeDevice('cccc3333-0000-0000-0000-000000000003', 55)
+
+    let dirtyFired = false
+    store.onUsersDirty(() => {
+      dirtyFired = true
+    })
+
+    // 1. Older than 35m -> ignored completely, returns 0, does not fire dirty listener
+    const staleAccepted = store.ingestRealtime(
+      {
+        requests: [
+          {
+            requestId: 'stale-36m',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 50_000,
+            outputTokens: 10_000,
+            occurredAt: nowMs - 36 * MINUTE_MS,
+          },
+        ],
+      },
+      dev,
+      nowMs
+    )
+    assert.equal(staleAccepted, 0)
+    assert.isFalse(dirtyFired)
+
+    // 2. 32m ago (within 35m retention buffer, outside 30m visible window) + future +10m (clamped to nowMs)
+    const mixedAccepted = store.ingestRealtime(
+      {
+        requests: [
+          {
+            requestId: 'buffer-32m',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 80_000,
+            outputTokens: 0,
+            occurredAt: nowMs - 32 * MINUTE_MS,
+          },
+          {
+            requestId: 'future-10m',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 10_000,
+            outputTokens: 5_000,
+            occurredAt: nowMs + 10 * MINUTE_MS,
+          },
+        ],
+      },
+      dev,
+      nowMs
+    )
+    assert.equal(mixedAccepted, 2)
+    assert.isTrue(dirtyFired)
+
+    const snap = store.buildPersonalSnapshot(55, [], nowMs)
+    // Only the clamped future-10m item falls inside [10:01 .. 10:30]
+    assert.equal(snap.totals.totalTokens, 15_000)
+    assert.equal(snap.totals.requestCount, 1)
+    const lastBucket = snap.points[29]!
+    assert.equal(lastBucket.bucketStart, currentMinuteIso)
+    assert.equal(lastBucket.totalTokens, 15_000)
+    // Fallback 8-char device label when device list doesn't contain it
+    assert.equal(snap.rankings.devices![0]!.label, 'cccc3333')
+
+    // Advancing 4 minutes sweeps the 32m-old entry (now 36m old) while keeping future-10m (now 4m old)
+    const evicted = store.sweep(nowMs + 4 * MINUTE_MS)
+    assert.equal(evicted, 1)
+    assert.equal(
+      store.buildPersonalSnapshot(55, [], nowMs + 4 * MINUTE_MS).totals.totalTokens,
+      15_000
+    )
+  })
+
+  test('converges syncFromTurnRecords over live pulses, builds org rankings without device leak, and hydrates once on cold start', async ({
+    assert,
+  }) => {
+    const pricing = new ModelPricingService()
+    const store = new MemoryRealtimeTelemetryStore(pricing, { sweepIntervalMs: 0 })
+    const nowMs = Date.parse('2026-12-28T12:20:15.000Z')
+    const m1Iso = '2026-12-28T12:15:10.000Z'
+    const m2Iso = '2026-12-28T12:18:10.000Z'
+    const m3Iso = '2026-12-28T12:20:05.000Z'
+
+    const devUser1 = makeDevice('dev-u1', 1, 'Alice Private Mac')
+    const devUser2 = makeDevice('dev-u2', 2, 'Bob Private Linux')
+
+    // User 1 sends live pulse for req-u1-a (before turn finishes)
+    store.ingestRealtime(
+      {
+        harness: 'claude-code',
+        projectKey: '',
+        requests: [
+          {
+            requestId: 'req-u1-a',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 50_000,
+            outputTokens: 5_000,
+            occurredAt: m1Iso,
+          },
+        ],
+      },
+      devUser1,
+      nowMs
+    )
+
+    // Finalized turn arrives via syncFromTurnRecords updating req-u1-a to 100k tokens ($0.45) + adding req-u1-b at m3 (200k tokens, $0.90)
+    const turnRecord: TelemetryTurnIngestRecord = {
+      turn: {
+        occurredAt: m3Iso,
+        ingestedAt: m3Iso,
+        deviceId: devUser1.deviceId,
+        ownerUserId: 1,
+        organizationId: null,
+        scopeType: 'personal',
+        scopeId: '1',
+        sessionId: 'sess-u1',
+        turnId: 'turn-u1',
+        parentTurnId: null,
+        harness: 'claude-code',
+        harnessVersion: '2.1.0',
+        projectKey: null,
+        status: 'completed',
+        startedAt: m1Iso,
+        endedAt: m3Iso,
+        durationMs: 5000,
+        requestCount: 2,
+        errorRequestCount: 0,
+        usage: {
+          inputTokens: 270_000,
+          outputTokens: 30_000,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          cacheWriteByTtl: {},
+          reasoningTokens: 0,
+          totalTokens: 300_000,
+        },
+        costNanoUsd: 1_350_000_000,
+        cacheSavingsNanoUsd: 0,
+        tags: null,
+      },
+      requests: [
+        {
+          occurredAt: m1Iso,
+          ingestedAt: m3Iso,
+          deviceId: devUser1.deviceId,
+          ownerUserId: 1,
+          organizationId: null,
+          scopeType: 'personal',
+          scopeId: '1',
+          sessionId: 'sess-u1',
+          turnId: 'turn-u1',
+          requestId: 'req-u1-a',
+          sequence: 0,
+          harness: 'claude-code',
+          harnessVersion: '2.1.0',
+          projectKey: null,
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          type: 'main',
+          subagentRole: null,
+          reasoningEffort: null,
+          status: 'ok',
+          errorCode: null,
+          httpStatus: 200,
+          stopReason: 'tool_use',
+          streaming: true,
+          startedAt: m1Iso,
+          ttftMs: 200,
+          durationMs: 2000,
+          usage: {
+            inputTokens: 90_000,
+            outputTokens: 10_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            cacheWriteByTtl: {},
+            reasoningTokens: 0,
+            totalTokens: 100_000,
+          },
+          costNanoUsd: 420_000_000,
+          cacheSavingsNanoUsd: 0,
+          tags: null,
+        },
+        {
+          occurredAt: m3Iso,
+          ingestedAt: m3Iso,
+          deviceId: devUser1.deviceId,
+          ownerUserId: 1,
+          organizationId: null,
+          scopeType: 'personal',
+          scopeId: '1',
+          sessionId: 'sess-u1',
+          turnId: 'turn-u1',
+          requestId: 'req-u1-b',
+          sequence: 1,
+          harness: 'claude-code',
+          harnessVersion: '2.1.0',
+          projectKey: null,
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          type: 'main',
+          subagentRole: null,
+          reasoningEffort: null,
+          status: 'ok',
+          errorCode: null,
+          httpStatus: 200,
+          stopReason: 'end_turn',
+          streaming: true,
+          startedAt: m3Iso,
+          ttftMs: 250,
+          durationMs: 3000,
+          usage: {
+            inputTokens: 180_000,
+            outputTokens: 20_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            cacheWriteByTtl: {},
+            reasoningTokens: 0,
+            totalTokens: 200_000,
+          },
+          costNanoUsd: 840_000_000,
+          cacheSavingsNanoUsd: 0,
+          tags: null,
+        },
+      ],
+    }
+
+    store.syncFromTurnRecords([turnRecord], nowMs)
+
+    // Cold-start hydration should NOT overwrite existing fresher pulse for req-u1-b,
+    // while seeding Bob's (user 2) request at m2!
+    const backingStore = new SeedableTelemetryStore()
+    backingStore.seeds = [
+      {
+        deviceId: devUser1.deviceId,
+        ownerUserId: 1,
+        requestId: 'req-u1-b',
+        occurredAt: m3Iso,
+        projectKey: null,
+        harness: 'claude-code',
+        model: 'claude-sonnet-4-6',
+        totalTokens: 999_999, // MUST be ignored because req-u1-b is already present!
+        costNanoUsd: 9_999_999_999,
+      },
+      {
+        deviceId: devUser2.deviceId,
+        ownerUserId: 2,
+        requestId: 'req-u2-seed',
+        occurredAt: m2Iso,
+        projectKey: 'agent-gateway',
+        harness: 'opencode',
+        model: 'gpt-5.2',
+        totalTokens: 150_000,
+        costNanoUsd: 500_000_000,
+      },
+    ]
+
+    await Promise.all([
+      store.ensureHydrated(backingStore, nowMs),
+      store.ensureHydrated(backingStore, nowMs),
+    ])
+    assert.equal(backingStore.seedQueryCalls, 1)
+
+    // Subsequent ensureHydrated is a no-op
+    await store.ensureHydrated(backingStore, nowMs)
+    assert.equal(backingStore.seedQueryCalls, 1)
+
+    const orgSnap = store.buildOrganizationSnapshot(
+      [
+        { userId: 1, displayName: 'Alice' },
+        { userId: 2, displayName: 'Bob' },
+      ],
+      nowMs
+    )
+
+    // 100k + 200k (Alice) + 150k (Bob) = 450k; cost = $0.42 + $0.84 + $0.50 = $1.76
+    assert.equal(orgSnap.totals.totalTokens, 450_000)
+    assert.equal(orgSnap.totals.requestCount, 3)
+    assert.equal(orgSnap.totals.turnCount, 0)
+    assert.closeTo(orgSnap.totals.estimatedCostUsd, 1.76, 1e-4)
+    assert.isUndefined(orgSnap.rankings.devices)
+    assert.lengthOf(orgSnap.rankings.members!, 2)
+
+    // Alice active in 2 minutes (100k at m1, 200k at m3) -> latest=200k, median=150k, max=200k
+    assert.equal(orgSnap.rankings.members![0]!.key, '1')
+    assert.equal(orgSnap.rankings.members![0]!.label, 'Alice')
+    assert.equal(orgSnap.rankings.members![0]!.activeMinutes, 2)
+    assert.equal(orgSnap.rankings.members![0]!.latestTokens, 200_000)
+    assert.equal(orgSnap.rankings.members![0]!.medianTokens, 150_000)
+    assert.equal(orgSnap.rankings.members![0]!.maxTokens, 200_000)
+    assert.closeTo(orgSnap.rankings.members![0]!.latestCostUsd, 0.84, 1e-4)
+    assert.closeTo(orgSnap.rankings.members![0]!.medianCostUsd, 0.63, 1e-4)
+
+    // Blank projectKey normalized to 'unassigned' ('未归类项目')
+    const unassignedProj = orgSnap.rankings.projects.find((p) => p.key === 'unassigned')
+    assert.isDefined(unassignedProj)
+    assert.equal(unassignedProj!.label, '未归类项目')
+    assert.equal(unassignedProj!.latestTokens, 200_000)
+
+    // evictByDevice removes Alice's device entries while leaving Bob's intact
+    store.evictByDevice(devUser1.deviceId)
+    const afterEvict = store.buildOrganizationSnapshot(
+      [
+        { userId: 1, displayName: 'Alice' },
+        { userId: 2, displayName: 'Bob' },
+      ],
+      nowMs
+    )
+    assert.equal(afterEvict.totals.totalTokens, 150_000)
+    assert.equal(afterEvict.totals.requestCount, 1)
+
+    // clear() resets entries and hydration flag
+    store.clear()
+    assert.equal(
+      store.buildOrganizationSnapshot([{ userId: 2, displayName: 'Bob' }], nowMs).totals
+        .totalTokens,
+      0
+    )
+    await store.ensureHydrated(backingStore, nowMs)
+    assert.equal(backingStore.seedQueryCalls, 2)
+  })
+})

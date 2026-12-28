@@ -51,6 +51,8 @@ export interface TelemetryTimeSeriesQuery {
   tzOffsetMinutes?: number
   filters?: TelemetryFilter
   groupBy?: TelemetryDimension[]
+  /** When true, populates per-bucket `cacheWriteByTtl` breakdown from raw JSONB/MAP tiers (defaults to false). */
+  includeCacheWriteByTtl?: boolean
 }
 
 export interface TelemetryTimeSeriesPoint {
@@ -68,6 +70,7 @@ export interface TelemetryTimeSeriesPoint {
   reasoningTokens: number
   totalTokens: number
   totalCostUsd: number
+  cacheSavingsUsd?: number
   avgLatencyMs: number | null
   avgTtftMs?: number | null
 }
@@ -81,6 +84,8 @@ export interface TelemetrySummaryQuery {
    * Each storage driver translates this into its native SQL dialect.
    */
   maxTurnDurationMs?: number
+  /** When true, populates `cacheWriteByTtl` breakdown from raw JSONB/MAP tiers (defaults to false). */
+  includeCacheWriteByTtl?: boolean
 }
 
 export interface TelemetrySummaryMetrics {
@@ -96,6 +101,7 @@ export interface TelemetrySummaryMetrics {
   reasoningTokens: number
   totalTokens: number
   totalCostUsd: number
+  cacheSavingsUsd?: number
   avgLatencyMs: number | null
   avgTtftMs?: number | null
   /** Weighted output generation speed (outputTokens / s) across valid-duration requests (`duration_ms > 0 AND output_tokens > 0`) */
@@ -120,6 +126,8 @@ export interface TelemetryBreakdownQuery {
   includeTurnDuration?: boolean
   /** Optional per-turn duration cap (ms) applied when `includeTurnDuration` is enabled */
   maxTurnDurationMs?: number
+  /** When true, populates per-item `cacheWriteByTtl` breakdown from raw JSONB/MAP tiers (defaults to false). */
+  includeCacheWriteByTtl?: boolean
 }
 
 export interface TelemetryBreakdownItem {
@@ -136,6 +144,8 @@ export interface TelemetryBreakdownItem {
   cacheWriteByTtl: Record<string, number>
   reasoningTokens: number
   totalTokens: number
+  totalCostUsd?: number
+  cacheSavingsUsd?: number
   avgLatencyMs: number | null
   avgTtftMs: number | null
   /** Sum of reliable request durations (`duration_ms > 0`) in milliseconds */

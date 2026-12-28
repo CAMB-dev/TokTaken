@@ -1,7 +1,12 @@
 export const CLAUDE_CODE_HARNESS_ID = 'claude-code'
 
 /** Hook events TokTaken registers in Claude Code settings. */
-export const CLAUDE_CODE_HOOK_EVENTS = ['Stop', 'SubagentStop', 'SessionEnd'] as const
+export const CLAUDE_CODE_HOOK_EVENTS = [
+  'Stop',
+  'SubagentStop',
+  'SessionEnd',
+  'PostToolUse',
+] as const
 export type ClaudeCodeHookEvent = (typeof CLAUDE_CODE_HOOK_EVENTS)[number]
 
 /** File name of the managed fail-open runner; also the marker used to identify TokTaken hook entries. */

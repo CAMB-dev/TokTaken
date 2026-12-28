@@ -25,8 +25,11 @@ import type OrganizationRepository from '#repositories/organization_repository'
 import DeviceAuthSessionService, {
   computePkceChallenge,
 } from '#services/device_auth_session_service'
+import DeviceAuthService from '#services/device_auth_service'
 import DeviceService from '#services/device_service'
+import ModelPricingService from '#services/model_pricing_service'
 import type { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import MemoryRealtimeTelemetryStore from '#telemetry/realtime/memory_realtime_store'
 
 class FakeCipher implements DeviceAuthSecretCipher {
   encrypt(plaintext: string): string {
@@ -211,11 +214,20 @@ function createHarness() {
       return { deletedTurns: 0, deletedRequests: 0 }
     },
   } as unknown as TelemetryStoreContract
+  const deviceAuthService = new DeviceAuthService(
+    deviceRepo as unknown as DeviceRepository,
+    keyGenerator
+  )
+  const realtimeStore = new MemoryRealtimeTelemetryStore(new ModelPricingService(), {
+    sweepIntervalMs: 0,
+  })
   const deviceService = new DeviceService(
     deviceRepo as unknown as DeviceRepository,
     orgRepo,
     keyGenerator,
-    telemetryStore
+    telemetryStore,
+    deviceAuthService,
+    realtimeStore
   )
   const sessionRepo = new InMemoryDeviceAuthSessionRepository(deviceRepo)
   const service = new DeviceAuthSessionService(

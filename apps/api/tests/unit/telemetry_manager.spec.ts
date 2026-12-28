@@ -5,8 +5,10 @@ import {
   TelemetryDriverNotFoundException,
   TelemetryPayloadValidationException,
 } from '#exceptions/telemetry_exception'
+import ModelPricingService from '#services/model_pricing_service'
 import TelemetryIngestService from '#services/telemetry_ingest_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import MemoryRealtimeTelemetryStore from '#telemetry/realtime/memory_realtime_store'
 import TelemetryManager from '#telemetry/telemetry_manager'
 import type {
   HealthDependencyStatus,
@@ -20,6 +22,7 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestInput,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
@@ -53,6 +56,35 @@ class InMemoryTelemetryStore extends TelemetryStoreContract {
       acceptedRequests: record.requests.length,
       duplicate: false,
       driver: this.driverName,
+    }
+  }
+
+  async ingestTurnBatch(
+    records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    const results: TelemetryTurnIngestResponse[] = []
+    let acceptedTurns = 0
+    let duplicateTurns = 0
+    let acceptedRequests = 0
+
+    for (const record of records) {
+      const res = await this.ingestTurn(record)
+      results.push(res)
+      if (res.duplicate) {
+        duplicateTurns += 1
+      } else {
+        acceptedTurns += 1
+        acceptedRequests += res.acceptedRequests
+      }
+    }
+
+    return {
+      totalTurns: records.length,
+      acceptedTurns,
+      duplicateTurns,
+      acceptedRequests,
+      driver: this.driverName,
+      results,
     }
   }
 
@@ -170,7 +202,9 @@ test.group('Pluggable TelemetryManager & TelemetryIngestService', () => {
     assert,
   }) => {
     const store = new InMemoryTelemetryStore()
-    const service = new TelemetryIngestService(store)
+    const pricing = new ModelPricingService()
+    const realtimeStore = new MemoryRealtimeTelemetryStore(pricing, { sweepIntervalMs: 0 })
+    const service = new TelemetryIngestService(store, pricing, realtimeStore)
 
     const payload: TelemetryTurnIngestInput = {
       sessionId: 'sess-001',
@@ -256,17 +290,28 @@ test.group('Pluggable TelemetryManager & TelemetryIngestService', () => {
     assert.equal(persisted.requests[0]?.reasoningEffort, 'high')
     assert.equal(persisted.requests[0]?.usage.cacheWriteTokens, 2000)
     assert.equal(persisted.requests[0]?.usage.totalTokens, 11800)
+    // claude-sonnet-4-6: 1200*3000 + 600*15000 + 8000*300 + 1500*3750 + 500*6000 = 23_625_000 nano-USD
+    // savings: 8000 * (3000 - 300) = 21_600_000 nano-USD
+    assert.equal(persisted.requests[0]?.costNanoUsd, 23_625_000)
+    assert.equal(persisted.requests[0]?.cacheSavingsNanoUsd, 21_600_000)
     assert.equal(persisted.requests[1]?.requestId, 'turn-001:1')
     assert.equal(persisted.requests[1]?.sequence, 1)
     assert.equal(persisted.requests[1]?.reasoningEffort, 'medium')
     assert.equal(persisted.requests[1]?.usage.totalTokens, 800)
+    // claude-haiku-4-5: 300*1000 + 100*5000 + 400*1250 = 1_300_000 nano-USD
+    assert.equal(persisted.requests[1]?.costNanoUsd, 1_300_000)
+    assert.equal(persisted.requests[1]?.cacheSavingsNanoUsd, 0)
+    assert.equal(persisted.turn.costNanoUsd, 24_925_000)
+    assert.equal(persisted.turn.cacheSavingsNanoUsd, 21_600_000)
   })
 
   test('rejects invalid token accounting, duplicate ttlSeconds, duplicate requestId, and malformed timestamps with 422', async ({
     assert,
   }) => {
     const store = new InMemoryTelemetryStore()
-    const service = new TelemetryIngestService(store)
+    const pricing = new ModelPricingService()
+    const realtimeStore = new MemoryRealtimeTelemetryStore(pricing, { sweepIntervalMs: 0 })
+    const service = new TelemetryIngestService(store, pricing, realtimeStore)
 
     const baseInput = (): TelemetryTurnIngestInput => ({
       sessionId: 'sess-err',

@@ -107,6 +107,23 @@ export default class OrganizationRepository {
     return Number(row?.total ?? 0)
   }
 
+  async findOrganizationIdsContainingUsers(
+    candidateOrganizationIds: readonly number[],
+    userIds: readonly number[]
+  ): Promise<number[]> {
+    if (candidateOrganizationIds.length === 0 || userIds.length === 0) {
+      return []
+    }
+
+    const rows = await db
+      .from('organization_members')
+      .whereIn('organization_id', [...candidateOrganizationIds])
+      .whereIn('user_id', [...userIds])
+      .distinct('organization_id')
+
+    return rows.map((row) => Number(row.organization_id))
+  }
+
   async listMembers(organizationId: number): Promise<OrganizationMemberSummary[]> {
     const memberships = await OrganizationMember.query()
       .where('organizationId', organizationId)

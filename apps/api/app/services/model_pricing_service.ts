@@ -1,5 +1,5 @@
 import { inject } from '@adonisjs/core'
-import type { TelemetryBreakdownItem } from '@toktaken/shared'
+import { NANO_USD_PER_USD, type TelemetryBreakdownItem } from '@toktaken/shared'
 
 export interface ModelPriceRates {
   /** USD per 1M uncached input tokens */
@@ -17,6 +17,11 @@ export interface ModelPriceRates {
 export interface ModelCostEstimate {
   estimatedCostUsd: number
   cacheSavingsUsd: number
+}
+
+export interface ModelNanoCostEstimate {
+  costNanoUsd: number
+  cacheSavingsNanoUsd: number
 }
 
 export interface ModelUsageTokens {
@@ -38,6 +43,7 @@ interface ModelPricingRule {
 }
 
 const TOKENS_PER_MILLION = 1_000_000
+const NANO_USD_PER_MILLION_RATE = NANO_USD_PER_USD / TOKENS_PER_MILLION
 const LONG_TTL_THRESHOLD_SECONDS = 3600
 
 /**
@@ -220,6 +226,33 @@ export default class ModelPricingService {
     }
   }
 
+  estimateUsageCostNano(model: string, usage: ModelUsageTokens): ModelNanoCostEstimate {
+    const rate = this.resolveRate(model)
+    const { inputTokens, outputTokens, cacheReadTokens, shortWriteTokens, longWriteTokens } =
+      partitionUsageTokens(usage)
+
+    const inputNanoRate = toNanoUsdPerToken(rate.input)
+    const outputNanoRate = toNanoUsdPerToken(rate.output)
+    const cacheReadNanoRate = toNanoUsdPerToken(rate.cacheRead)
+    const write5mNanoRate = toNanoUsdPerToken(rate.cacheWrite5m)
+    const write1hNanoRate = toNanoUsdPerToken(rate.cacheWrite1h)
+
+    const rawCostNano =
+      inputTokens * inputNanoRate +
+      outputTokens * outputNanoRate +
+      cacheReadTokens * cacheReadNanoRate +
+      shortWriteTokens * write5mNanoRate +
+      longWriteTokens * write1hNanoRate
+
+    const unitCacheSavingNano = Math.max(0, inputNanoRate - cacheReadNanoRate)
+    const rawSavingsNano = cacheReadTokens * unitCacheSavingNano
+
+    return {
+      costNanoUsd: Math.max(0, Math.round(rawCostNano)),
+      cacheSavingsNanoUsd: Math.max(0, Math.round(rawSavingsNano)),
+    }
+  }
+
   estimateUsagesCost(entries: readonly ModelUsageEntry[]): ModelCostEstimate {
     let totalCost = 0
     let totalSavings = 0
@@ -253,32 +286,8 @@ export default class ModelPricingService {
 
   private computeRawUsageCost(model: string, usage: ModelUsageTokens): ModelCostEstimate {
     const rate = this.resolveRate(model)
-
-    const inputTokens = Math.max(0, usage.inputTokens)
-    const outputTokens = Math.max(0, usage.outputTokens)
-    const cacheReadTokens = Math.max(0, usage.cacheReadTokens)
-    const cacheWriteTokens = Math.max(0, usage.cacheWriteTokens)
-
-    let shortWriteTokens = 0
-    let longWriteTokens = 0
-
-    if (usage.cacheWriteByTtl) {
-      for (const [ttlKey, rawTokens] of Object.entries(usage.cacheWriteByTtl)) {
-        const tokens = Math.max(0, rawTokens)
-        if (tokens <= 0) {
-          continue
-        }
-        const ttlSeconds = Number(ttlKey)
-        if (Number.isFinite(ttlSeconds) && ttlSeconds >= LONG_TTL_THRESHOLD_SECONDS) {
-          longWriteTokens += tokens
-        } else {
-          shortWriteTokens += tokens
-        }
-      }
-    }
-
-    const untieredWriteTokens = Math.max(0, cacheWriteTokens - shortWriteTokens - longWriteTokens)
-    shortWriteTokens += untieredWriteTokens
+    const { inputTokens, outputTokens, cacheReadTokens, shortWriteTokens, longWriteTokens } =
+      partitionUsageTokens(usage)
 
     const estimatedCostUsd =
       (inputTokens * rate.input +
@@ -293,6 +302,57 @@ export default class ModelPricingService {
 
     return { estimatedCostUsd, cacheSavingsUsd }
   }
+}
+
+interface PartitionedUsageTokens {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  shortWriteTokens: number
+  longWriteTokens: number
+}
+
+function partitionUsageTokens(usage: ModelUsageTokens): PartitionedUsageTokens {
+  const inputTokens = Math.max(0, usage.inputTokens)
+  const outputTokens = Math.max(0, usage.outputTokens)
+  const cacheReadTokens = Math.max(0, usage.cacheReadTokens)
+  const cacheWriteTokens = Math.max(0, usage.cacheWriteTokens)
+
+  let shortWriteTokens = 0
+  let longWriteTokens = 0
+
+  if (usage.cacheWriteByTtl) {
+    for (const [ttlKey, rawTokens] of Object.entries(usage.cacheWriteByTtl)) {
+      const tokens = Math.max(0, rawTokens)
+      if (tokens <= 0) {
+        continue
+      }
+      const ttlSeconds = Number(ttlKey)
+      if (Number.isFinite(ttlSeconds) && ttlSeconds >= LONG_TTL_THRESHOLD_SECONDS) {
+        longWriteTokens += tokens
+      } else {
+        shortWriteTokens += tokens
+      }
+    }
+  }
+
+  const untieredWriteTokens = Math.max(0, cacheWriteTokens - shortWriteTokens - longWriteTokens)
+  shortWriteTokens += untieredWriteTokens
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    shortWriteTokens,
+    longWriteTokens,
+  }
+}
+
+function toNanoUsdPerToken(usdPerMillion: number): number {
+  return (
+    Math.round(usdPerMillion * TOKENS_PER_MILLION) /
+    (TOKENS_PER_MILLION / NANO_USD_PER_MILLION_RATE)
+  )
 }
 
 function normalizeModelName(rawModel: string): string {

@@ -11,6 +11,7 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
@@ -200,6 +201,11 @@ test.group('PublicLeaderboardService aggregator (unit)', () => {
     class StubStore extends TelemetryStoreContract {
       readonly driverName = 'postgres'
       async ingestTurn(_record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse> {
+        throw new Error('not used')
+      }
+      async ingestTurnBatch(
+        _records: readonly TelemetryTurnIngestRecord[]
+      ): Promise<TelemetryTurnBatchIngestResponse> {
         throw new Error('not used')
       }
       async querySummary(_query: TelemetrySummaryQuery): Promise<TelemetrySummaryMetrics> {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import {
   createReporterLogger,
   FileCursorStore,
+  FileRealtimeCursorStore,
   loadReporterConfig,
   resolveReporterPaths,
 } from '@toktaken/harness-core'
@@ -203,6 +204,7 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
     const tmpHome = await mkdtemp(path.join(os.tmpdir(), 'toktaken-agy-test-'))
     try {
       const adapter = createAntigravityCliAdapter({ homeDir: tmpHome })
+      assert.deepEqual(adapter.supportedEvents, ['Stop', 'PostInvocation'])
       const installResult = await adapter.install({
         nodePath: process.execPath,
         cliEntryPath: '/opt/toktaken/dist/bin.js',
@@ -211,11 +213,22 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
       assert.ok(existsSync(path.join(installResult.targetPath, 'plugin.json')))
       assert.ok(existsSync(path.join(installResult.targetPath, 'hooks.json')))
       assert.ok(existsSync(path.join(installResult.targetPath, 'hooks', 'on-stop.sh')))
+      assert.ok(existsSync(path.join(installResult.targetPath, 'hooks', 'on-post-invocation.sh')))
 
       const hooksJson = JSON.parse(
         await readFile(path.join(installResult.targetPath, 'hooks.json'), 'utf8')
-      ) as Record<string, { Stop?: Array<{ command?: string }> }>
+      ) as Record<
+        string,
+        {
+          Stop?: Array<{ command?: string }>
+          PostInvocation?: Array<{ command?: string }>
+        }
+      >
       assert.equal(hooksJson['toktaken-telemetry']?.Stop?.[0]?.command, './hooks/on-stop.sh')
+      assert.equal(
+        hooksJson['toktaken-telemetry']?.PostInvocation?.[0]?.command,
+        './hooks/on-post-invocation.sh'
+      )
 
       // Simulate a conversation transcript and Stop hook invocation.
       const convId = '11111111-2222-3333-4444-555555555555'
@@ -348,6 +361,143 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
 
       await adapter.uninstall()
       assert.equal(existsSync(t3PluginDir), false)
+    } finally {
+      await rm(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it('extracts incremental PostInvocation realtime pulses without opening SQLite or advancing Stop cursors', async () => {
+    const tmpHome = await mkdtemp(path.join(os.tmpdir(), 'toktaken-agy-pulse-test-'))
+    try {
+      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome })
+      const convId = '99999999-8888-7777-6666-555555555555'
+      const logsDir = path.join(
+        tmpHome,
+        '.gemini',
+        'antigravity-cli',
+        'brain',
+        convId,
+        '.system_generated',
+        'logs'
+      )
+      await mkdir(logsDir, { recursive: true })
+      const transcriptPath = path.join(logsDir, 'transcript.jsonl')
+
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: path.join(tmpHome, 'cfg'),
+          TOKTAKEN_STATE_DIR: path.join(tmpHome, 'state'),
+        },
+      })
+      const cursorStore = new FileCursorStore(paths.cursorDir)
+      const realtimeCursorStore = new FileRealtimeCursorStore(paths.realtimeCursorDir)
+      const config = await loadReporterConfig({ paths, env: {} })
+      const logger = createReporterLogger({ logFile: paths.logFile })
+
+      // Write step 0 + step 1 + a partially flushed trailing line (no '\n').
+      await writeFile(
+        transcriptPath,
+        [
+          JSON.stringify({
+            step_index: 0,
+            type: 'USER_INPUT',
+            status: 'DONE',
+            created_at: '2026-12-28T01:00:00Z',
+          }),
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            created_at: '2026-12-28T01:00:02Z',
+            model: 'gemini-4-neon-high',
+            input_tokens: 4200,
+            cache_read_tokens: 800,
+            output_tokens: 150,
+          }),
+        ].join('\n') + '\n{"step_index":2,"type":"PLANNER_RES',
+        'utf8'
+      )
+
+      const pulse1 = await adapter.handleHook({
+        event: 'PostInvocation',
+        rawStdin: JSON.stringify({
+          conversationId: convId,
+          transcriptPath,
+          workspacePaths: ['/tmp/my-agy-repo'],
+          hookEventName: 'PostInvocation',
+        }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: '/opt/toktaken/dist/bin.js' },
+        config,
+        cursorStore,
+        realtimeCursorStore,
+        logger,
+        now: new Date('2026-12-28T01:00:03Z'),
+      })
+
+      assert.deepEqual(pulse1.stdoutJson, {})
+      assert.equal(pulse1.turns.length, 0)
+      assert.equal(pulse1.realtime?.length, 1)
+      assert.equal(pulse1.realtime?.[0]?.harness, 'antigravity-cli')
+      assert.equal(pulse1.realtime?.[0]?.projectKey, 'my-agy-repo')
+      assert.deepEqual(pulse1.realtime?.[0]?.requests, [
+        {
+          requestId: `${convId}:step:1`,
+          model: 'gemini-4-neon',
+          inputTokens: 4200,
+          outputTokens: 150,
+          cacheReadTokens: 800,
+          occurredAt: '2026-12-28T01:00:02.000Z',
+        },
+      ])
+      await realtimeCursorStore.setMany(adapter.id, pulse1.realtimeCursorUpdates ?? [])
+      assert.equal(await cursorStore.getSession(adapter.id, convId), null)
+
+      // Complete step 2 -> second PostInvocation reads ONLY step 2!
+      await appendFile(
+        transcriptPath,
+        'PONSE","status":"DONE","created_at":"2026-12-28T01:00:05Z","model":"gemini-4-neon-xhigh","input_tokens":600,"output_tokens":90}\n',
+        'utf8'
+      )
+
+      const pulse2 = await adapter.handleHook({
+        event: 'PostInvocation',
+        rawStdin: JSON.stringify({
+          conversationId: convId,
+          transcriptPath,
+          cwd: '/tmp/my-agy-repo',
+          hookEventName: 'PostInvocation',
+        }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: '/opt/toktaken/dist/bin.js' },
+        config,
+        cursorStore,
+        realtimeCursorStore,
+        logger,
+        now: new Date('2026-12-28T01:00:06Z'),
+      })
+      assert.equal(pulse2.turns.length, 0)
+      assert.equal(pulse2.realtime?.[0]?.requests.length, 1)
+      assert.equal(pulse2.realtime?.[0]?.requests[0]?.requestId, `${convId}:step:2`)
+      assert.equal(pulse2.realtime?.[0]?.requests[0]?.inputTokens, 600)
+
+      // Stop hook afterwards still extracts the full durable turn covering BOTH step 1 and step 2!
+      const stopRun = await adapter.handleHook({
+        event: 'Stop',
+        rawStdin: JSON.stringify({
+          conversationId: convId,
+          transcriptPath,
+          cwd: '/tmp/my-agy-repo',
+          terminationReason: 'NO_TOOL_CALL',
+        }),
+        cliCommand: { nodePath: process.execPath, cliEntryPath: '/opt/toktaken/dist/bin.js' },
+        config,
+        cursorStore,
+        realtimeCursorStore,
+        logger,
+        now: new Date('2026-12-28T01:00:07Z'),
+      })
+      assert.deepEqual(stopRun.stdoutJson, { decision: 'allow' })
+      assert.equal(stopRun.turns.length, 1)
+      assert.equal(stopRun.turns[0]?.requests.length, 2)
     } finally {
       await rm(tmpHome, { recursive: true, force: true })
     }

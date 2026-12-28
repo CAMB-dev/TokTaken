@@ -22,7 +22,9 @@ import {
 import type Device from '#models/device'
 import DeviceRepository from '#repositories/device_repository'
 import OrganizationRepository from '#repositories/organization_repository'
+import DeviceAuthService from '#services/device_auth_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import { RealtimeTelemetryStoreContract } from '#telemetry/realtime/realtime_store_contract'
 
 const VALID_DEVICE_KINDS: ReadonlySet<DeviceKind> = new Set([
   'desktop',
@@ -39,7 +41,9 @@ export default class DeviceService {
     private readonly deviceRepository: DeviceRepository,
     private readonly organizationRepository: OrganizationRepository,
     private readonly keyGenerator: DeviceKeyGenerator,
-    private readonly telemetryStore: TelemetryStoreContract
+    private readonly telemetryStore: TelemetryStoreContract,
+    private readonly deviceAuthService: DeviceAuthService,
+    private readonly realtimeStore: RealtimeTelemetryStoreContract
   ) {}
 
   async listDevices(
@@ -128,6 +132,7 @@ export default class DeviceService {
     }
 
     const updated = await this.deviceRepository.update(device, patch)
+    this.deviceAuthService.invalidateDevice(updated.id, { disconnectSockets: false })
     return this.toSummary(updated)
   }
 
@@ -143,6 +148,7 @@ export default class DeviceService {
       keyHash: generatedKey.keyHash,
       keyRotatedAt: DateTime.utc(),
     })
+    this.deviceAuthService.invalidateDevice(updated.id, { disconnectSockets: true })
 
     return {
       device: this.toSummary(updated),
@@ -157,13 +163,16 @@ export default class DeviceService {
     }
 
     const updated = await this.deviceRepository.revoke(device, DateTime.utc())
+    this.deviceAuthService.invalidateDevice(updated.id, { disconnectSockets: true })
     return this.toSummary(updated)
   }
 
   async deleteDevice(userId: number, deviceId: string): Promise<void> {
     const device = await this.findAndAuthorizeWrite(userId, deviceId)
     await this.telemetryStore.deleteByDevice(device.id)
+    this.realtimeStore.evictByDevice(device.id)
     await this.deviceRepository.delete(device)
+    this.deviceAuthService.invalidateDevice(device.id, { disconnectSockets: true })
   }
 
   private async assertReadAccess(userId: number, device: Device): Promise<void> {

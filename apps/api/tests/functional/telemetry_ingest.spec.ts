@@ -2,9 +2,15 @@ import { randomUUID } from 'node:crypto'
 import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import { test } from '@japa/runner'
-import type { TelemetryTurnIngestInput } from '@toktaken/shared'
+import type { TelemetryTurnBatchIngestResponse, TelemetryTurnIngestInput } from '@toktaken/shared'
 import User from '#models/user'
 import DeviceService from '#services/device_service'
+import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
+import { cleanupTelemetryForTest } from '#tests/helpers/telemetry_test_cleanup'
+
+function unwrapData<T>(body: unknown): T {
+  return (body as { data: T }).data
+}
 
 test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
   let testUser: User
@@ -42,14 +48,10 @@ test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
   })
 
   group.teardown(async () => {
-    await db
-      .from('telemetry_requests')
-      .whereIn('device_id', [activeDeviceId, revokedDeviceId])
-      .delete()
-    await db
-      .from('telemetry_turns')
-      .whereIn('device_id', [activeDeviceId, revokedDeviceId])
-      .delete()
+    await cleanupTelemetryForTest({
+      deviceIds: [activeDeviceId, revokedDeviceId],
+      userIds: [testUser?.id],
+    })
     if (testUser) {
       await testUser.delete()
     }
@@ -183,6 +185,8 @@ test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
     assert.equal(Number(turnRow.reasoning_tokens), 450)
     // 2500 + 16000 + 3500 + 1450 = 23450
     assert.equal(Number(turnRow.total_tokens), 23450)
+    assert.equal(Number(turnRow.cost_nano_usd), 39_875_000)
+    assert.equal(Number(turnRow.cache_savings_nano_usd), 36_000_000)
     assert.deepEqual(turnRow.cache_write_by_ttl, { '300': 2500, '3600': 1000 })
     assert.deepEqual(turnRow.tags, { env: 'functional-test' })
 
@@ -199,18 +203,24 @@ test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
     assert.equal(requestRows[0].reasoning_effort, 'high')
     assert.equal(Number(requestRows[0].ttft_ms), 380)
     assert.equal(Number(requestRows[0].duration_ms), 5200)
+    assert.equal(Number(requestRows[0].cost_nano_usd), 35_100_000)
+    assert.equal(Number(requestRows[0].cache_savings_nano_usd), 32_400_000)
     assert.deepEqual(requestRows[0].cache_write_by_ttl, { '300': 2000, '3600': 1000 })
 
     assert.equal(requestRows[1].request_id, 'req-sub-2')
     assert.equal(requestRows[1].request_type, 'subagent')
     assert.equal(requestRows[1].subagent_role, 'explorer')
     assert.equal(requestRows[1].reasoning_effort, 'low')
+    assert.equal(Number(requestRows[1].cost_nano_usd), 3_375_000)
+    assert.equal(Number(requestRows[1].cache_savings_nano_usd), 3_600_000)
     assert.deepEqual(requestRows[1].cache_write_by_ttl, { '300': 500 })
 
     assert.equal(requestRows[2].request_id, 'req-compact-3')
     assert.equal(requestRows[2].request_type, 'compact')
     assert.equal(requestRows[2].reasoning_effort, 'none')
     assert.isNull(requestRows[2].ttft_ms)
+    assert.equal(Number(requestRows[2].cost_nano_usd), 1_400_000)
+    assert.equal(Number(requestRows[2].cache_savings_nano_usd), 0)
     assert.deepEqual(requestRows[2].cache_write_by_ttl, {})
 
     // Retry the exact same turn -> idempotent 200 duplicate: true
@@ -344,5 +354,168 @@ test.group('POST /api/v1/ingest/turns (PostgreSQL functional)', (group) => {
 
     overTierSum.assertStatus(422)
     overTierSum.assertBodyContains({ error: { code: 'E_INVALID_TELEMETRY_PAYLOAD' } })
+  })
+
+  test('POST /api/v1/ingest/turns/batch ingests multiple turns atomically, handles mixed new + duplicate turns, and materializes cost in analytical queries', async ({
+    client,
+    assert,
+  }) => {
+    const sessionId = `sess-batch-${randomUUID().slice(0, 8)}`
+    const turnA: TelemetryTurnIngestInput = {
+      sessionId,
+      turnId: 'turn-batch-a',
+      harness: 'claude-code',
+      projectKey: 'toktaken-batch',
+      startedAt: '2026-12-25T08:00:00.000Z',
+      endedAt: '2026-12-25T08:00:05.000Z',
+      durationMs: 5000,
+      requests: [
+        {
+          requestId: 'req-a-1',
+          model: 'claude-sonnet-4-6',
+          type: 'main',
+          startedAt: '2026-12-25T08:00:00.000Z',
+          durationMs: 5000,
+          // input 100k ($0.30) + output 20k ($0.30) + cacheRead 100k ($0.03, savings $0.27) = $0.63
+          usage: {
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            cacheReadTokens: 100_000,
+            cacheWriteTokens: 0,
+          },
+        },
+      ],
+    }
+
+    const turnB: TelemetryTurnIngestInput = {
+      sessionId,
+      turnId: 'turn-batch-b',
+      harness: 'codex',
+      projectKey: 'toktaken-batch',
+      startedAt: '2026-12-25T09:00:00.000Z',
+      endedAt: '2026-12-25T09:00:04.000Z',
+      durationMs: 4000,
+      requests: [
+        {
+          requestId: 'req-b-1',
+          model: 'claude-opus-4-6',
+          type: 'main',
+          startedAt: '2026-12-25T09:00:00.000Z',
+          durationMs: 2500,
+          // input 100k ($0.50) + output 10k ($0.25) + cacheRead 100k ($0.05, savings $0.45) = $0.80
+          usage: {
+            inputTokens: 100_000,
+            outputTokens: 10_000,
+            cacheReadTokens: 100_000,
+            cacheWriteTokens: 0,
+          },
+        },
+        {
+          requestId: 'req-b-2',
+          model: 'claude-haiku-4-5',
+          type: 'subagent',
+          startedAt: '2026-12-25T09:00:02.500Z',
+          durationMs: 1500,
+          // input 50k ($0.05) + output 10k ($0.05) = $0.10, savings $0.00
+          usage: {
+            inputTokens: 50_000,
+            outputTokens: 10_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        },
+      ],
+    }
+
+    // Pre-ingest turnA via single-turn endpoint so the batch contains:
+    // [0] turnA (already in DB -> duplicate)
+    // [1] turnB (new -> accepted, 2 requests)
+    // [2] turnB again (in-batch duplicate -> duplicate, 0 requests)
+    const preIngest = await client
+      .post('/api/v1/ingest/turns')
+      .header('Authorization', `Bearer ${activeDeviceKey}`)
+      .json(turnA)
+    preIngest.assertStatus(201)
+
+    const batchRes = await client
+      .post('/api/v1/ingest/turns/batch')
+      .header('Authorization', `Bearer ${activeDeviceKey}`)
+      .json({ turns: [turnA, turnB, turnB] })
+
+    batchRes.assertStatus(201)
+    const batchData = unwrapData<TelemetryTurnBatchIngestResponse>(batchRes.body())
+
+    assert.equal(batchData.totalTurns, 3)
+    assert.equal(batchData.acceptedTurns, 1)
+    assert.equal(batchData.duplicateTurns, 2)
+    assert.equal(batchData.acceptedRequests, 2)
+    assert.equal(batchData.driver, 'postgres')
+    assert.deepEqual(
+      batchData.results.map((r) => ({
+        turnId: r.turnId,
+        acceptedRequests: r.acceptedRequests,
+        duplicate: r.duplicate,
+      })),
+      [
+        { turnId: 'turn-batch-a', acceptedRequests: 0, duplicate: true },
+        { turnId: 'turn-batch-b', acceptedRequests: 2, duplicate: false },
+        { turnId: 'turn-batch-b', acceptedRequests: 0, duplicate: true },
+      ]
+    )
+
+    // Re-posting the batch when all turns already exist returns HTTP 200
+    const allDupRes = await client
+      .post('/api/v1/ingest/turns/batch')
+      .header('Authorization', `Bearer ${activeDeviceKey}`)
+      .json({ turns: [turnA, turnB] })
+
+    allDupRes.assertStatus(200)
+    allDupRes.assertBodyContains({
+      data: {
+        totalTurns: 2,
+        acceptedTurns: 0,
+        duplicateTurns: 2,
+        acceptedRequests: 0,
+      },
+    })
+
+    // Verify querySummary, queryBreakdown, and queryTimeSeries return materialized totalCostUsd & cacheSavingsUsd
+    const telemetryStore = await app.container.make(TelemetryStoreContract)
+    const timeRange = {
+      from: '2026-12-25T07:00:00.000Z',
+      to: '2026-12-25T11:00:00.000Z',
+    }
+    const filters = {
+      ownerUserIds: [testUser.id],
+      sessionIds: [sessionId],
+    }
+
+    const [summary, modelBreakdown, hourlySeries] = await Promise.all([
+      telemetryStore.querySummary({ timeRange, filters }),
+      telemetryStore.queryBreakdown({ timeRange, dimension: 'model', filters }),
+      telemetryStore.queryTimeSeries({ timeRange, bucket: '1h', filters }),
+    ])
+
+    // Total cost = $0.63 + $0.80 + $0.10 = $1.53; Total cache savings = $0.27 + $0.45 = $0.72
+    assert.equal(summary.turnCount, 2)
+    assert.equal(summary.requestCount, 3)
+    assert.equal(summary.totalCostUsd, 1.53)
+    assert.equal(summary.cacheSavingsUsd, 0.72)
+
+    const byModel = new Map(modelBreakdown.map((item) => [item.key, item]))
+    assert.equal(byModel.get('claude-sonnet-4-6')?.totalCostUsd, 0.63)
+    assert.equal(byModel.get('claude-sonnet-4-6')?.cacheSavingsUsd, 0.27)
+    assert.equal(byModel.get('claude-opus-4-6')?.totalCostUsd, 0.8)
+    assert.equal(byModel.get('claude-opus-4-6')?.cacheSavingsUsd, 0.45)
+    assert.equal(byModel.get('claude-haiku-4-5')?.totalCostUsd, 0.1)
+    assert.equal(byModel.get('claude-haiku-4-5')?.cacheSavingsUsd, 0)
+
+    assert.lengthOf(hourlySeries, 2)
+    assert.equal(hourlySeries[0]?.bucketStart, '2026-12-25T08:00:00.000Z')
+    assert.equal(hourlySeries[0]?.totalCostUsd, 0.63)
+    assert.equal(hourlySeries[0]?.cacheSavingsUsd, 0.27)
+    assert.equal(hourlySeries[1]?.bucketStart, '2026-12-25T09:00:00.000Z')
+    assert.equal(hourlySeries[1]?.totalCostUsd, 0.9)
+    assert.equal(hourlySeries[1]?.cacheSavingsUsd, 0.45)
   })
 })

@@ -4,7 +4,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { FileCursorStore, type ReporterLogger, type ResolvedReporterConfig } from '@toktaken/harness-core'
+import { pathToFileURL } from 'node:url'
+import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
+import {
+  FileCursorStore,
+  RelayServer,
+  resolveReporterPaths,
+  updateStoredConfig,
+  type ReporterLogger,
+  type ResolvedReporterConfig,
+} from '@toktaken/harness-core'
 import {
   createPiAdapter,
   extractTurnsFromPiSession,
@@ -359,5 +368,129 @@ describe('@toktaken/harness-pi', () => {
     assert.equal(result.turns[0]?.turnId, 'pi-fork-child:u-child')
     assert.equal(result.turns[0]?.requests[0]?.usage.inputTokens, 50)
     assert.equal(result.turns[0]?.requests[0]?.reasoningEffort, 'high')
+  })
+
+  it('streams coalesced message_end pulses directly over node:net to RelayServer with zero subprocess spawns', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-pi-rt-ext-'))
+    const prevStateDir = process.env.TOKTAKEN_STATE_DIR
+    const prevCoalesce = process.env.TOKTAKEN_PLUGIN_COALESCE_MS
+    let relay: RelayServer | null = null
+
+    try {
+      const stateDir = path.join(tmpDir, 'state')
+      const configDir = path.join(tmpDir, 'config')
+      process.env.TOKTAKEN_STATE_DIR = stateDir
+      process.env.TOKTAKEN_PLUGIN_COALESCE_MS = '30'
+
+      const paths = resolveReporterPaths({
+        env: {
+          TOKTAKEN_CONFIG_DIR: configDir,
+          TOKTAKEN_STATE_DIR: stateDir,
+        },
+      })
+      await updateStoredConfig(
+        { apiUrl: 'http://127.0.0.1:9', deviceKey: 'tt_dev_pi_rt_key' },
+        paths
+      )
+
+      const receivedBatches: TelemetryRealtimeIngestInput[] = []
+      relay = new RelayServer({
+        paths,
+        env: {
+          TOKTAKEN_CONFIG_DIR: configDir,
+          TOKTAKEN_STATE_DIR: stateDir,
+        },
+        coalesceMs: 30,
+        fetchImpl: async (_url, init) => {
+          receivedBatches.push(JSON.parse(String(init?.body)) as TelemetryRealtimeIngestInput)
+          return new Response(null, { status: 204 })
+        },
+      })
+      await relay.start()
+
+      // Install Pi extension pointing at a nonexistent CLI so zero subprocess spawns can occur.
+      const agentDir = path.join(tmpDir, '.pi', 'agent')
+      const adapter = createPiAdapter({ agentDir, binaryName: null })
+      const installRes = await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'nonexistent-cli.js'),
+      })
+
+      const mod = (await import(
+        `${pathToFileURL(installRes.targetPath).href}?t=${Date.now()}`
+      )) as { default: (pi: { on: (event: string, fn: (e: unknown, c: unknown) => void) => void }) => void }
+
+      const handlers = new Map<string, (e: unknown, c: unknown) => void>()
+      mod.default({
+        on(event, fn) {
+          handlers.set(event, fn)
+        },
+      })
+      assert.ok(handlers.has('message_end'))
+
+      const onMessageEnd = handlers.get('message_end')!
+      const ctx = {
+        cwd: '/tmp/pi-realtime-repo',
+        sessionManager: {
+          getSessionId: () => 'pi-rt-sess-1',
+        },
+      }
+
+      // User message ignored; duplicate assistant responseId coalesced (latest wins).
+      onMessageEnd({ message: { role: 'user', usage: { input: 50, output: 10 } } }, ctx)
+      onMessageEnd(
+        {
+          id: 'ev_1',
+          message: {
+            role: 'assistant',
+            responseId: 'resp_pi_rt_1',
+            model: 'deepseek-v4.1-flash::only=DeepSeek',
+            timestamp: 1791991430000,
+            usage: { input: 500, output: 40, cacheRead: 1000, cacheWrite: 0 },
+          },
+        },
+        ctx
+      )
+      onMessageEnd(
+        {
+          id: 'ev_2',
+          message: {
+            role: 'assistant',
+            responseId: 'resp_pi_rt_1',
+            model: 'deepseek-v4.1-flash::only=DeepSeek',
+            timestamp: 1791991431000,
+            usage: { input: 500, output: 95, cacheRead: 1000, cacheWrite: 200 },
+          },
+        },
+        ctx
+      )
+
+      const deadline = Date.now() + 2_500
+      while (receivedBatches.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+
+      assert.equal(receivedBatches.length, 1)
+      assert.equal(receivedBatches[0]?.harness, 'pi')
+      assert.equal(receivedBatches[0]?.projectKey, 'pi-realtime-repo')
+      assert.deepEqual(receivedBatches[0]?.requests, [
+        {
+          requestId: 'pi-rt-sess-1:resp_pi_rt_1',
+          model: 'deepseek-v4.1-flash',
+          inputTokens: 500,
+          outputTokens: 95,
+          cacheReadTokens: 1000,
+          cacheWriteTokens: 200,
+          occurredAt: 1791991431000,
+        },
+      ])
+    } finally {
+      if (prevStateDir === undefined) delete process.env.TOKTAKEN_STATE_DIR
+      else process.env.TOKTAKEN_STATE_DIR = prevStateDir
+      if (prevCoalesce === undefined) delete process.env.TOKTAKEN_PLUGIN_COALESCE_MS
+      else process.env.TOKTAKEN_PLUGIN_COALESCE_MS = prevCoalesce
+      await relay?.stop()
+      await rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

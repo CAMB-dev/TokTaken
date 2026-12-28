@@ -1,0 +1,207 @@
+# TokTaken 遥测预聚合、摄取时 Nano-USD 计费与历史补报重算架构规范
+
+本文定义 TokTaken 遥测分析平面（`TelemetryStoreContract`）关于 **摄取时 Nano-USD 金额固化**、**`1h` / `1d` 双事实簇预聚合（Rollup）**、**历史补报用户级脏桶重算（Dirty-Bucket Recomputation）**、**多分辨率时区查询路由（Multi-Resolution Rollup Routing）** 以及 **PostgreSQL -> Apache Doris 演进兼容** 的权威技术规范。
+
+---
+
+## 1. 设计目标与架构红线
+
+### 1.1 设计背景
+
+1. **摄取时固化金额（Ingest-Time Cost Materialization）**：
+   - 在请求到达 `TelemetryIngestService` 时，立即通过 `ModelPricingService` 计算每条请求与整轮 Turn 的预估花费与缓存节省金额，并以 **`BIGINT` Nano-USD（`1 USD = 1_000_000_000` 纳美金）** 落库。
+   - 预聚合表不再展开或存储 `cache_write_by_ttl` JSON/MAP，彻底消除分析查询中的 `LATERAL jsonb_each_text` 二次扫描以及为了算钱而发起的伴生 `× model` 二维交叉查询。
+   - 明细表（`telemetry_requests`、`telemetry_turns`）仍完整保留 `cache_write_by_ttl` 以支持单轮详情（`queryRecentTurns`）与低频运维价格回溯重算（`node ace telemetry:reprice`）。
+2. **高频实时流与持久分析面解耦**：
+   - 近 30 分钟实时流速看板（`OverviewRealtime`）后续迁移至独立的轻量请求级实时流数据源；过渡期直接走近 30 分钟明细表 `(owner_user_id, occurred_at)` 索引（毫秒级）。
+   - 持久分析面无需维护高写放大的 `1m` 预聚合表，预聚合层级收敛为 **`1h`（UTC 整点小时）** 与 **`1d`（UTC 零点自然日）** 两级。
+3. **支持历史数据补报与用户级精确重算**：
+   - 当用户通过 `toktaken sync <harness> --since ...` 补报历史会话、离线 Spool 延迟冲刷、多上游单侧回填、或调用 `deleteByDevice` 删除设备时，系统必须以 **`(owner_user_id, hour_bucket)`** 为最小粒度做**幂等整桶覆盖重算**，而非脆弱的 `+ delta` 增量累加。
+
+### 1.2 四条架构红线
+
+1. **零方言泄漏**：预聚合表、脏桶标记、重算 Worker SQL 与查询路由全部封装在 `apps/api/app/telemetry/drivers/{postgres,doris}/` 内部，不得泄漏至 Controller 或领域 Service。
+2. **严禁以 `organization_id` 作为预聚合主键**：所有预聚合表一律以 **`(bucket_start, owner_user_id, ...)`** 为核心键。组织视图通过控制面解析当前成员 `ownerUserIds` 列表查询——单用户补报重算一次，个人看板、所属组织看板、公开排行榜同时自动生效，且满足 Apache Doris 零跨库 `JOIN` 要求。
+3. **精确整数金额（Nano-USD `BIGINT`）**：
+   - 统一换算常数：`NANO_USD_PER_USD = 1_000_000_000`（`10^9`）。
+   - 即使对于 `$0.005 / 1M tokens` 的极低单价（单 Token 等于 `5` Nano-USD），单条请求也**零浮点舍入误差**；`BIGINT` 上限约 `9.22 × 10^9 USD`（92 亿美金），支持 PG / Doris 原生高速整数 `SUM`。
+   - 对外返回 API DTO 时统一在边界转换为四位小数美金（`Math.round((nanoUsd / 1e9) * 10_000) / 10_000`）。
+4. **严格遵守运行时长可靠性与封顶语义**：完全对齐 [`docs/telemetry-duration.md`](telemetry-duration.md)——`duration_ms = 0` 不计入任何耗时分子与均值分母；单 Turn 30 分钟封顶（`1,800,000 ms`）在预聚合层以可加列预先物化。
+
+---
+
+## 2. 双事实簇两级预聚合模型（`1h` + `1d`）
+
+由于一个逻辑 Turn 包含 `1..N` 条 Request（可能跨多个模型、包含 `main` + `subagent` + `compact` 多种请求类型），若仅用一张请求级预聚合表存储 `turn_count`，在跨模型或跨时间桶 `SUM` 时会导致 Turn 重复计数。因此预聚合严格拆分为**职责正交的双事实簇**（外加 PG 阶段一张轻量模型轮次桥接表）：
+
+### 2.1 簇 A：轮次级预聚合表 `telemetry_turn_rollup_1h` & `telemetry_turn_rollup_1d`
+
+承包**所有不带请求级过滤（`model` / `provider` / `requestType` / `reasoningEffort`）**的总览 KPI、多周期趋势图、365 天活跃热力图、成员/设备/Harness/项目排行与运行时长统计。每个 Turn 仅有唯一 `occurred_at = ended_at`，跨任意时间桶 **100% 精确可加**。
+
+- **唯一键 / Doris `UNIQUE KEY (Merge-on-Write)`**：
+  `(bucket_start, owner_user_id, device_id, project_key_norm, harness, status)`
+  - 归一化约定：`project_key_norm = COALESCE(NULLIF(BTRIM(project_key), ''), '')`（空串代表未归类项目，避免 SQL `UNIQUE` 约束中 `NULL != NULL` 导致重复行）。
+- **可加度量列（均为 `BIGINT NOT NULL`）**：
+  - 计数：`turn_count`、`request_count`、`error_request_count`
+  - Token：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`、`total_tokens`
+  - 金额：`cost_nano_usd`、`cache_savings_nano_usd`
+  - 运行时长三元组（仅统计 `duration_ms > 0`）：
+    - `valid_turn_duration_count`
+    - `raw_turn_duration_sum_ms`
+    - `capped_30m_turn_duration_sum_ms`（`SUM(LEAST(duration_ms, 1800000)) FILTER (WHERE duration_ms > 0)`）
+
+### 2.2 簇 B：请求级预聚合表 `telemetry_request_rollup_1h` & `telemetry_request_rollup_1d`
+
+承包**所有涉及 `model`、`provider`、`requestType`、`reasoningEffort`、单请求延迟（`avgLatencyMs`）、首字延迟（`avgTtftMs`）及生成速度（`outputTokensPerSec`）**的细分查询、模型排行榜与堆叠面积图。
+
+- **唯一键 / Doris `UNIQUE KEY (Merge-on-Write)`**（刻意剔除 `project_key` 以消除高基数维度笛卡尔积膨胀）：
+  `(bucket_start, owner_user_id, device_id, harness, provider_norm, model, request_type, reasoning_effort_norm, status)`
+  - 归一化约定：`provider_norm = COALESCE(NULLIF(BTRIM(provider), ''), 'unknown')`，`reasoning_effort_norm = COALESCE(NULLIF(BTRIM(reasoning_effort), ''), 'none')`。
+- **可加度量列（均为 `BIGINT NOT NULL`）**：
+  - 计数：`request_count`、`error_count`（`status <> 'ok'`）、`turn_count`（桶内去重 Turn 数）
+  - Token：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`、`total_tokens`
+  - 金额：`cost_nano_usd`、`cache_savings_nano_usd`
+  - 延迟与加权吞吐充分统计量（严禁直接存不可加的 `AVG`）：
+    - `valid_duration_count`、`valid_duration_sum_ms`（`duration_ms > 0`）
+    - `valid_ttft_count`、`valid_ttft_sum_ms`（`ttft_ms > 0`）
+    - `speed_output_tokens_sum`、`speed_duration_sum_ms`（`duration_ms > 0 AND output_tokens > 0`，查询时由 `speed_output_tokens_sum * 1000.0 / NULLIF(speed_duration_sum_ms, 0)` 精确还原加权 `outputTokensPerSec`）
+  - Doris 扩展列：`turn_bitmap BITMAP`（`BITMAP_UNION(to_bitmap(xxhash_64(device_id, session_id, turn_id)))`）
+
+### 2.3 轻量请求维度轮次桥接表（PostgreSQL 阶段）：`telemetry_turn_model_rollup_1h` & `telemetry_turn_model_rollup_1d`
+
+专门服务 `PersonalModelsTools`、个人/组织分析看板、公开榜与组织榜按请求级维度（`model`、`reasoningEffort`、`requestType`、`provider` 及其二维交叉组合）查看**精确去重 `turnCount`** 及**可靠轮均耗时（`includeTurnDuration: true`）**的场景（避免同一 Turn 内多次调用相同模型但使用不同 `reasoning_effort` / `request_type` 时在跨子维度 `SUM` 时发生 Turn 重复计数）：
+
+- **唯一键**：`(owner_user_id, bucket_start, dim_kind, harness, dim_key, secondary_key)`
+  - `dim_kind` 枚举取值：
+    - `'model'`：`dim_key = model`，`secondary_key = ''`（覆盖 `model`、`harness × model`、`model × harness`、`ownerUserId × model`）
+    - `'effort'`：`dim_key = reasoning_effort_norm`，`secondary_key = ''`（覆盖 `reasoningEffort`、`harness × reasoningEffort`）
+    - `'effort_model'`：`dim_key = reasoning_effort_norm`，`secondary_key = model`（覆盖 `reasoningEffort × model` 及带模型过滤的 `reasoningEffort`）
+    - `'request_type'`：`dim_key = request_type`，`secondary_key = ''`（覆盖 `requestType`）
+    - `'provider'`：`dim_key = provider_norm`，`secondary_key = ''`（覆盖 `provider`）
+- **可加度量列**：`turn_count`、`valid_turn_duration_count`、`raw_turn_duration_sum_ms`、`capped_30m_turn_duration_sum_ms`
+- **构建口径**：统一锚定在每个 Turn 唯一的 `t.occurred_at`（`ended_at`）整点小时桶上，关联该 Turn 下属 `telemetry_requests` 后按各 `dim_kind` 对 `(device_id, session_id, turn_id)` 严格去重聚合。由于单条 Turn 仅拥有唯一的 `(owner_user_id, t.occurred_at, t.harness)`，跨任意小时/天/Harness 汇总均 **100% 精确可加、零跨桶重复计数**，因此 `telemetry_turn_model_rollup_1d` 也可直接由 `1h` 表二次上卷生成。迁移至 Doris 后可由 `BITMAP` 原生替代。
+
+---
+
+## 3. 历史补报与用户级脏桶重算引擎
+
+### 3.1 状态控制表
+
+1. **`telemetry_dirty_buckets`（用户级小时脏桶队列）**
+   - 主键：`(owner_user_id, bucket_start)`（`bucket_start` 固定为 UTC 整点小时 `TIMESTAMPTZ`）
+   - 字段：
+     - `first_dirty_at TIMESTAMPTZ NOT NULL`
+     - `last_dirty_at TIMESTAMPTZ NOT NULL`
+     - `revision BIGINT NOT NULL DEFAULT 1`
+   - 索引：`(last_dirty_at, bucket_start)` 用于冷热双通道扫描。
+2. **`telemetry_user_watermarks`（用户预聚合版本水位）**
+   - 主键：`owner_user_id INTEGER PRIMARY KEY`
+   - 字段：`rollup_revision BIGINT NOT NULL DEFAULT 1`、`updated_at TIMESTAMPTZ NOT NULL`
+   - 用途：每次用户写入新明细或完成预聚合重算时自增 `rollup_revision`，供未来应用层短缓存做毫秒级版本化失效。
+
+### 3.2 写入、批量摄取与脏桶登记规则
+
+1. **支持单条与批量摄取**：
+   - `ingestTurn(record)` 与 `ingestTurnBatch(records)`（`POST /api/v1/ingest/turns/batch`）在明细表执行幂等写入（`ON CONFLICT DO NOTHING`）。
+   - **仅针对真正新插入成功的行**（`duplicate === false`），提取其涉及的 `(owner_user_id, floor_to_utc_hour(occurred_at))` 集合（同时覆盖 Turn 的 `occurred_at` 与其下属 Requests 的 `occurred_at`，防止跨整点长 Turn 漏标前一小时请求桶），批量 `UPSERT` 到 `telemetry_dirty_buckets`：
+     ```sql
+     INSERT INTO telemetry_dirty_buckets (owner_user_id, bucket_start, first_dirty_at, last_dirty_at, revision)
+     VALUES ...
+     ON CONFLICT (owner_user_id, bucket_start)
+     DO UPDATE SET
+       last_dirty_at = EXCLUDED.last_dirty_at,
+       revision = telemetry_dirty_buckets.revision + 1
+     ```
+   - 重复重传的批次（新增行数为 `0`）**零脏桶写入、零重算开销**。
+2. **`deleteByDevice(deviceId)` 联动清理与重算**：
+   - 在删除某台设备的 `telemetry_requests` 与 `telemetry_turns` 同事务中，先查询被删数据命中的 `DISTINCT (owner_user_id, hour_bucket)` 列表并登记至 `telemetry_dirty_buckets`（同时直接清理预聚合表中 `device_id = ?` 的残留行并标脏对应日期桶以刷新 `turn_model_rollup`），确保删设备后所有聚合看板与排行榜立即归零或扣减。
+
+### 3.3 冷热双通道重算 Worker 与幂等整桶覆盖
+
+- **运行形态**：
+  - 独立常驻/单次命令：`node ace telemetry:rollup-worker [--once]`
+  - 内嵌后台循环：通过环境变量 `TELEMETRY_EMBEDDED_ROLLUP_WORKER` 控制（开发环境默认可开启，`NODE_ENV=test` 默认关闭以便测试确定性触发）。
+  - **并发安全**：重算事务内使用 `FOR UPDATE SKIP LOCKED` 抢占脏桶（或按 `pg_try_advisory_xact_lock` 锁定 `(owner_user_id, day)`），多 API 实例并发运行绝不死锁或冲突。
+- **冷热分流与防抖合并**：
+  - **热桶（`bucket_start >= now - 2h`）**：无静默等待，每 5 秒立即消费。
+  - **历史回填冷桶（`bucket_start < now - 2h`）**：要求 `last_dirty_at <= now - 5s`（静默防抖 5 秒），使 `toktaken sync` 连续上传几千条历史 Turn 时自动合并为一次区间扫描。
+- **单用户区间整桶重算步骤（单事务原子替换）**：
+  1. 锁定同一 `owner_user_id` 的一批脏小时桶（可按同一 UTC 自然日或连续小时段 `[rangeFrom, rangeTo)` 分组），记录每桶快照 `target_revision`；
+  2. `DELETE` 该 `owner_user_id` 在命中脏小时桶上的 `1h` 三张预聚合表旧行；
+  3. 仅扫描明细表中 `WHERE owner_user_id = $uid AND occurred_at >= $rangeFrom AND occurred_at < $rangeTo`（命中复合索引 `telemetry_*_owner_user_occurred_idx`），重新聚合 `INSERT` 写入 `1h` 表；
+  4. 对受影响的 UTC 自然日 `[dayStart, dayStart + 1d)`，直接从 `telemetry_turn_rollup_1h`、`telemetry_request_rollup_1h` 与 `telemetry_turn_model_rollup_1h` **二次上卷（Rollup-from-Rollup）** 覆盖写入对应的 `1d` 表（`telemetry_turn_model_rollup_1h` 锚定在唯一的 `t.occurred_at` 上，跨小时上卷到日级别同样零重复记数）；
+  5. **乐观并发校验删除脏桶**：仅删除 `revision <= target_revision` 的脏桶行；若重算期间又有新补报写入使 `revision` 增长，脏桶自动保留至下一轮继续重算，绝不丢数；
+  6. 更新 `telemetry_user_watermarks`。
+
+---
+
+## 4. 透明多分辨率查询路由与 Dirty-Aware 混合读
+
+在 PostgreSQL（及未来 Doris）驱动内部提供 `RollupQueryRouter`，对 `TelemetryStoreContract` 调用方完全透明：
+
+### 4.1 降级回退明细表的条件（100% 兼容兜底）
+
+遇到以下任一情况自动走明细表原查询路径：
+- `queryRecentTurns`（带 `ORDER BY ended_at DESC LIMIT N`，索引直出最快）；
+- `queryTimeSeries` 请求 `1m` / `5m` / `15m` 细粒度分桶，或 `tzOffsetMinutes % 60 !== 0`（非整点时区，如 `UTC+5:30`）；
+- `filters` 含有高基数 `sessionIds`，或 `filters.projectKeys` 与请求级维度（`model`/`provider`/`requestType`/`reasoningEffort`）同时出现；
+- 传入了非标准（既不是未传也不是 `1,800,000 ms`）的自定义 `maxTurnDurationMs`；
+- 目标 `ownerUserIds` 在查询窗口内的未消化脏小时桶数量超过阈值（如 `> 72` 个小时桶正在大规模回填中）。
+
+### 4.2 多分辨率区间切分（Multi-Resolution Time Stitching）
+
+对于任意查询区间 `[from, to)`：
+1. **时序分桶查询（`queryTimeSeries`）**：
+   - `bucket = '1h' | '6h'`：读取 `1h` 预聚合表（`6h` 由 6 个 `1h` 桶按 `tzOffsetMinutes` 对齐汇总）；
+   - `bucket = '1d'` 且 `tzOffsetMinutes === 0`：中间完整 UTC 自然日读取 `1d` 预聚合表，首尾不满一整天的边界小时读取 `1h` 预聚合表；
+   - `bucket = '1d'` 且 `tzOffsetMinutes !== 0`（整点时区，如 `UTC+8` 的 365 天热力图与日趋势图）：直接读取 `1h` 预聚合表并按偏移后的本地自然日分桶（24 个 UTC `1h` 桶精确拼出 1 个本地自然日，单用户 365 天仅数千行，毫秒级返回）。
+2. **区间汇总与分组排行（`querySummary` / `queryBreakdown` / `queryFilterValues`）**：
+   - 将 `[from, to)` 切分为：`前导零头 UTC 小时（1h 表）` + `中间完整 UTC 自然日（1d 表）` + `尾部零头 UTC 小时（1h 表）`。
+   - **Dirty-Aware 混合读（写后即读强一致）**：
+     - 查询前先读取目标作用域在 `[from, to)` 内的 `telemetry_dirty_buckets`（以及尚未封口到整点的首尾残余分钟区间）；
+     - 若某个 UTC 日包含脏小时桶，则将该 UTC 日从 `1d` 区间拆回 `24` 个 `1h` 小时桶：其中**干净小时桶继续读 `1h` 预聚合表，脏小时桶（及首尾非整点残余区间）直接 `UNION ALL` 读取明细表**！
+     - 效果：**用户无论是实时写代码还是刚跑完 `toktaken sync` 补报，刷新网页立刻 100% 看到最新准确数字，无需等待后台 Worker 周期！**
+
+### 4.3 双簇表选表策略
+
+- **优先走 `telemetry_turn_rollup_{1h,1d}`**（行数最少、速度最快、`turnCount` 100% 精确）：
+  - `querySummary` 的 Turn 运行时长与无请求级过滤时的全部 Token / Cost / TurnCount / RequestCount；
+  - `queryTimeSeries` 无请求级过滤且 `groupBy` 仅含 `ownerUserId | deviceId | projectKey | harness | status`；
+  - `queryBreakdown` 无请求级过滤且主/次维度属于 `ownerUserId | deviceId | projectKey | harness`（例如组织成员排行、个人设备排行、Harness 排行）。
+- **走 `telemetry_request_rollup_{1h,1d}`（按需联查 `telemetry_turn_model_rollup_{1h,1d}`）**：
+  - 含有 `models` / `providers` / `requestTypes` / `reasoningEfforts` 过滤条件，或按这些维度做 `groupBy` / `dimension` / `secondaryDimension` 的查询，以及需要请求级 `avgLatencyMs` / `avgTtftMs` / `outputTokensPerSec` 的查询。
+
+---
+
+## 5. 伴生计费查询瘦身效果
+
+由于 `TelemetrySummaryMetrics`、`TelemetryTimeSeriesPoint`、`TelemetryBreakdownItem` 现在直接由存储驱动从 `SUM(cost_nano_usd)` 和 `SUM(cache_savings_nano_usd)` 返回精确的 `totalCostUsd` 与 `cacheSavingsUsd`，上层服务原本仅为了算钱而发起的冗余查询被彻底移除：
+
+| 服务场景 | 旧架构查询数 | 新架构查询数 | 移除的冗余查询 |
+| --- | --- | --- | --- |
+| 365 天活跃热力图（个人 / 组织） | 2 条（含 `365d × model` 大查询） | **1 条** | 移除 `dailyByModelSeries` |
+| 个人 / 组织总览（今日 vs 昨日同期 + 7d 趋势） | 6～8 条 | **3～4 条** | 移除 `todayModels`、`yesterdayModels`、`todayMemberModelBreakdowns`、`7d × model` |
+| 总览多周期趋势图（`OverviewTrend`） | 4 条 | **2 条** | 移除当期与上期的 `groupBy: ['model']` 伴生查询 |
+| 总览排行榜（设备 / 成员 / Harness / 模型） | 6 条 | **3 条** | 移除 `(device, model)`、`(member, model)`、`(harness, model)` 二维计费查询 |
+| 组织排行榜 Harness 堆叠面积图 | 额外查 `(harness, model)` 时序 | **直出金额** | 移除 `harnessModelTimeSeriesRows` |
+
+---
+
+## 6. 运维 CLI 命令体系
+
+1. `node ace telemetry:rollup-worker [--once] [--batch-size=50]`：运行脏桶重算 Worker（支持常驻轮询或 `--once` 单次排空）。
+2. `node ace telemetry:rollup-backfill [--user-id=<id>] [--from=<iso>] [--to=<iso>]`：将存量历史明细按用户与时间段批量构建/重建 `1h` 与 `1d` 预聚合表。
+3. `node ace telemetry:reprice [--model=<prefix>] [--from=<iso>] [--to=<iso>]`：当模型单价表调整或新增模型定价后，按明细表重新计算指定范围的 `cost_nano_usd` / `cache_savings_nano_usd` 并自动登记脏桶触发预聚合刷新。
+
+---
+
+## 7. Apache Doris 演进映射对照表
+
+| 能力项 | PostgreSQL 驱动实现（当前） | Apache Doris 驱动实现（演进目标） |
+| --- | --- | --- |
+| 明细表去重模型 | `UNIQUE (device_id, session_id, turn_id [, request_id])` + `ON CONFLICT DO NOTHING` | `UNIQUE KEY (occurred_date, owner_user_id, device_id, session_id, turn_id [, request_id])` + **Merge-on-Write (`enable_unique_key_merge_on_write = "true"`)** |
+| 分区与数据局部性 | B-Tree 复合索引 `(owner_user_id, occurred_at)` | `PARTITION BY RANGE(occurred_date)`（动态分区，支持历史分区）+ `DISTRIBUTED BY HASH(owner_user_id) BUCKETS AUTO`（单用户重算 100% 本地 Tablet 完成，零跨节点 Shuffle） |
+| 预聚合表模型 | `telemetry_{turn,request}_rollup_{1h,1d}` 普通表 + `UNIQUE` 索引 + 事务内 `DELETE + INSERT` | `UNIQUE KEY (bucket_start, owner_user_id, ...)` **Merge-on-Write 表**（单用户历史补报仅重刷该用户受影响桶，避免分区级 Async MV 把全站所有用户历史重算一遍） |
+| 跨模型/跨桶 Turn 精确去重 | `turn_rollup` + `turn_model_rollup` 桥接表 | `request_rollup` 内置 `turn_bitmap BITMAP` 列（`BITMAP_UNION_COUNT` 任意维度精确去重） |
+| 批量写入通道 | `ingestTurnBatch` 多行 `INSERT` | `ingestTurnBatch` -> **HTTP Stream Load**（NDJSON 微批导入） |
+| 金额字段 | `cost_nano_usd BIGINT`、`cache_savings_nano_usd BIGINT` | `cost_nano_usd BIGINT`、`cache_savings_nano_usd BIGINT`（完全一致） |

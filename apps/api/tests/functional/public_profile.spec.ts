@@ -10,6 +10,7 @@ import type {
 } from '@toktaken/shared'
 import User from '#models/user'
 import PublicProfileIdCodec, { PUBLIC_PROFILE_ID_PATTERN } from '#services/public_profile_id_codec'
+import { cleanupTelemetryForTest } from '#tests/helpers/telemetry_test_cleanup'
 
 function unwrapData<T>(body: unknown): T {
   return (body as { data: T }).data
@@ -40,9 +41,11 @@ test.group('Public Profile Visibility & Showcase API (PostgreSQL functional)', (
   })
 
   group.teardown(async () => {
+    await cleanupTelemetryForTest({
+      deviceIds: createdDeviceIds,
+      userIds: [owner?.id],
+    })
     if (createdDeviceIds.length > 0) {
-      await db.from('telemetry_requests').whereIn('device_id', createdDeviceIds).delete()
-      await db.from('telemetry_turns').whereIn('device_id', createdDeviceIds).delete()
       await db.from('devices').whereIn('id', createdDeviceIds).delete()
     }
     if (owner) {

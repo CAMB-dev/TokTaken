@@ -6,9 +6,12 @@ import {
   createReporterLogger,
   DiskSpoolStore,
   FileCursorStore,
+  FileRealtimeCursorStore,
   loadReporterConfig,
   maskDeviceKey,
   normalizeUpstreamName,
+  RelayClient,
+  RelayServer,
   removeUpstreamConfig,
   resolveReporterPaths,
   TelemetryReporter,
@@ -18,6 +21,7 @@ import {
   upsertUpstreamConfig,
   type FlushSummary,
   type HarnessRegistry,
+  type RelayPingResponse,
   type ReporterPaths,
 } from '@toktaken/harness-core'
 import { createTerminalPromptAdapter, type PromptAdapter } from './prompts.js'
@@ -156,6 +160,8 @@ export async function runCli(options: CliRunOptions): Promise<number> {
         )
       case 'flush':
         return await handleFlush(rest, paths, env, writeOut, options.fetchImpl)
+      case 'relay':
+        return await handleRelay(rest, paths, env, writeOut, writeErr, options.fetchImpl)
       case 'doctor':
         return await handleDoctor(registry, paths, env, writeOut, options.fetchImpl)
       default:
@@ -623,8 +629,9 @@ async function handleStatus(
   })
 
   const upstreamNames = config.upstreams.map((u) => u.name)
+  const relayClient = new RelayClient({ socketPath: paths.relaySocketPath })
 
-  const [upstreamHealths, pendingSpool, pendingByUpstream, harnesses] = await Promise.all([
+  const [upstreamHealths, pendingSpool, pendingByUpstream, harnesses, relayPing] = await Promise.all([
     Promise.all(
       config.upstreams.map(async (upstream) => {
         const client = new TokTakenIngestClient({
@@ -640,6 +647,7 @@ async function handleStatus(
     spool.count(),
     spool.countPendingByUpstream(upstreamNames),
     Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+    relayClient.ping(),
   ])
 
   const primaryEntry =
@@ -658,6 +666,19 @@ async function handleStatus(
             sources: config.sources,
           },
           health,
+          relay: relayPing
+            ? {
+                running: true,
+                pid: relayPing.pid,
+                startedAt: relayPing.startedAt,
+                socketPath: paths.relaySocketPath,
+                upstreams: relayPing.upstreams,
+                pendingRealtimeCount: relayPing.pendingRealtimeCount,
+              }
+            : {
+                running: false,
+                socketPath: paths.relaySocketPath,
+              },
           upstreams: upstreamHealths.map(({ upstream, health: h }) => ({
             name: upstream.name,
             apiUrl: upstream.apiUrl,
@@ -683,6 +704,8 @@ async function handleStatus(
     return 0
   }
 
+  const relaySummaryText = formatRelayStatusBadge(relayPing)
+
   writeOut('TokTaken Harness Reporter\n')
   if (upstreamHealths.length <= 1) {
     writeOut(
@@ -690,9 +713,11 @@ async function handleStatus(
     )
     writeOut(`  DeviceKey : ${maskDeviceKey(config.deviceKey)} (${config.sources.deviceKey})\n`)
     writeOut(`  Spool     : ${pendingSpool} pending turn(s)\n`)
+    writeOut(`  Relay     : ${relaySummaryText}\n`)
   } else {
     const enabledCount = config.upstreams.filter((u) => u.enabled).length
     writeOut(`  Spool     : ${pendingSpool} pending turn(s)\n`)
+    writeOut(`  Relay     : ${relaySummaryText}\n`)
     writeOut(`\nUpstreams (${enabledCount}/${config.upstreams.length} enabled):\n`)
     for (const { upstream, health: h } of upstreamHealths) {
       const stateBadge = upstream.enabled ? 'enabled' : 'disabled'
@@ -749,45 +774,73 @@ async function handleHook(
 
     const rawStdin = stdinOverride ?? (await readAllStdin())
     const cursorStore = new FileCursorStore(paths.cursorDir)
+    const realtimeCursorStore = new FileRealtimeCursorStore(paths.realtimeCursorDir)
     const hookOutput = await adapter.handleHook({
       event,
       rawStdin,
       cliCommand: { nodePath: process.execPath, cliEntryPath },
       config,
       cursorStore,
+      realtimeCursorStore,
       logger,
       now: new Date(),
     })
 
     stdoutPayload = hookOutput.stdoutJson
 
-    if (!config.disabled && hookOutput.turns.length > 0) {
-      const spool = new DiskSpoolStore({
-        spoolDir: paths.spoolDir,
-        deadLetterDir: paths.deadLetterDir,
-      })
-      const reporter = new TelemetryReporter({
-        config,
-        spool,
+    if (!config.disabled) {
+      const relayClient = new RelayClient({
+        socketPath: paths.relaySocketPath,
         logger,
-        ...(fetchImpl ? { fetchImpl } : {}),
       })
-      const queued = await reporter.enqueueTurns(hookOutput.turns)
-      if (hookOutput.cursorUpdates && hookOutput.cursorUpdates.length > 0) {
-        await cursorStore.setSessions(adapter.id, hookOutput.cursorUpdates)
+      const spawnSpec = !fetchImpl
+        ? { nodePath: process.execPath, cliEntryPath, env }
+        : undefined
+
+      if (hookOutput.realtime && hookOutput.realtime.length > 0) {
+        await relayClient.sendRealtime(hookOutput.realtime, spawnSpec)
+      }
+      if (
+        hookOutput.realtimeCursorUpdates &&
+        hookOutput.realtimeCursorUpdates.length > 0
+      ) {
+        await realtimeCursorStore.setMany(adapter.id, hookOutput.realtimeCursorUpdates)
       }
 
-      if (queued > 0) {
-        logger.info('Enqueued telemetry turns from lifecycle hook', {
-          harness: adapter.id,
-          event,
-          queued,
-          upstreams: reporter.getEnabledUpstreams().map((u) => u.name),
+      if (hookOutput.turns.length > 0) {
+        const spool = new DiskSpoolStore({
+          spoolDir: paths.spoolDir,
+          deadLetterDir: paths.deadLetterDir,
         })
-        if (syncMode) {
-          await reporter.flush()
-        } else {
-          reporter.spawnDetachedFlush(process.execPath, cliEntryPath)
+        const reporter = new TelemetryReporter({
+          config,
+          spool,
+          logger,
+          ...(fetchImpl ? { fetchImpl } : {}),
+        })
+        const queued = await reporter.enqueueTurns(hookOutput.turns)
+        if (hookOutput.cursorUpdates && hookOutput.cursorUpdates.length > 0) {
+          await cursorStore.setSessions(adapter.id, hookOutput.cursorUpdates)
+        }
+
+        if (queued > 0) {
+          logger.info('Enqueued telemetry turns from lifecycle hook', {
+            harness: adapter.id,
+            event,
+            queued,
+            upstreams: reporter.getEnabledUpstreams().map((u) => u.name),
+          })
+          await relayClient.requestFlush(
+            {
+              wait: syncMode,
+              fallback: {
+                reporter,
+                nodePath: process.execPath,
+                cliEntryPath,
+              },
+            },
+            spawnSpec
+          )
         }
       }
     }
@@ -948,15 +1001,132 @@ async function handleFlush(
     logger,
     ...(fetchImpl ? { fetchImpl } : {}),
   })
-  const summary = await reporter.flush({
+  const relayClient = new RelayClient({
+    socketPath: paths.relaySocketPath,
+    logger,
+  })
+  const flushResult = await relayClient.requestFlush({
+    wait: true,
     ...(maxItems ? { maxItems } : {}),
     ...(upstream ? { upstream } : {}),
+    fallback: { reporter },
   })
+  const summary =
+    flushResult.summary ??
+    (await reporter.flush({
+      ...(maxItems ? { maxItems } : {}),
+      ...(upstream ? { upstream } : {}),
+    }))
 
   if (!quiet) {
     writeOut(formatFlushSummary('Flushed spool', summary))
   }
   return 0
+}
+
+async function handleRelay(
+  args: string[],
+  paths: ReporterPaths,
+  env: NodeJS.ProcessEnv,
+  writeOut: (s: string) => void,
+  writeErr: (s: string) => void,
+  fetchImpl?: typeof fetch
+): Promise<number> {
+  const parsed = parseSimpleFlags(args)
+  const sub = parsed.positionals[0] ?? 'status'
+  const quiet = Boolean(parsed.flags.quiet)
+  const asJson = Boolean(parsed.flags.json)
+
+  if (sub === 'serve') {
+    const server = new RelayServer({
+      paths,
+      env,
+      ...(fetchImpl ? { fetchImpl } : {}),
+    })
+    const started = await server.start()
+    if (started.status === 'already_running') {
+      if (!quiet) {
+        writeOut(
+          `Relay already running (pid=${started.pid ?? 'unknown'}, socket=${started.socketPath})\n`
+        )
+      }
+      return 0
+    }
+
+    const onSignal = () => {
+      void server.stop('signal')
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+
+    try {
+      if (!quiet) {
+        writeOut(`Relay listening on ${started.socketPath} (pid=${started.pid})\n`)
+      }
+      await server.waitUntilStopped()
+    } finally {
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+    }
+    return 0
+  }
+
+  if (sub === 'status') {
+    const client = new RelayClient({ socketPath: paths.relaySocketPath })
+    const ping = await client.ping()
+    if (asJson) {
+      writeOut(
+        `${JSON.stringify(
+          ping
+            ? {
+                running: true,
+                pid: ping.pid,
+                startedAt: ping.startedAt,
+                socketPath: paths.relaySocketPath,
+                upstreams: ping.upstreams,
+                pendingRealtimeCount: ping.pendingRealtimeCount,
+              }
+            : {
+                running: false,
+                socketPath: paths.relaySocketPath,
+              },
+          null,
+          2
+        )}\n`
+      )
+      return 0
+    }
+
+    writeOut(`Relay     : ${formatRelayStatusBadge(ping)}\n`)
+    writeOut(`Socket    : ${paths.relaySocketPath}\n`)
+    if (ping) {
+      writeOut(`Started   : ${ping.startedAt}\n`)
+      writeOut(`Queued RT : ${ping.pendingRealtimeCount} request(s)\n`)
+    }
+    return 0
+  }
+
+  if (sub === 'stop') {
+    const client = new RelayClient({ socketPath: paths.relaySocketPath })
+    const stopped = await client.stop()
+    if (asJson) {
+      writeOut(
+        `${JSON.stringify({ stopped, socketPath: paths.relaySocketPath }, null, 2)}\n`
+      )
+      return 0
+    }
+    if (!quiet) {
+      writeOut(
+        stopped
+          ? `Stopped relay (${paths.relaySocketPath})\n`
+          : 'Relay is not running\n'
+      )
+    }
+    return 0
+  }
+
+  writeErr(`Unknown relay subcommand: "${sub}". Use "status", "serve", or "stop".\n`)
+  return 1
 }
 
 async function handleDoctor(
@@ -972,8 +1142,9 @@ async function handleDoctor(
     deadLetterDir: paths.deadLetterDir,
   })
   const upstreamNames = config.upstreams.map((u) => u.name)
+  const relayClient = new RelayClient({ socketPath: paths.relaySocketPath })
 
-  const [upstreamHealths, pendingSpool, pendingByUpstream, deadLetters, statuses] =
+  const [upstreamHealths, pendingSpool, pendingByUpstream, deadLetters, statuses, relayPing] =
     await Promise.all([
       Promise.all(
         config.upstreams.map(async (upstream) => {
@@ -990,6 +1161,7 @@ async function handleDoctor(
       spool.countPendingByUpstream(upstreamNames),
       countFiles(paths.deadLetterDir),
       Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+      relayClient.ping(),
     ])
 
   const primary = upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
@@ -1022,6 +1194,7 @@ async function handleDoctor(
     }
   }
   writeOut(`Spool queue   : ${pendingSpool} pending, ${deadLetters} dead-letter\n`)
+  writeOut(`Relay         : ${formatRelayStatusBadge(relayPing)} (${paths.relaySocketPath})\n`)
   writeOut('\nHarnesses:\n')
   for (const status of statuses) {
     writeOut(
@@ -1044,6 +1217,14 @@ async function handleDoctor(
   }
 
   return 0
+}
+
+function formatRelayStatusBadge(ping: RelayPingResponse | null): string {
+  if (!ping) {
+    return 'stopped (on-demand)'
+  }
+  const enabledUpstreams = ping.upstreams.filter((u) => u.enabled).length
+  return `running (pid=${ping.pid}, upstreams=${enabledUpstreams})`
 }
 
 function formatFlushSummary(prefix: string, summary: FlushSummary): string {
@@ -1156,6 +1337,7 @@ Commands:
   status [--json]             Check config, all upstreams reachability, spool queue, and harness status
   sync <harness> [options]    Scan & report missed/historical local turns (--dry-run, --since 24h, --upstream <name>)
   flush [options]             Upload pending spooled turns (--quiet, --max <n>, --upstream <name>)
+  relay [status|serve|stop]   Inspect or control the on-demand local multiplexed WebSocket relay (--quiet, --json)
   hook <harness> <event>      Internal entrypoint invoked by harness lifecycle hooks
   doctor                      Run full local diagnostics across all upstreams and harnesses
   list                        List all registered harness adapters

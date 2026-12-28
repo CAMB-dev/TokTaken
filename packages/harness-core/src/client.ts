@@ -1,8 +1,11 @@
-import type {
-  ApiErrorResponse,
-  ApiSuccessResponse,
-  TelemetryTurnIngestInput,
-  TelemetryTurnIngestResponse,
+import {
+  REALTIME_HTTP_INGEST_PATH,
+  type ApiErrorResponse,
+  type ApiSuccessResponse,
+  type TelemetryRealtimeIngestInput,
+  type TelemetryTurnBatchIngestResponse,
+  type TelemetryTurnIngestInput,
+  type TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
 
 export interface HealthCheckResult {
@@ -11,6 +14,18 @@ export interface HealthCheckResult {
   service?: string
   telemetryDriver?: string
   error?: string
+}
+
+/**
+ * Pluggable transport client contract accepted by `TelemetryReporter`
+ * (implemented by both HTTP `TokTakenIngestClient` and multiplexed `UpstreamWsIngestClient`).
+ */
+export interface TokTakenTransportClient {
+  ingestTurn(payload: TelemetryTurnIngestInput): Promise<TelemetryTurnIngestResponse>
+  ingestTurnsBatch?(
+    turns: readonly TelemetryTurnIngestInput[]
+  ): Promise<TelemetryTurnBatchIngestResponse>
+  ingestRealtime?(payload: TelemetryRealtimeIngestInput): Promise<void>
 }
 
 export class IngestHttpError extends Error {
@@ -42,7 +57,7 @@ export interface TokTakenIngestClientOptions {
   fetchImpl?: typeof fetch
 }
 
-export class TokTakenIngestClient {
+export class TokTakenIngestClient implements TokTakenTransportClient {
   private readonly apiUrl: string
   private readonly deviceKey: string | null
   private readonly timeoutMs: number
@@ -56,6 +71,37 @@ export class TokTakenIngestClient {
   }
 
   async ingestTurn(payload: TelemetryTurnIngestInput): Promise<TelemetryTurnIngestResponse> {
+    return this.postIngestJson<TelemetryTurnIngestResponse>('/api/v1/ingest/turns', payload)
+  }
+
+  async ingestTurnsBatch(
+    turns: readonly TelemetryTurnIngestInput[]
+  ): Promise<TelemetryTurnBatchIngestResponse> {
+    if (turns.length === 0) {
+      return {
+        totalTurns: 0,
+        acceptedTurns: 0,
+        duplicateTurns: 0,
+        acceptedRequests: 0,
+        driver: 'none',
+        results: [],
+      }
+    }
+
+    return this.postIngestJson<TelemetryTurnBatchIngestResponse>('/api/v1/ingest/turns/batch', {
+      turns,
+    })
+  }
+
+  /**
+   * Posts lightweight real-time request observations over HTTP (`POST /api/v1/ingest/realtime`).
+   * Accepts `204 No Content` as well as any `2xx` empty or JSON response.
+   */
+  async ingestRealtime(payload: TelemetryRealtimeIngestInput): Promise<void> {
+    if (!payload.requests || payload.requests.length === 0) {
+      return
+    }
+
     if (!this.deviceKey) {
       throw new IngestHttpError({
         message: 'TOKTAKEN_DEVICE_KEY is not configured.',
@@ -70,7 +116,7 @@ export class TokTakenIngestClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
 
     try {
-      const response = await this.fetchImpl(`${this.apiUrl}/api/v1/ingest/turns`, {
+      const response = await this.fetchImpl(`${this.apiUrl}${REALTIME_HTTP_INGEST_PATH}`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -82,42 +128,28 @@ export class TokTakenIngestClient {
       })
 
       const text = await response.text()
-      const parsed = safeJsonParse(text)
 
       if (!response.ok) {
+        const parsed = safeJsonParse(text)
         const apiErr = (parsed as ApiErrorResponse | null)?.error
         const status = response.status
         const authFailure = status === 401 || status === 403
-        // 408/429/5xx are transient; 401/403 stay deferred until user fixes device key;
-        // 400/422 indicate an invalid payload that cannot succeed on retry.
         const retryable = status >= 500 || status === 408 || status === 429 || authFailure
         throw new IngestHttpError({
-          message: apiErr?.message || `HTTP ${status} from TokTaken ingest endpoint`,
+          message: apiErr?.message || `HTTP ${status} from TokTaken realtime ingest endpoint`,
           status,
           code: apiErr?.code ?? `HTTP_${status}`,
           retryable,
           authFailure,
         })
       }
-
-      const success = parsed as ApiSuccessResponse<TelemetryTurnIngestResponse> | null
-      if (!success?.data) {
-        throw new IngestHttpError({
-          message: 'Unexpected empty response body from TokTaken ingest endpoint.',
-          status: response.status,
-          code: 'E_INVALID_RESPONSE',
-          retryable: true,
-        })
-      }
-
-      return success.data
     } catch (error) {
       if (error instanceof IngestHttpError) {
         throw error
       }
       const message = error instanceof Error ? error.message : String(error)
       throw new IngestHttpError({
-        message: `Network error posting telemetry: ${message}`,
+        message: `Network error posting realtime telemetry: ${message}`,
         status: 0,
         code: 'E_NETWORK_ERROR',
         retryable: true,
@@ -158,6 +190,78 @@ export class TokTakenIngestClient {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
       }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async postIngestJson<TData>(endpointPath: string, payload: unknown): Promise<TData> {
+    if (!this.deviceKey) {
+      throw new IngestHttpError({
+        message: 'TOKTAKEN_DEVICE_KEY is not configured.',
+        status: 401,
+        code: 'E_MISSING_DEVICE_KEY',
+        retryable: true,
+        authFailure: true,
+      })
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+
+    try {
+      const response = await this.fetchImpl(`${this.apiUrl}${endpointPath}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.deviceKey}`,
+          'user-agent': 'toktaken-harness-reporter/0.1.0',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+
+      const text = await response.text()
+      const parsed = safeJsonParse(text)
+
+      if (!response.ok) {
+        const apiErr = (parsed as ApiErrorResponse | null)?.error
+        const status = response.status
+        const authFailure = status === 401 || status === 403
+        // 408/429/5xx are transient; 401/403 stay deferred until user fixes device key;
+        // 400/404/422 indicate an invalid payload or unsupported route that cannot succeed on retry.
+        const retryable = status >= 500 || status === 408 || status === 429 || authFailure
+        throw new IngestHttpError({
+          message: apiErr?.message || `HTTP ${status} from TokTaken ingest endpoint`,
+          status,
+          code: apiErr?.code ?? `HTTP_${status}`,
+          retryable,
+          authFailure,
+        })
+      }
+
+      const success = parsed as ApiSuccessResponse<TData> | null
+      if (!success?.data) {
+        throw new IngestHttpError({
+          message: 'Unexpected empty response body from TokTaken ingest endpoint.',
+          status: response.status,
+          code: 'E_INVALID_RESPONSE',
+          retryable: true,
+        })
+      }
+
+      return success.data
+    } catch (error) {
+      if (error instanceof IngestHttpError) {
+        throw error
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new IngestHttpError({
+        message: `Network error posting telemetry: ${message}`,
+        status: 0,
+        code: 'E_NETWORK_ERROR',
+        retryable: true,
+      })
     } finally {
       clearTimeout(timer)
     }

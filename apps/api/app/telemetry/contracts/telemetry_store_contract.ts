@@ -11,9 +11,80 @@ import type {
   TelemetrySummaryQuery,
   TelemetryTimeSeriesPoint,
   TelemetryTimeSeriesQuery,
+  TelemetryTurnBatchIngestResponse,
   TelemetryTurnIngestRecord,
   TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
+
+export interface FlushDirtyRollupsOptions {
+  maxBuckets?: number
+  bypassQuietPeriod?: boolean
+  now?: Date
+  ownerUserId?: number
+}
+
+export interface FlushDirtyRollupsResult {
+  processedBuckets: number
+  processedUsers: number
+}
+
+export interface BackfillRollupsOptions {
+  ownerUserId?: number
+  from?: string
+  to?: string
+}
+
+export interface BackfillRollupsResult {
+  processedUsers: number
+  processedHours: number
+}
+
+export interface RepriceUsageSnapshot {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  cacheWriteByTtl: Record<string, number>
+}
+
+export interface RepriceCostEstimate {
+  costNanoUsd: number
+  cacheSavingsNanoUsd: number
+}
+
+export interface RepriceTelemetryOptions {
+  modelPrefix?: string
+  from?: string
+  to?: string
+  flush?: boolean
+  estimateCostNano: (model: string, usage: RepriceUsageSnapshot) => RepriceCostEstimate
+}
+
+export interface RepriceTelemetryResult {
+  scannedRequests: number
+  updatedRequests: number
+  updatedTurns: number
+  dirtyBucketsMarked: number
+  flushedBuckets: number
+}
+
+export interface EmbeddedRollupWorkerOptions {
+  intervalMs: number
+  batchSize?: number
+  onError?: (error: unknown) => void
+}
+
+export interface RealtimeSeedRecord {
+  deviceId: string
+  ownerUserId: number
+  requestId: string
+  occurredAt: string | number | Date
+  projectKey: string | null
+  harness: string | null
+  model: string
+  totalTokens: number
+  costNanoUsd: number
+}
 
 /**
  * Storage-agnostic port for TokTaken's time-series / OLAP telemetry subsystem.
@@ -26,11 +97,23 @@ import type {
 export abstract class TelemetryStoreContract {
   abstract readonly driverName: TelemetryStoreDriverName | (string & {})
 
+  #rollupWorkerTimer: ReturnType<typeof setInterval> | null = null
+  #rollupWorkerInFlight: Promise<void> | null = null
+  #rollupWorkerStopping = false
+
   /**
    * Append a normalized logical turn aggregate together with its 1..N underlying
    * LLM request observations in an idempotent, append-only manner.
    */
   abstract ingestTurn(record: TelemetryTurnIngestRecord): Promise<TelemetryTurnIngestResponse>
+
+  /**
+   * Append a batch of normalized logical turns together with their underlying
+   * LLM request observations in an idempotent, append-only manner.
+   */
+  abstract ingestTurnBatch(
+    records: readonly TelemetryTurnIngestRecord[]
+  ): Promise<TelemetryTurnBatchIngestResponse>
 
   /**
    * Execute a bucketed time-series analytical query.
@@ -70,7 +153,105 @@ export abstract class TelemetryStoreContract {
   abstract healthCheck(): Promise<HealthDependencyStatus>
 
   /**
-   * Optional graceful shutdown hook for flushing buffers or closing connection pools.
+   * Optional cold-start hydration hook returning lightweight request observations
+   * since `sinceIso` to pre-populate the ephemeral 35-minute real-time store.
    */
-  async dispose(): Promise<void> {}
+  async queryRecentRealtimeSeeds(_sinceIso: string): Promise<RealtimeSeedRecord[]> {
+    return []
+  }
+
+  /**
+   * Optional background maintenance hook to drain dirty hour buckets and recompute
+   * pre-aggregated 1h/1d rollups. Defaults to a no-op for drivers without software rollups.
+   */
+  async flushDirtyRollups(_options?: FlushDirtyRollupsOptions): Promise<FlushDirtyRollupsResult> {
+    return { processedBuckets: 0, processedUsers: 0 }
+  }
+
+  /**
+   * Optional operational maintenance hook to rebuild 1h/1d rollups from raw fact tables.
+   */
+  async backfillRollups(_options?: BackfillRollupsOptions): Promise<BackfillRollupsResult> {
+    return { processedUsers: 0, processedHours: 0 }
+  }
+
+  /**
+   * Optional operational maintenance hook to re-evaluate materialized Nano-USD costs on
+   * historical requests/turns and mark affected rollup buckets dirty.
+   */
+  async repriceTelemetry(_options: RepriceTelemetryOptions): Promise<RepriceTelemetryResult> {
+    return {
+      scannedRequests: 0,
+      updatedRequests: 0,
+      updatedTurns: 0,
+      dirtyBucketsMarked: 0,
+      flushedBuckets: 0,
+    }
+  }
+
+  /**
+   * Starts a periodic non-overlapping background loop calling `flushDirtyRollups`.
+   * Errors are forwarded to `onError` and never crash the host process.
+   */
+  startEmbeddedRollupWorker(options: EmbeddedRollupWorkerOptions): void {
+    if (this.#rollupWorkerTimer !== null) {
+      return
+    }
+
+    const intervalMs = Math.max(250, Math.trunc(options.intervalMs))
+    const batchSize = Math.max(1, Math.trunc(options.batchSize ?? 100))
+    this.#rollupWorkerStopping = false
+
+    const runTick = () => {
+      if (this.#rollupWorkerStopping || this.#rollupWorkerInFlight !== null) {
+        return
+      }
+
+      const tickPromise = this.flushDirtyRollups({
+        maxBuckets: batchSize,
+        bypassQuietPeriod: false,
+      })
+        .then(() => undefined)
+        .catch((error) => {
+          options.onError?.(error)
+        })
+        .finally(() => {
+          this.#rollupWorkerInFlight = null
+        })
+
+      this.#rollupWorkerInFlight = tickPromise
+    }
+
+    const timer = setInterval(runTick, intervalMs)
+    timer.unref?.()
+    this.#rollupWorkerTimer = timer
+  }
+
+  /**
+   * Stops the embedded rollup worker loop and awaits any in-flight tick.
+   */
+  async stopEmbeddedRollupWorker(): Promise<void> {
+    this.#rollupWorkerStopping = true
+    if (this.#rollupWorkerTimer !== null) {
+      clearInterval(this.#rollupWorkerTimer)
+      this.#rollupWorkerTimer = null
+    }
+
+    if (this.#rollupWorkerInFlight !== null) {
+      await Promise.allSettled([this.#rollupWorkerInFlight])
+      this.#rollupWorkerInFlight = null
+    }
+  }
+
+  get isEmbeddedRollupWorkerRunning(): boolean {
+    return this.#rollupWorkerTimer !== null
+  }
+
+  /**
+   * Optional graceful shutdown hook for flushing buffers, stopping background timers,
+   * or closing connection pools.
+   */
+  async dispose(): Promise<void> {
+    await this.stopEmbeddedRollupWorker()
+  }
 }

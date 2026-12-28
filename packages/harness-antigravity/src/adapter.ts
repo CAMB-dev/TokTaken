@@ -5,7 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  normalizeModelIdentifier,
+  readIncrementalJsonlLines,
   resolveProjectKey,
+  toNonNegativeInt,
+  toValidIsoTimestamp,
   type CursorStoreLike,
   type HarnessAdapter,
   type HarnessHookContext,
@@ -16,9 +20,15 @@ import {
   type HarnessSyncOptions,
   type HarnessSyncOutput,
   type HarnessUninstallResult,
+  type RealtimeFileCursor,
   type ReporterLogger,
   type SessionCursor,
 } from '@toktaken/harness-core'
+import {
+  REALTIME_MAX_REQUESTS_PER_BATCH,
+  type TelemetryRealtimeIngestInput,
+  type TelemetryRealtimeRequestItem,
+} from '@toktaken/shared'
 import {
   readConversationStepEnrichments,
   readConversationSummariesMetadata,
@@ -53,7 +63,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
   readonly id: string
   readonly displayName: string
   readonly description: string
-  readonly supportedEvents = ['Stop'] as const
+  readonly supportedEvents = ['Stop', 'PostInvocation'] as const
   readonly defaultHookStdout: Record<string, unknown> = { decision: 'allow' }
 
   private readonly spec: AntigravityProductSpec
@@ -148,6 +158,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       if (idx === 0) primaryPluginDir = pluginDir
       const hooksDir = path.join(pluginDir, 'hooks')
       const runnerPath = path.join(hooksDir, 'on-stop.sh')
+      const postInvocationRunnerPath = path.join(hooksDir, 'on-post-invocation.sh')
       const pluginJsonPath = path.join(pluginDir, 'plugin.json')
       const hooksJsonPath = path.join(pluginDir, 'hooks.json')
 
@@ -155,7 +166,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
 
       const pluginManifest = {
         name: this.spec.pluginName,
-        description: 'Reports Antigravity CLI turn-level LLM token telemetry to TokTaken.',
+        description: 'Reports Antigravity CLI turn-level and real-time LLM token telemetry to TokTaken.',
         version: '0.1.0',
         author: {
           name: 'TokTaken',
@@ -166,9 +177,27 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       await writeFile(runnerPath, hookCommand, { encoding: 'utf8', mode: 0o755 })
       await chmod(runnerPath, 0o755)
 
+      const postInvocationCommand = buildPostInvocationRunnerScript(
+        options.nodePath,
+        options.cliEntryPath,
+        this.id
+      )
+      await writeFile(postInvocationRunnerPath, postInvocationCommand, {
+        encoding: 'utf8',
+        mode: 0o755,
+      })
+      await chmod(postInvocationRunnerPath, 0o755)
+
       const hooksConfig = {
         'toktaken-telemetry': {
           enabled: true,
+          PostInvocation: [
+            {
+              type: 'command',
+              command: './hooks/on-post-invocation.sh',
+              timeout: 5,
+            },
+          ],
           Stop: [
             {
               type: 'command',
@@ -190,6 +219,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       details.push(`${tag}Wrote plugin manifest: ${pluginJsonPath}`)
       details.push(`${tag}Wrote lifecycle hooks: ${hooksJsonPath}`)
       details.push(`${tag}Wrote Stop hook runner: ${runnerPath}`)
+      details.push(`${tag}Wrote PostInvocation real-time pulse runner: ${postInvocationRunnerPath}`)
 
       if (idx === 0) {
         const validation = await this.validateInstalledPlugin(pluginDir)
@@ -248,11 +278,17 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
   }
 
   async handleHook(ctx: HarnessHookContext): Promise<HarnessHookOutput> {
+    const payload = parseHookStdin(ctx.rawStdin)
+    const effectiveEvent = payload?.hookEventName?.trim() || ctx.event
+
+    if (effectiveEvent === 'PostInvocation') {
+      return this.handlePostInvocationPulse(ctx, payload)
+    }
+
     // Antigravity Stop hook requires a valid JSON object on stdout; omitting `decision`
     // or using "allow" lets the agent stop normally without interfering.
     const emptyStopResponse: Record<string, unknown> = { decision: 'allow' }
 
-    const payload = parseHookStdin(ctx.rawStdin)
     if (!payload) {
       ctx.logger.debug('Received empty or unparseable Antigravity hook stdin', {
         event: ctx.event,
@@ -324,6 +360,120 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       turns: extracted.turns,
       stdoutJson: emptyStopResponse,
       ...(cursorUpdates.length > 0 ? { cursorUpdates } : {}),
+    }
+  }
+
+  private async handlePostInvocationPulse(
+    ctx: HarnessHookContext,
+    payload: AntigravityHookStdin | null
+  ): Promise<HarnessHookOutput> {
+    const emptyResponse: Record<string, unknown> = {}
+    if (!payload) {
+      return { turns: [], stdoutJson: emptyResponse }
+    }
+
+    const conversationId = payload.conversationId?.trim()
+    const transcriptPath = this.resolveTranscriptPath(payload)
+    if (!conversationId || !transcriptPath || !existsSync(transcriptPath)) {
+      return { turns: [], stdoutJson: emptyResponse }
+    }
+
+    // Zero SQLite opens on PostInvocation: incrementally read only newly appended JSONL bytes.
+    const existingCursor = ctx.realtimeCursorStore
+      ? await ctx.realtimeCursorStore.get(this.id, conversationId)
+      : null
+    const { lines, nextByteOffset } = await readIncrementalJsonlLines(
+      transcriptPath,
+      existingCursor
+    )
+
+    const fallbackModel =
+      payload.modelName && payload.modelName !== 'auto' ? payload.modelName.trim() : undefined
+    const itemsById = new Map<string, TelemetryRealtimeRequestItem>()
+
+    for (const line of lines) {
+      try {
+        const step = JSON.parse(line) as {
+          step_index?: unknown
+          type?: unknown
+          created_at?: unknown
+          model?: unknown
+          input_tokens?: unknown
+          output_tokens?: unknown
+          cache_read_tokens?: unknown
+          cache_write_tokens?: unknown
+        }
+        if (step.type !== 'PLANNER_RESPONSE' || typeof step.step_index !== 'number') {
+          continue
+        }
+
+        const inputTokens = toNonNegativeInt(
+          typeof step.input_tokens === 'number' ? step.input_tokens : 0
+        )
+        const outputTokens = toNonNegativeInt(
+          typeof step.output_tokens === 'number' ? step.output_tokens : 0
+        )
+        const cacheReadTokens = toNonNegativeInt(
+          typeof step.cache_read_tokens === 'number' ? step.cache_read_tokens : 0
+        )
+        const cacheWriteTokens = toNonNegativeInt(
+          typeof step.cache_write_tokens === 'number' ? step.cache_write_tokens : 0
+        )
+
+        if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) {
+          continue
+        }
+
+        const rawModel =
+          (typeof step.model === 'string' && step.model.trim() ? step.model.trim() : undefined) ||
+          fallbackModel ||
+          'unknown'
+        const normalizedModel = normalizeModelIdentifier(rawModel)
+        const occurredAt =
+          toValidIsoTimestamp(
+            typeof step.created_at === 'string' ? step.created_at : undefined
+          ) ?? ctx.now.toISOString()
+
+        const requestId = `${conversationId}:step:${step.step_index}`
+        itemsById.set(requestId, {
+          requestId,
+          model: normalizedModel.model,
+          inputTokens,
+          outputTokens,
+          ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+          ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+          occurredAt,
+        })
+      } catch {
+        // Ignore malformed JSONL line.
+      }
+    }
+
+    const projectKey = resolveProjectKey(payload.workspacePaths, payload.cwd)
+    const allItems = Array.from(itemsById.values())
+    const realtime: TelemetryRealtimeIngestInput[] = []
+    for (let i = 0; i < allItems.length; i += REALTIME_MAX_REQUESTS_PER_BATCH) {
+      realtime.push({
+        harness: this.id,
+        ...(projectKey ? { projectKey } : {}),
+        requests: allItems.slice(i, i + REALTIME_MAX_REQUESTS_PER_BATCH),
+      })
+    }
+
+    const realtimeCursorUpdates: RealtimeFileCursor[] = []
+    if (!existingCursor || nextByteOffset !== existingCursor.byteOffset) {
+      realtimeCursorUpdates.push({
+        key: conversationId,
+        byteOffset: nextByteOffset,
+        updatedAt: ctx.now.toISOString(),
+      })
+    }
+
+    return {
+      turns: [],
+      stdoutJson: emptyResponse,
+      ...(realtime.length > 0 ? { realtime } : {}),
+      ...(realtimeCursorUpdates.length > 0 ? { realtimeCursorUpdates } : {}),
     }
   }
 
@@ -672,6 +822,26 @@ if [ -x ${quotedNode} ] && [ -f ${quotedCli} ]; then
   printf '%s' "$PAYLOAD" | ${quotedNode} ${quotedCli} hook ${quotedHarness} Stop >/dev/null 2>&1 || true
 fi
 printf '{"decision":"allow"}\\n'
+exit 0
+`
+}
+
+function buildPostInvocationRunnerScript(
+  nodePath: string,
+  cliEntryPath: string,
+  harnessId: string
+): string {
+  const quotedNode = shellQuote(nodePath)
+  const quotedCli = shellQuote(cliEntryPath)
+  const quotedHarness = shellQuote(harnessId)
+  return `#!/usr/bin/env sh
+# Managed by TokTaken harness reporter (${harnessId})
+# Zero-latency PostInvocation real-time pulse: prints {} immediately and runs detached.
+PAYLOAD="$(cat 2>/dev/null || true)"
+printf '{}\\n'
+if [ -x ${quotedNode} ] && [ -f ${quotedCli} ]; then
+  (printf '%s' "$PAYLOAD" | ${quotedNode} ${quotedCli} hook ${quotedHarness} PostInvocation >/dev/null 2>&1 || true) </dev/null >/dev/null 2>&1 &
+fi
 exit 0
 `
 }
