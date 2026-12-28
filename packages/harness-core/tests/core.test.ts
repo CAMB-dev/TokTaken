@@ -11,6 +11,7 @@ import {
   loadReporterConfig,
   normalizeModelIdentifier,
   removeUpstreamConfig,
+  REPORTER_VERSION,
   resolveReporterPaths,
   sanitizeTurnPayload,
   TelemetryReporter,
@@ -614,7 +615,7 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     }
   })
 
-  it('TokTakenDeviceAuthClient calls /api/v1/device-auth/poll with v0.2.0 user-agent', async () => {
+  it('TokTakenDeviceAuthClient calls /api/v1/device-auth/poll with reporter user-agent', async () => {
     const recorded: Array<{ url: string; ua: string | null; body: unknown }> = []
     const client = new TokTakenDeviceAuthClient({
       apiUrl: 'https://api.toktaken.test/',
@@ -651,7 +652,7 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     })
     assert.equal(recorded.length, 1)
     assert.equal(recorded[0]?.url, 'https://api.toktaken.test/api/v1/device-auth/poll')
-    assert.equal(recorded[0]?.ua, 'toktaken-harness-reporter/0.2.0')
+    assert.equal(recorded[0]?.ua, `toktaken-harness-reporter/${REPORTER_VERSION}`)
   })
 
   it('TokTakenIngestClient sends dynamic client version headers on ingest and fetches CLI version info', async () => {
@@ -708,13 +709,13 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     const versionInfo = await client.fetchCliVersion()
 
     assert.equal(requests.length, 2)
-    assert.equal(requests[0]?.headers['user-agent'], 'toktaken-harness-reporter/0.2.0')
-    assert.equal(requests[0]?.headers['x-toktaken-client-version'], '0.2.0')
+    assert.equal(requests[0]?.headers['user-agent'], `toktaken-harness-reporter/${REPORTER_VERSION}`)
+    assert.equal(requests[0]?.headers['x-toktaken-client-version'], REPORTER_VERSION)
     assert.equal(
       requests[1]?.url,
-      'https://api.toktaken.test/api/v1/cli/version?current=0.2.0'
+      `https://api.toktaken.test/api/v1/cli/version?current=${REPORTER_VERSION}`
     )
-    assert.equal(requests[1]?.headers['x-toktaken-client-version'], '0.2.0')
+    assert.equal(requests[1]?.headers['x-toktaken-client-version'], REPORTER_VERSION)
     assert.equal(versionInfo.latestVersion, '0.3.0')
     assert.equal(versionInfo.updateAvailable, true)
     assert.equal(versionInfo.updateRequired, false)

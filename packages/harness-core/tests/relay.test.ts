@@ -22,6 +22,7 @@ import {
   readIncrementalJsonlLines,
   RelayClient,
   RelayServer,
+  REPORTER_VERSION,
   resolveRelaySocketPath,
   resolveReporterPaths,
   updateStoredConfig,
@@ -508,8 +509,8 @@ describe('RelayServer, RelayClient & UpstreamWsIngestClient', () => {
       assert.equal(mockServer.wsUpgrades, 1)
       assert.equal(mockServer.wsConnections, 1)
       assert.equal(mockServer.upgradeHeaders[0]?.auth, 'Bearer tt_dev_ws_mux_key_123456')
-      assert.equal(mockServer.upgradeHeaders[0]?.userAgent, 'toktaken-harness-relay/0.2.0')
-      assert.equal(mockServer.upgradeHeaders[0]?.clientVersion, '0.2.0')
+      assert.equal(mockServer.upgradeHeaders[0]?.userAgent, `toktaken-harness-relay/${REPORTER_VERSION}`)
+      assert.equal(mockServer.upgradeHeaders[0]?.clientVersion, REPORTER_VERSION)
       assert.equal(mockServer.httpRealtimePayloads.length, 0)
       assert.equal(mockServer.httpTurnBatches.length, 0)
 
