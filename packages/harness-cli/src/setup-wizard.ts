@@ -16,6 +16,12 @@ import {
   type ReporterPaths,
 } from '@toktaken/harness-core'
 import { tryOpenBrowser, type OpenBrowserFn } from './browser.js'
+import {
+  collectHarnessStatuses,
+  formatPluginVersionTransition,
+  getOutdatedHarnessStatuses,
+  renderOutdatedPluginsCallout,
+} from './plugin-updates.js'
 import { PromptCancelledError, type PromptAdapter } from './prompts.js'
 import {
   isSyncCapableAdapter,
@@ -337,13 +343,22 @@ export async function runHarnessConfigurationStep(
   const ui = options.ui ?? createCliUi({ useColor: false })
 
   const adapters = registry.list()
-  const statuses = await Promise.all(adapters.map((adapter) => adapter.getStatus()))
+  const statuses = await collectHarnessStatuses(registry)
   const statusMap = new Map<string, HarnessStatusInfo>(
     statuses.map((status) => [status.harness, status])
   )
+  const outdatedStatuses = getOutdatedHarnessStatuses(statuses)
 
   // Capture whether ANY Harness was already installed BEFORE mutating hook/plugin state.
   const hadPreviouslyInstalled = statuses.some((item) => item.installed)
+
+  if (outdatedStatuses.length > 0) {
+    writeOut(
+      `${ui.railLine()}\n${renderOutdatedPluginsCallout(outdatedStatuses, ui, {
+        actionHint: '已默认勾选已启用的 Harness，直接按 Enter 确认即可更新至当前 CLI 版本。',
+      })}`
+    )
+  }
 
   writeOut(`${ui.railLine()}\n`)
   const selectedIds = await prompts.multiSelect({
@@ -353,7 +368,14 @@ export async function runHarnessConfigurationStep(
       const status = statusMap.get(adapter.id)
       const installed = Boolean(status?.installed)
       const detected = Boolean(status?.detected)
-      const badge = installed ? '● 已启用' : detected ? '• 本机可用' : '○ 本机未安装'
+      const badge =
+        installed && status?.pluginUpdateAvailable
+          ? `⚠ 需更新 (${formatPluginVersionTransition(status, 'zh')})`
+          : installed
+            ? `● 已启用${status?.installedPluginVersion ? ` (v${status.installedPluginVersion})` : ''}`
+            : detected
+              ? '• 本机可用'
+              : '○ 本机未安装'
       return {
         value: adapter.id,
         label: `${adapter.displayName} (${adapter.id})`,
@@ -369,18 +391,22 @@ export async function runHarnessConfigurationStep(
   let printedActionCount = 0
 
   for (const adapter of adapters) {
-    const wasInstalled = Boolean(statusMap.get(adapter.id)?.installed)
+    const previousStatus = statusMap.get(adapter.id)
+    const wasInstalled = Boolean(previousStatus?.installed)
 
     if (selectedSet.has(adapter.id)) {
       const result = await adapter.install({
         nodePath: process.execPath,
         cliEntryPath,
+        pluginVersion: CLI_VERSION,
       })
       installedCount += 1
       printedActionCount += 1
-      writeOut(
-        `${ui.statusLine('success', `[${result.harness}] 已配置：${result.targetPath}`, 2)}\n`
-      )
+      const actionText =
+        previousStatus?.installed && previousStatus.pluginUpdateAvailable
+          ? `[${result.harness}] 已更新插件 (${formatPluginVersionTransition(previousStatus, 'zh')})：${result.targetPath}`
+          : `[${result.harness}] 已配置：${result.targetPath}`
+      writeOut(`${ui.statusLine('success', actionText, 2)}\n`)
       for (const warning of result.warnings ?? []) {
         writeOut(`${ui.statusLine('warn', warning, 4)}\n`)
       }

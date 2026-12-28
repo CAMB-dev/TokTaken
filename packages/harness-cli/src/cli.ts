@@ -31,6 +31,10 @@ import {
   stopRelayService,
 } from './commands.js'
 import { runInteractiveHub } from './hub.js'
+import {
+  getOutdatedHarnessStatuses,
+  updateHarnessesToBundledVersion,
+} from './plugin-updates.js'
 import { createTerminalPromptAdapter, type PromptAdapter } from './prompts.js'
 import { createDefaultHarnessRegistry } from './registry.js'
 import { runSetupWizard, runUpstreamAuthorizationWizard } from './setup-wizard.js'
@@ -185,6 +189,8 @@ export async function runCli(options: CliRunOptions): Promise<number> {
           options.openBrowser,
           hasCustomStdout
         )
+      case 'update':
+        return await handleUpdate(rest, registry, cliEntryPath, writeOut, ui)
       case 'uninstall':
         return await handleUninstall(rest, registry, writeOut, writeErr, ui)
       case 'status':
@@ -639,9 +645,12 @@ async function handleInstall(
     const result = await adapter.install({
       nodePath: process.execPath,
       cliEntryPath,
+      pluginVersion: CLI_VERSION,
       ...(targetDir ? { targetDir } : {}),
     })
-    writeOut(`${ui.statusLine('success', `[${result.harness}] Installed at ${result.targetPath}`)}\n`)
+    writeOut(
+      `${ui.statusLine('success', `[${result.harness}] Installed v${CLI_VERSION} at ${result.targetPath}`)}\n`
+    )
     for (const detail of result.details) {
       writeOut(`${ui.railLine(`  • ${detail}`, 4)}\n`)
     }
@@ -649,6 +658,79 @@ async function handleInstall(
       writeOut(`${ui.railLine(`  ${ui.yellow(`⚠ ${warning}`)}`, 4)}\n`)
     }
   }
+  return 0
+}
+
+async function handleUpdate(
+  args: string[],
+  registry: HarnessRegistry,
+  cliEntryPath: string,
+  writeOut: (s: string) => void,
+  ui: CliUi
+): Promise<number> {
+  const parsed = parseSimpleFlags(args)
+  const target = parsed.positionals[0]
+  const targetDir = typeof parsed.flags.dir === 'string' ? parsed.flags.dir : undefined
+  const force = Boolean(parsed.flags.force)
+
+  const candidates = !target || target === 'all' ? registry.list() : [registry.require(target)]
+  const pairs = await Promise.all(
+    candidates.map(async (adapter) => ({
+      adapter,
+      previousStatus: await adapter.getStatus({
+        expectedPluginVersion: CLI_VERSION,
+        ...(targetDir ? { targetDir } : {}),
+      }),
+    }))
+  )
+
+  let toUpdate: typeof pairs
+  if (!target) {
+    const installedPairs = pairs.filter((pair) => pair.previousStatus.installed)
+    if (installedPairs.length === 0) {
+      writeOut(
+        `${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken setup` or `toktaken install <harness>` first.')}\n`
+      )
+      return 0
+    }
+    const outdatedSet = new Set(
+      getOutdatedHarnessStatuses(installedPairs.map((pair) => pair.previousStatus)).map(
+        (status) => status.harness
+      )
+    )
+    toUpdate = force
+      ? installedPairs
+      : installedPairs.filter((pair) => outdatedSet.has(pair.previousStatus.harness))
+    if (toUpdate.length === 0) {
+      writeOut(
+        `${ui.statusLine('success', `All ${installedPairs.length} installed Harness plugin(s) are already up to date (v${CLI_VERSION}).`)}\n`
+      )
+      return 0
+    }
+  } else if (target === 'all') {
+    const installedPairs = pairs.filter((pair) => pair.previousStatus.installed)
+    if (installedPairs.length === 0) {
+      writeOut(
+        `${ui.statusLine('info', 'No installed Harness plugins found. Run `toktaken install all` to install them.')}\n`
+      )
+      return 0
+    }
+    toUpdate = installedPairs
+  } else {
+    toUpdate = pairs
+  }
+
+  const updated = await updateHarnessesToBundledVersion({
+    targets: toUpdate,
+    cliEntryPath,
+    ...(targetDir ? { targetDir } : {}),
+    writeOut,
+    ui,
+    locale: 'en',
+  })
+  writeOut(
+    `${ui.statusLine('success', `Updated ${updated.length} Harness plugin(s) to v${CLI_VERSION}.`)}\n`
+  )
   return 0
 }
 
@@ -1058,6 +1140,7 @@ export function formatHelpText(
     ['config [show|set|path]', 'Inspect or update API URL, device key, disabled, debug & timeout'],
     ['upstream <subcommand>', 'Manage reporting upstreams (list | add | set | enable | disable | remove)'],
     ['install [harness|all]', 'Interactive setup when omitted, or install a specific harness'],
+    ['update [harness|all]', 'Update outdated installed Harness plugins to match CLI version'],
     ['uninstall <harness|all>', 'Uninstall telemetry hook/plugin for a harness'],
     ['status [--json]', 'Check config, all upstreams reachability, spool queue & harnesses'],
     ['sync <harness|all> [opts]', 'Scan & report historical turns (--include-reported, --since 24h, --dry-run)'],

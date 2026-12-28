@@ -186,6 +186,8 @@ export interface HarnessInstallOptions {
   cliEntryPath: string
   targetDir?: string
   force?: boolean
+  /** Optional plugin version to stamp into installed hook/plugin files (defaults to adapter package version). */
+  pluginVersion?: string
 }
 
 export interface HarnessInstallResult {
@@ -203,12 +205,25 @@ export interface HarnessUninstallResult {
   details: string[]
 }
 
+export interface HarnessStatusOptions {
+  targetDir?: string
+  dataDir?: string
+  /** Optional bundled plugin version to compare against the version installed on disk. */
+  expectedPluginVersion?: string
+}
+
 export interface HarnessStatusInfo {
   harness: HarnessId
   displayName: string
   detected: boolean
   installed: boolean
   version?: string
+  /** Version stamped into the installed Harness hook/plugin files (`null` if installed without a version marker). */
+  installedPluginVersion?: string | null
+  /** Plugin version bundled with the current adapter / CLI package. */
+  bundledPluginVersion?: string
+  /** True when installed on disk and the installed plugin version differs from `bundledPluginVersion` (or is missing). */
+  pluginUpdateAvailable?: boolean
   installPath?: string
   dataPath?: string
   details: string[]
@@ -228,7 +243,7 @@ export interface HarnessAdapter {
   /** Fail-open JSON object printed on stdout if hook execution aborts before adapter returns */
   readonly defaultHookStdout?: Record<string, unknown>
   /** Inspect local machine detection and plugin installation state */
-  getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo>
+  getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo>
   /** Install the harness-specific hook/plugin integration on this machine */
   install(options: HarnessInstallOptions): Promise<HarnessInstallResult>
   /** Remove the harness-specific hook/plugin integration from this machine */

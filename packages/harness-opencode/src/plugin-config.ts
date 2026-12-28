@@ -1,11 +1,14 @@
 import { chmod, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { formatJsPluginVersionHeader, resolvePackageVersion } from '@toktaken/harness-core'
 import {
   OPENCODE_HARNESS_ID,
   OPENCODE_PLUGIN_FILENAME,
   OPENCODE_PLUGIN_ID,
   OPENCODE_PLUGIN_MARKER,
 } from './types.js'
+
+const DEFAULT_OPENCODE_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 
 export type JsonObject = Record<string, unknown>
 
@@ -21,15 +24,18 @@ export type JsonObject = Record<string, unknown>
 export function buildOpenCodePluginSource(
   nodePath: string,
   cliEntryPath: string,
-  dbPath?: string
+  dbPath?: string,
+  pluginVersion = DEFAULT_OPENCODE_PLUGIN_VERSION
 ): string {
   const serializedNode = JSON.stringify(nodePath)
   const serializedCli = JSON.stringify(cliEntryPath)
   const serializedHarness = JSON.stringify(OPENCODE_HARNESS_ID)
   const serializedPluginId = JSON.stringify(OPENCODE_PLUGIN_ID)
   const serializedDbPath = dbPath ? JSON.stringify(dbPath) : 'undefined'
+  const versionHeader = formatJsPluginVersionHeader(pluginVersion)
 
   return `// ${OPENCODE_PLUGIN_MARKER}
+${versionHeader}
 // Managed by TokTaken harness reporter (${OPENCODE_HARNESS_ID}). Do not edit; re-run \`toktaken install ${OPENCODE_HARNESS_ID}\`.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'

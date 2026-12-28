@@ -493,4 +493,33 @@ describe('@toktaken/harness-pi', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('detects Pi extension version mismatches', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-pi-ver-'))
+    try {
+      const agentDir = path.join(tmpDir, '.pi', 'agent')
+      const adapter = createPiAdapter({ agentDir, binaryName: null })
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+        pluginVersion: '0.1.9',
+      })
+      const outdated = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(outdated.installed, true)
+      assert.equal(outdated.installedPluginVersion, '0.1.9')
+      assert.equal(outdated.pluginUpdateAvailable, true)
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+        pluginVersion: '0.2.0',
+      })
+      const current = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(current.installedPluginVersion, '0.2.0')
+      assert.equal(current.pluginUpdateAvailable, false)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

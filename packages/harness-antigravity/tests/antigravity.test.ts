@@ -518,4 +518,45 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
     assert.equal(extracted.turns[0]?.turnId, 'conv-dup:t:0')
     assert.equal(extracted.turns[1]?.turnId, 'conv-dup:t:8')
   })
+
+  it('stamps bundled plugin version and flags outdated Antigravity installs', async () => {
+    const tmpHome = await mkdtemp(path.join(os.tmpdir(), 'toktaken-agy-ver-'))
+    try {
+      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome })
+      const pluginsRoot = path.join(tmpHome, 'plugins')
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: '/opt/toktaken/dist/bin.js',
+        targetDir: pluginsRoot,
+        pluginVersion: '0.1.0',
+      })
+
+      const outdatedStatus = await adapter.getStatus({
+        targetDir: pluginsRoot,
+        expectedPluginVersion: '0.2.0',
+      })
+      assert.equal(outdatedStatus.installed, true)
+      assert.equal(outdatedStatus.installedPluginVersion, '0.1.0')
+      assert.equal(outdatedStatus.bundledPluginVersion, '0.2.0')
+      assert.equal(outdatedStatus.pluginUpdateAvailable, true)
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: '/opt/toktaken/dist/bin.js',
+        targetDir: pluginsRoot,
+        pluginVersion: '0.2.0',
+      })
+
+      const freshStatus = await adapter.getStatus({
+        targetDir: pluginsRoot,
+        expectedPluginVersion: '0.2.0',
+      })
+      assert.equal(freshStatus.installed, true)
+      assert.equal(freshStatus.installedPluginVersion, '0.2.0')
+      assert.equal(freshStatus.pluginUpdateAvailable, false)
+    } finally {
+      await rm(tmpHome, { recursive: true, force: true })
+    }
+  })
 })

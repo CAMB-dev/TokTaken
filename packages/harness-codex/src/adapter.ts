@@ -1,12 +1,18 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
+  formatPluginVersionDetail,
+  formatShellPluginVersionHeader,
   normalizeModelIdentifier,
   readIncrementalJsonlLines,
+  resolvePackageVersion,
+  resolvePluginVersion,
   resolveProjectKey,
   toValidIsoTimestamp,
   type CursorStoreLike,
@@ -16,6 +22,7 @@ import {
   type HarnessInstallOptions,
   type HarnessInstallResult,
   type HarnessStatusInfo,
+  type HarnessStatusOptions,
   type HarnessSyncOptions,
   type HarnessSyncOutput,
   type HarnessUninstallResult,
@@ -60,6 +67,7 @@ import {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 const HOOK_TIMEOUT_SECONDS = 15
 /** During offline sync, a rollout file untouched for this long is treated as finalized. */
 const IDLE_FINALIZE_MS = 10 * 60_000
@@ -116,11 +124,15 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     return path.join(this.codexHome, 'sessions')
   }
 
-  async getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo> {
+  async getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo> {
     const codexHome = this.getCodexHome(options?.targetDir)
     const hooksPath = this.getHooksConfigPath(options?.targetDir)
     const runnerPath = this.getRunnerPath(options?.targetDir)
     const dataPath = options?.dataDir ? path.resolve(options.dataDir) : this.getDefaultSessionsDir()
+    const bundledPluginVersion = resolvePluginVersion(
+      options?.expectedPluginVersion,
+      ADAPTER_PLUGIN_VERSION
+    )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
     if (version) details.push(`binary=codex v${version}`)
@@ -143,12 +155,37 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           : 'hooks not installed'
     )
 
+    let versionMeta:
+      | {
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+          pluginUpdateAvailable: boolean
+        }
+      | {
+          bundledPluginVersion: string
+          pluginUpdateAvailable: false
+        }
+
+    if (installed) {
+      const runnerContent = await readFile(runnerPath, 'utf8').catch(() => '')
+      const installedVersion = extractPluginVersionFromContent(runnerContent)
+      const versionEval = evaluatePluginVersionStatus(installedVersion, bundledPluginVersion)
+      details.push(formatPluginVersionDetail(versionEval))
+      versionMeta = versionEval
+    } else {
+      versionMeta = {
+        bundledPluginVersion,
+        pluginUpdateAvailable: false,
+      }
+    }
+
     return {
       harness: this.id,
       displayName: this.displayName,
       detected: Boolean(version) || existsSync(codexHome),
       installed,
       ...(version ? { version } : {}),
+      ...versionMeta,
       installPath: hooksPath,
       dataPath,
       details,
@@ -158,15 +195,20 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   async install(options: HarnessInstallOptions): Promise<HarnessInstallResult> {
     const hooksPath = this.getHooksConfigPath(options.targetDir)
     const runnerPath = this.getRunnerPath(options.targetDir)
+    const pluginVersion = resolvePluginVersion(options.pluginVersion, ADAPTER_PLUGIN_VERSION)
 
     // Read existing hooks.json first so invalid JSON aborts before writing anything.
     const { config } = await readHooksConfigFile(hooksPath)
 
     await mkdir(path.dirname(runnerPath), { recursive: true, mode: 0o755 })
-    await writeFile(runnerPath, buildCodexRunnerScript(options.nodePath, options.cliEntryPath, this.id), {
-      encoding: 'utf8',
-      mode: 0o755,
-    })
+    await writeFile(
+      runnerPath,
+      buildCodexRunnerScript(options.nodePath, options.cliEntryPath, this.id, pluginVersion),
+      {
+        encoding: 'utf8',
+        mode: 0o755,
+      }
+    )
     await chmod(runnerPath, 0o755)
 
     const merged = mergeTokTakenCodexHooks(
@@ -823,12 +865,15 @@ function codexUsageFingerprint(usage: CodexTokenUsage): string {
 export function buildCodexRunnerScript(
   nodePath: string,
   cliEntryPath: string,
-  harnessId: string
+  harnessId: string,
+  pluginVersion = ADAPTER_PLUGIN_VERSION
 ): string {
   const quotedNode = shellQuote(nodePath)
   const quotedCli = shellQuote(cliEntryPath)
   const quotedHarness = shellQuote(harnessId)
+  const versionHeader = formatShellPluginVersionHeader(pluginVersion)
   return `#!/usr/bin/env sh
+${versionHeader}
 # Managed by TokTaken harness reporter (${harnessId}). Do not edit; re-run \`toktaken install ${harnessId}\`.
 EVENT="\${1:-Stop}"
 PAYLOAD="$(cat 2>/dev/null || true)"

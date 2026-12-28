@@ -623,4 +623,36 @@ describe('ClaudeCodeHarnessAdapter', () => {
       assert.equal(hits.length, 1)
     })
   })
+
+  it('detects outdated and legacy unstamped Claude Code hook runners', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cc-ver-'))
+    try {
+      const claudeDir = path.join(dir, '.claude')
+      const adapter = createClaudeCodeAdapter({ claudeConfigDir: claudeDir, binaryName: null })
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(dir, 'bin.js'),
+        pluginVersion: '0.2.0',
+      })
+      const upToDate = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(upToDate.installed, true)
+      assert.equal(upToDate.installedPluginVersion, '0.2.0')
+      assert.equal(upToDate.pluginUpdateAvailable, false)
+
+      const newerExpected = await adapter.getStatus({ expectedPluginVersion: '0.3.0' })
+      assert.equal(newerExpected.installedPluginVersion, '0.2.0')
+      assert.equal(newerExpected.bundledPluginVersion, '0.3.0')
+      assert.equal(newerExpected.pluginUpdateAvailable, true)
+
+      // Legacy runner without version header is flagged as outdated with null version.
+      await writeFile(adapter.getRunnerPath(), '#!/usr/bin/env sh\nprintf "{}\\n"\n', 'utf8')
+      const legacy = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(legacy.installed, true)
+      assert.equal(legacy.installedPluginVersion, null)
+      assert.equal(legacy.pluginUpdateAvailable, true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

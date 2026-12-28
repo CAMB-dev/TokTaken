@@ -22,7 +22,13 @@ import {
   renderUpstreamList,
   stopRelayService,
 } from './commands.js'
-import { PromptCancelledError, type PromptAdapter } from './prompts.js'
+import {
+  collectHarnessStatuses,
+  getOutdatedHarnessStatuses,
+  renderOutdatedPluginsCallout,
+  updateHarnessesToBundledVersion,
+} from './plugin-updates.js'
+import { PromptCancelledError, type PromptAdapter, type SelectOption } from './prompts.js'
 import {
   runHarnessConfigurationStep,
   runPrimaryAuthorizationWizard,
@@ -51,6 +57,7 @@ export interface InteractiveHubOptions {
 }
 
 type RootMenuAction =
+  | 'update-plugins'
   | 'harnesses'
   | 'sync'
   | 'websocket'
@@ -96,6 +103,7 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
       const { config, pendingSpool, statuses, relayPing } = snapshot
 
       const installedStatuses = statuses.filter((s) => s.installed)
+      const outdatedStatuses = getOutdatedHarnessStatuses(statuses)
       const enabledUpstreams = config.upstreams.filter((u) => u.enabled)
       const hasAnyDeviceKey =
         Boolean(config.deviceKey) || config.upstreams.some((u) => Boolean(u.deviceKey))
@@ -116,7 +124,11 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
         installedStatuses.length > 0
           ? ` ${ui.dim(`(${installedStatuses.map((s) => s.harness).join(', ')})`)}`
           : ''
-      const pluginText = `已启用${installedStatuses.length}个 / 共${statuses.length}个 Harness${installedPreview}`
+      const outdatedSummary =
+        outdatedStatuses.length > 0
+          ? ` · ${ui.yellow(`⚠ ${outdatedStatuses.length}个需更新`)}`
+          : ''
+      const pluginText = `已启用${installedStatuses.length}个 / 共${statuses.length}个 Harness${installedPreview}${outdatedSummary}`
 
       const spoolText =
         pendingSpool > 0 ? ui.yellow(`${pendingSpool}条积压数据`) : '无积压数据'
@@ -150,6 +162,14 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
         )}\n`
       )
 
+      if (outdatedStatuses.length > 0) {
+        writeOut(
+          `${ui.railLine()}\n${renderOutdatedPluginsCallout(outdatedStatuses, ui, {
+            actionHint: '直接按 Enter 选择下方「更新过期插件」即可一键升级全部插件。',
+          })}`
+        )
+      }
+
       if (rootNotice) {
         writeOut(`${ui.railLine()}\n${ui.statusLine(rootNotice.tone, rootNotice.text)}\n`)
         rootNotice = null
@@ -158,54 +178,67 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
 
       const defaultAction: RootMenuAction = !hasAnyDeviceKey
         ? 'config'
-        : installedStatuses.length === 0
-          ? 'harnesses'
-          : 'websocket'
+        : outdatedStatuses.length > 0
+          ? 'update-plugins'
+          : installedStatuses.length === 0
+            ? 'harnesses'
+            : 'websocket'
+
+      const menuOptions: SelectOption<RootMenuAction>[] = [
+        ...(outdatedStatuses.length > 0
+          ? [
+              {
+                value: 'update-plugins' as const,
+                label: `更新过期插件 (${outdatedStatuses.length}个)`,
+                hint: `一键升级至当前 CLI 版本 v${CLI_VERSION}`,
+              },
+            ]
+          : []),
+        {
+          value: 'harnesses',
+          label: '管理 Harness 插件',
+          hint: '开启、关闭或更新各 Harness 的自动上报',
+        },
+        {
+          value: 'sync',
+          label: '上报历史数据',
+          hint: '将本机过往会话记录补传或重新上报',
+        },
+        {
+          value: 'websocket',
+          label: 'WebSocket 详情',
+          hint: '查看实时连接状态、补发积压数据或停止连接',
+        },
+        {
+          value: 'upstreams',
+          label: '管理上报地址',
+          hint: '新增、暂停或删除数据上报服务器',
+          dividerBefore: true,
+        },
+        {
+          value: 'config',
+          label: '设备绑定与设置',
+          hint: '更换设备密钥、暂停上报或开启调试日志',
+        },
+        {
+          value: 'doctor',
+          label: '环境自检与日志',
+          hint: '排查上报异常、查看最近日志与支持的 Harness',
+        },
+        {
+          value: 'exit',
+          label: '退出',
+          dividerBefore: true,
+        },
+      ]
 
       let action: RootMenuAction
       try {
         action = await prompts.select<RootMenuAction>({
           message: '请选择操作',
-          hint: '↑/↓ 选择 · 1-7 直达 · Enter 确认 · Esc 退出',
+          hint: `↑/↓ 选择 · 1-${menuOptions.length} 直达 · Enter 确认 · Esc 退出`,
           defaultValue: defaultAction,
-          options: [
-            {
-              value: 'harnesses',
-              label: '管理 Harness 插件',
-              hint: '开启或关闭各 Harness 的自动上报',
-            },
-            {
-              value: 'sync',
-              label: '上报历史数据',
-              hint: '将本机过往会话记录补传或重新上报',
-            },
-            {
-              value: 'websocket',
-              label: 'WebSocket 详情',
-              hint: '查看实时连接状态、补发积压数据或停止连接',
-            },
-            {
-              value: 'upstreams',
-              label: '管理上报地址',
-              hint: '新增、暂停或删除数据上报服务器',
-              dividerBefore: true,
-            },
-            {
-              value: 'config',
-              label: '设备绑定与设置',
-              hint: '更换设备密钥、暂停上报或开启调试日志',
-            },
-            {
-              value: 'doctor',
-              label: '环境自检与日志',
-              hint: '排查上报异常、查看最近日志与支持的 Harness',
-            },
-            {
-              value: 'exit',
-              label: '退出',
-              dividerBefore: true,
-            },
-          ],
+          options: menuOptions,
         })
       } catch (error) {
         if (error instanceof PromptCancelledError) {
@@ -232,6 +265,34 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
 
       try {
         switch (action) {
+          case 'update-plugins': {
+            renderSubPageHeader(viewport, ui, writeOut, '更新 Harness 插件')
+            const targets = outdatedStatuses.flatMap((status) => {
+              const adapter = registry.get(status.harness)
+              return adapter ? [{ adapter, previousStatus: status }] : []
+            })
+            if (targets.length === 0) {
+              writeOut(`${ui.statusLine('success', `所有已安装的 Harness 插件均已是最新版本 (v${CLI_VERSION})。`, 2)}\n`)
+            } else {
+              const updated = await updateHarnessesToBundledVersion({
+                targets,
+                cliEntryPath,
+                writeOut,
+                ui,
+                locale: 'zh',
+              })
+              writeOut(`${ui.railLine()}\n`)
+              writeOut(
+                `${ui.statusLine('success', `更新完成：已将 ${updated.length} 个 Harness 插件升级至 v${CLI_VERSION}。`)}\n`
+              )
+              rootNotice = {
+                tone: 'success',
+                text: `已将 ${updated.length} 个 Harness 插件更新至 v${CLI_VERSION}。`,
+              }
+            }
+            await viewport.waitForContinue(ui)
+            break
+          }
           case 'harnesses':
             viewport.clear()
             if (viewport.enabled) {
@@ -352,7 +413,7 @@ async function collectOverviewSnapshot(options: {
 
   const [pendingSpool, statuses, relayPing] = await Promise.all([
     spool.count(),
-    Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+    collectHarnessStatuses(registry),
     relayClient.ping(),
   ])
 

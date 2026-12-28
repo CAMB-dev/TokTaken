@@ -1060,4 +1060,33 @@ describe('@toktaken/harness-codex', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('stamps and verifies Codex hook runner plugin version', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-codex-ver-'))
+    try {
+      const codexHome = path.join(tmpDir, '.codex')
+      const adapter = createCodexAdapter({ codexHome, binaryName: null })
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+        pluginVersion: '0.1.5',
+      })
+      const outdated = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(outdated.installed, true)
+      assert.equal(outdated.installedPluginVersion, '0.1.5')
+      assert.equal(outdated.pluginUpdateAvailable, true)
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+        pluginVersion: '0.2.0',
+      })
+      const current = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(current.installedPluginVersion, '0.2.0')
+      assert.equal(current.pluginUpdateAvailable, false)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

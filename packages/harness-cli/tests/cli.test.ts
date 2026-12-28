@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { DiskSpoolStore, RelayServer, resolveReporterPaths } from '@toktaken/harness-core'
 import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
-import { createDefaultHarnessRegistry, runCli } from '../src/index.js'
+import { CLI_VERSION, createDefaultHarnessRegistry, runCli } from '../src/index.js'
 
 describe('toktaken CLI', () => {
   it('supports config set/show, install/uninstall, and fail-open hook spooling', async () => {
@@ -913,6 +913,165 @@ describe('toktaken CLI', () => {
       assert.match(syncAllOut, /\[claude-code\] Scanned 1 session/)
       assert.match(syncAllOut, /Flush result: sent=2/)
       assert.deepEqual(receivedHarnesses.sort(), ['antigravity-cli', 'claude-code'])
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('warns prominently in status/doctor when installed Harness plugins mismatch CLI version and updates via `toktaken update`', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-update-test-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+      const fakeCli = path.join(tmpDir, 'fake-bin.js')
+
+      // Install antigravity-cli at older version (0.1.0), claude-code as legacy unstamped script, and codex at current CLI_VERSION.
+      await registry.require('antigravity-cli').install({
+        nodePath: process.execPath,
+        cliEntryPath: fakeCli,
+        pluginVersion: '0.1.0',
+      })
+      await registry.require('claude-code').install({
+        nodePath: process.execPath,
+        cliEntryPath: fakeCli,
+        pluginVersion: CLI_VERSION,
+      })
+      // Strip version marker from claude-code runner to simulate legacy pre-versioning install.
+      await writeFile(
+        path.join(tmpDir, '.claude', 'hooks', 'toktaken-claude-code-hook.sh'),
+        '#!/usr/bin/env sh\n# Legacy TokTaken runner without version header\nprintf "{}\\n"\n',
+        'utf8'
+      )
+      await registry.require('codex').install({
+        nodePath: process.execPath,
+        cliEntryPath: fakeCli,
+        pluginVersion: CLI_VERSION,
+      })
+
+      const healthFetch: typeof fetch = async () =>
+        new Response(JSON.stringify({ status: 'ok', service: 'toktaken-api' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+
+      // 1. Human `toktaken status` surfaces prominent warning + outdated badges
+      let statusOut = ''
+      const statusCode = await runCli({
+        argv: ['status'],
+        registry,
+        paths,
+        env,
+        fetchImpl: healthFetch,
+        stdout: (chunk) => {
+          statusOut += chunk
+        },
+      })
+      assert.equal(statusCode, 0)
+      assert.match(statusOut, /update available: v0\.1\.0 -> v/)
+      assert.match(statusOut, /update available: unknown -> v/)
+      assert.match(statusOut, new RegExp(`\\[installed v${CLI_VERSION.replaceAll('.', '\\.')}\\]`))
+      assert.match(statusOut, /检测到 2 个已安装的 Harness 插件与当前 CLI/)
+      assert.match(statusOut, /toktaken update/)
+
+      // 2. Machine `toktaken status --json` exposes cliVersion & outdatedHarnesses
+      let statusJsonOut = ''
+      await runCli({
+        argv: ['status', '--json'],
+        registry,
+        paths,
+        env,
+        fetchImpl: healthFetch,
+        stdout: (chunk) => {
+          statusJsonOut += chunk
+        },
+      })
+      const statusJson = JSON.parse(statusJsonOut) as {
+        cliVersion: string
+        outdatedHarnesses: Array<{
+          harness: string
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+        }>
+      }
+      assert.equal(statusJson.cliVersion, CLI_VERSION)
+      assert.equal(statusJson.outdatedHarnesses.length, 2)
+      assert.deepEqual(
+        statusJson.outdatedHarnesses.map((item) => [item.harness, item.installedPluginVersion]),
+        [
+          ['antigravity-cli', '0.1.0'],
+          ['claude-code', null],
+        ]
+      )
+
+      // 3. `toktaken doctor` flags outdated plugins with [OUTDATED] and warning banner
+      let doctorOut = ''
+      const doctorCode = await runCli({
+        argv: ['doctor'],
+        registry,
+        paths,
+        env,
+        fetchImpl: healthFetch,
+        stdout: (chunk) => {
+          doctorOut += chunk
+        },
+      })
+      assert.equal(doctorCode, 0)
+      assert.match(doctorOut, /\[OUTDATED\] antigravity-cli/)
+      assert.match(doctorOut, /\[OUTDATED\] claude-code/)
+      assert.match(doctorOut, /\[OK\] codex/)
+      assert.match(doctorOut, /plugin version mismatch/)
+      assert.match(doctorOut, /检测到 2 个已安装的 Harness 插件与当前 CLI/)
+
+      // 4. `toktaken update` updates ONLY the 2 outdated installed harnesses
+      let updateOut = ''
+      const updateCode = await runCli({
+        argv: ['update'],
+        registry,
+        paths,
+        env,
+        cliEntryPath: fakeCli,
+        stdout: (chunk) => {
+          updateOut += chunk
+        },
+      })
+      assert.equal(updateCode, 0)
+      assert.match(updateOut, /\[antigravity-cli\] Updated \(v0\.1\.0 -> v/)
+      assert.match(updateOut, /\[claude-code\] Updated \(unknown -> v/)
+      assert.doesNotMatch(updateOut, /\[codex\]/)
+      assert.match(updateOut, /Updated 2 Harness plugin\(s\)/)
+
+      // 5. Re-checking status --json and running `toktaken update` again shows everything up to date
+      let afterJsonOut = ''
+      await runCli({
+        argv: ['status', '--json'],
+        registry,
+        paths,
+        env,
+        fetchImpl: healthFetch,
+        stdout: (chunk) => {
+          afterJsonOut += chunk
+        },
+      })
+      const afterJson = JSON.parse(afterJsonOut) as { outdatedHarnesses: unknown[] }
+      assert.equal(afterJson.outdatedHarnesses.length, 0)
+
+      let secondUpdateOut = ''
+      const secondUpdateCode = await runCli({
+        argv: ['update'],
+        registry,
+        paths,
+        env,
+        cliEntryPath: fakeCli,
+        stdout: (chunk) => {
+          secondUpdateOut += chunk
+        },
+      })
+      assert.equal(secondUpdateCode, 0)
+      assert.match(secondUpdateOut, /All 3 installed Harness plugin\(s\) are already up to date/)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

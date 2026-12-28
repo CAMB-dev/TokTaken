@@ -4,19 +4,25 @@ import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type {
-  CursorStoreLike,
-  HarnessAdapter,
-  HarnessHookContext,
-  HarnessHookOutput,
-  HarnessInstallOptions,
-  HarnessInstallResult,
-  HarnessStatusInfo,
-  HarnessSyncOptions,
-  HarnessSyncOutput,
-  HarnessUninstallResult,
-  ReporterLogger,
-  SessionCursor,
+import {
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
+  formatPluginVersionDetail,
+  resolvePackageVersion,
+  resolvePluginVersion,
+  type CursorStoreLike,
+  type HarnessAdapter,
+  type HarnessHookContext,
+  type HarnessHookOutput,
+  type HarnessInstallOptions,
+  type HarnessInstallResult,
+  type HarnessStatusInfo,
+  type HarnessStatusOptions,
+  type HarnessSyncOptions,
+  type HarnessSyncOutput,
+  type HarnessUninstallResult,
+  type ReporterLogger,
+  type SessionCursor,
 } from '@toktaken/harness-core'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import { readOpenCodeSessions } from './db-reader.js'
@@ -38,6 +44,7 @@ import {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 /** During offline sync, a session untouched for this long is treated as finalized. */
 const IDLE_FINALIZE_MS = 10 * 60_000
 
@@ -99,10 +106,14 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     return base.endsWith('.db') ? base : path.join(base, 'opencode.db')
   }
 
-  async getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo> {
+  async getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo> {
     const configPath = this.getConfigPath(options?.targetDir)
     const pluginPath = this.getPluginPath(options?.targetDir)
     const dbPath = this.getDefaultDbPath(options?.dataDir)
+    const bundledPluginVersion = resolvePluginVersion(
+      options?.expectedPluginVersion,
+      ADAPTER_PLUGIN_VERSION
+    )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
     if (version) details.push(`binary=opencode v${version}`)
@@ -115,8 +126,8 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     } catch (error) {
       details.push(`opencode.json unreadable: ${error instanceof Error ? error.message : String(error)}`)
     }
-    const pluginExists = await isManagedPluginInstalled(pluginPath)
-    const installed = registered && pluginExists
+    const pluginState = await readManagedPluginState(pluginPath)
+    const installed = registered && pluginState.installed
     details.push(
       installed
         ? `plugin installed & registered (${pluginPath})`
@@ -125,12 +136,38 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
           : 'plugin not installed'
     )
 
+    let versionMeta:
+      | {
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+          pluginUpdateAvailable: boolean
+        }
+      | {
+          bundledPluginVersion: string
+          pluginUpdateAvailable: false
+        }
+
+    if (installed) {
+      const versionEval = evaluatePluginVersionStatus(
+        pluginState.pluginVersion,
+        bundledPluginVersion
+      )
+      details.push(formatPluginVersionDetail(versionEval))
+      versionMeta = versionEval
+    } else {
+      versionMeta = {
+        bundledPluginVersion,
+        pluginUpdateAvailable: false,
+      }
+    }
+
     return {
       harness: this.id,
       displayName: this.displayName,
       detected: Boolean(version) || existsSync(this.configDir) || existsSync(dbPath),
       installed,
       ...(version ? { version } : {}),
+      ...versionMeta,
       installPath: configPath,
       dataPath: dbPath,
       details,
@@ -141,6 +178,7 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     const configPath = this.getConfigPath(options.targetDir)
     const pluginPath = this.getPluginPath(options.targetDir)
     const dbPath = this.getDefaultDbPath()
+    const pluginVersion = resolvePluginVersion(options.pluginVersion, ADAPTER_PLUGIN_VERSION)
 
     // Read opencode.json first so corrupt JSON aborts cleanly before writing anything.
     const { config } = await readOpenCodeConfigFile(configPath)
@@ -149,7 +187,8 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     const source = buildOpenCodePluginSource(
       options.nodePath,
       options.cliEntryPath,
-      existsSync(dbPath) ? dbPath : undefined
+      existsSync(dbPath) ? dbPath : undefined,
+      pluginVersion
     )
     await writeFile(pluginPath, source, { encoding: 'utf8', mode: 0o644 })
     await chmod(pluginPath, 0o644)
@@ -346,12 +385,20 @@ export function createOpenCodeAdapter(options: OpenCodeAdapterOptions = {}): Ope
   return new OpenCodeHarnessAdapter(options)
 }
 
-async function isManagedPluginInstalled(pluginPath: string): Promise<boolean> {
+async function readManagedPluginState(
+  pluginPath: string
+): Promise<{ installed: boolean; pluginVersion: string | null }> {
   try {
     const content = await readFile(pluginPath, 'utf8')
-    return content.includes(OPENCODE_PLUGIN_MARKER)
+    if (!content.includes(OPENCODE_PLUGIN_MARKER)) {
+      return { installed: false, pluginVersion: null }
+    }
+    return {
+      installed: true,
+      pluginVersion: extractPluginVersionFromContent(content),
+    }
   } catch {
-    return false
+    return { installed: false, pluginVersion: null }
   }
 }
 

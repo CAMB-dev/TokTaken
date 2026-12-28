@@ -15,6 +15,12 @@ import {
   type ResolvedReporterConfig,
 } from '@toktaken/harness-core'
 import { formatFlushSummary } from './sync-runner.js'
+import {
+  collectHarnessStatuses,
+  formatPluginVersionTransition,
+  getOutdatedHarnessStatuses,
+  renderOutdatedPluginsCallout,
+} from './plugin-updates.js'
 import { CLI_VERSION, type CliUi, type KeyValueRow } from './ui.js'
 
 export function formatRelayStatusBadge(ping: RelayPingResponse | null): string {
@@ -188,18 +194,20 @@ export async function renderStatusReport(options: {
       ),
       spool.count(),
       spool.countPendingByUpstream(upstreamNames),
-      Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+      collectHarnessStatuses(registry),
       relayClient.ping(),
     ])
 
   const primaryEntry =
     upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
   const health = primaryEntry?.health ?? { ok: false, error: 'No upstream configured' }
+  const outdatedHarnesses = getOutdatedHarnessStatuses(harnesses)
 
   if (asJson) {
     writeOut(
       `${JSON.stringify(
         {
+          cliVersion: CLI_VERSION,
           config: {
             apiUrl: config.apiUrl,
             deviceKey: maskDeviceKey(config.deviceKey),
@@ -238,6 +246,11 @@ export async function renderStatusReport(options: {
             byUpstream: pendingByUpstream,
           },
           harnesses,
+          outdatedHarnesses: outdatedHarnesses.map((item) => ({
+            harness: item.harness,
+            installedPluginVersion: item.installedPluginVersion ?? null,
+            bundledPluginVersion: item.bundledPluginVersion ?? CLI_VERSION,
+          })),
         },
         null,
         2
@@ -306,15 +319,30 @@ export async function renderStatusReport(options: {
 
   writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
   for (const item of harnesses) {
-    const badge = item.installed
-      ? ui.badge('installed', 'success')
-      : item.detected
-        ? ui.badge('detected', 'info')
-        : ui.badge('not found', 'muted')
-    const dot = item.installed ? ui.green('●') : item.detected ? ui.cyan('•') : ui.dim('○')
+    const isOutdated = item.installed && Boolean(item.pluginUpdateAvailable)
+    const badge = isOutdated
+      ? ui.badge(`update available: ${formatPluginVersionTransition(item, 'en')}`, 'warn')
+      : item.installed
+        ? ui.badge(
+            item.installedPluginVersion ? `installed v${item.installedPluginVersion}` : 'installed',
+            'success'
+          )
+        : item.detected
+          ? ui.badge('detected', 'info')
+          : ui.badge('not found', 'muted')
+    const dot = isOutdated
+      ? ui.yellow('!')
+      : item.installed
+        ? ui.green('●')
+        : item.detected
+          ? ui.cyan('•')
+          : ui.dim('○')
     writeOut(
       `${ui.railLine(`${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' · '))}`, 21)}\n`
     )
+  }
+  if (outdatedHarnesses.length > 0) {
+    writeOut(`${ui.railLine()}\n${renderOutdatedPluginsCallout(outdatedHarnesses, ui)}`)
   }
   if (!embedded) {
     writeOut(`${ui.footer()}\n`)
@@ -357,7 +385,7 @@ export async function renderDoctorReport(options: {
       spool.count(),
       spool.countPendingByUpstream(upstreamNames),
       countJsonFiles(paths.deadLetterDir),
-      Promise.all(registry.list().map((adapter) => adapter.getStatus())),
+      collectHarnessStatuses(registry),
       relayClient.ping(),
     ])
 
@@ -435,20 +463,32 @@ export async function renderDoctorReport(options: {
     }
   }
 
+  const outdatedStatuses = getOutdatedHarnessStatuses(statuses)
   writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
   for (const [idx, status] of statuses.entries()) {
     if (idx > 0) {
       writeOut(`${ui.railLine()}\n`)
     }
-    const badge = status.installed
-      ? ui.badge('OK', 'success')
-      : status.detected
-        ? ui.badge('UNINSTALLED', 'warn')
-        : ui.badge('ABSENT', 'muted')
+    const isOutdated = status.installed && Boolean(status.pluginUpdateAvailable)
+    const badge = isOutdated
+      ? ui.badge('OUTDATED', 'warn')
+      : status.installed
+        ? ui.badge('OK', 'success')
+        : status.detected
+          ? ui.badge('UNINSTALLED', 'warn')
+          : ui.badge('ABSENT', 'muted')
     writeOut(`${ui.railLine(`${badge} ${ui.bold(status.harness)} ${ui.dim(`(${status.displayName})`)}`)}\n`)
+    if (isOutdated) {
+      writeOut(
+        `${ui.railLine(`    ${ui.yellow('⚠')} ${ui.yellow(`plugin version mismatch (${formatPluginVersionTransition(status, 'en')}) — run \`toktaken update\``)}`, 6)}\n`
+      )
+    }
     for (const detail of status.details) {
       writeOut(`${ui.railLine(`    ${ui.dim('·')} ${ui.dim(detail)}`)}\n`)
     }
+  }
+  if (outdatedStatuses.length > 0) {
+    writeOut(`${ui.railLine()}\n${renderOutdatedPluginsCallout(outdatedStatuses, ui)}`)
   }
 
   if (existsSync(paths.logFile)) {

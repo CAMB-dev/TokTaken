@@ -441,4 +441,28 @@ describe('@toktaken/harness-opencode', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('detects OpenCode plugin version mismatches and legacy unstamped plugins', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-opencode-ver-'))
+    try {
+      const configDir = path.join(tmpDir, 'config')
+      const adapter = createOpenCodeAdapter({ configDir, dataDir: path.join(tmpDir, 'data'), binaryName: null })
+
+      await adapter.install({
+        nodePath: process.execPath,
+        cliEntryPath: path.join(tmpDir, 'bin.js'),
+        pluginVersion: '0.2.0',
+      })
+      const current = await adapter.getStatus({ expectedPluginVersion: '0.2.0' })
+      assert.equal(current.installed, true)
+      assert.equal(current.installedPluginVersion, '0.2.0')
+      assert.equal(current.pluginUpdateAvailable, false)
+
+      const outdated = await adapter.getStatus({ expectedPluginVersion: '0.2.5' })
+      assert.equal(outdated.installedPluginVersion, '0.2.0')
+      assert.equal(outdated.pluginUpdateAvailable, true)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

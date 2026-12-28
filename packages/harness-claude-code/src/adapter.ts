@@ -5,8 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
+  formatPluginVersionDetail,
+  formatShellPluginVersionHeader,
   normalizeModelIdentifier,
   readIncrementalJsonlLines,
+  resolvePackageVersion,
+  resolvePluginVersion,
   resolveProjectKey,
   toValidIsoTimestamp,
   type CursorStoreLike,
@@ -16,6 +22,7 @@ import {
   type HarnessInstallOptions,
   type HarnessInstallResult,
   type HarnessStatusInfo,
+  type HarnessStatusOptions,
   type HarnessSyncOptions,
   type HarnessSyncOutput,
   type HarnessUninstallResult,
@@ -51,6 +58,7 @@ import {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 const HOOK_TIMEOUT_SECONDS = 15
 /** During offline sync, a transcript untouched for this long is treated as finished. */
 const IDLE_FINALIZE_MS = 10 * 60_000
@@ -126,11 +134,15 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     return path.join(this.claudeDir, 'projects')
   }
 
-  async getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo> {
+  async getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo> {
     const claudeDir = this.getClaudeDir(options?.targetDir)
     const settingsPath = this.getSettingsPath(options?.targetDir)
     const runnerPath = this.getRunnerPath(options?.targetDir)
     const dataPath = options?.dataDir ? path.resolve(options.dataDir) : this.getDefaultProjectsDir()
+    const bundledPluginVersion = resolvePluginVersion(
+      options?.expectedPluginVersion,
+      ADAPTER_PLUGIN_VERSION
+    )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
     if (version) details.push(`binary=claude v${version}`)
@@ -154,12 +166,37 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
           : 'hooks not installed'
     )
 
+    let versionMeta:
+      | {
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+          pluginUpdateAvailable: boolean
+        }
+      | {
+          bundledPluginVersion: string
+          pluginUpdateAvailable: false
+        }
+
+    if (installed) {
+      const runnerContent = await readFile(runnerPath, 'utf8').catch(() => '')
+      const installedVersion = extractPluginVersionFromContent(runnerContent)
+      const versionEval = evaluatePluginVersionStatus(installedVersion, bundledPluginVersion)
+      details.push(formatPluginVersionDetail(versionEval))
+      versionMeta = versionEval
+    } else {
+      versionMeta = {
+        bundledPluginVersion,
+        pluginUpdateAvailable: false,
+      }
+    }
+
     return {
       harness: this.id,
       displayName: this.displayName,
       detected: Boolean(version) || existsSync(claudeDir),
       installed,
       ...(version ? { version } : {}),
+      ...versionMeta,
       installPath: settingsPath,
       dataPath,
       details,
@@ -169,15 +206,20 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
   async install(options: HarnessInstallOptions): Promise<HarnessInstallResult> {
     const settingsPath = this.getSettingsPath(options.targetDir)
     const runnerPath = this.getRunnerPath(options.targetDir)
+    const pluginVersion = resolvePluginVersion(options.pluginVersion, ADAPTER_PLUGIN_VERSION)
 
     // Read first so an unparseable settings.json aborts before anything is written.
     const { settings } = await readSettingsFile(settingsPath)
 
     await mkdir(path.dirname(runnerPath), { recursive: true, mode: 0o755 })
-    await writeFile(runnerPath, buildRunnerScript(options.nodePath, options.cliEntryPath, this.id), {
-      encoding: 'utf8',
-      mode: 0o755,
-    })
+    await writeFile(
+      runnerPath,
+      buildRunnerScript(options.nodePath, options.cliEntryPath, this.id, pluginVersion),
+      {
+        encoding: 'utf8',
+        mode: 0o755,
+      }
+    )
     await chmod(runnerPath, 0o755)
 
     const merged = mergeTokTakenHooks(
@@ -707,11 +749,18 @@ async function isUnchangedSince(filePath: string, cursor: SessionCursor | null):
  * Stdin is always drained up front so Claude Code never sees EPIPE when the CLI is missing
  * or exits before consuming the hook payload.
  */
-export function buildRunnerScript(nodePath: string, cliEntryPath: string, harnessId: string): string {
+export function buildRunnerScript(
+  nodePath: string,
+  cliEntryPath: string,
+  harnessId: string,
+  pluginVersion = ADAPTER_PLUGIN_VERSION
+): string {
   const quotedNode = shellQuote(nodePath)
   const quotedCli = shellQuote(cliEntryPath)
   const quotedHarness = shellQuote(harnessId)
+  const versionHeader = formatShellPluginVersionHeader(pluginVersion)
   return `#!/usr/bin/env sh
+${versionHeader}
 # Managed by TokTaken harness reporter (${harnessId}). Do not edit; re-run \`toktaken install ${harnessId}\`.
 EVENT="\${1:-Stop}"
 PAYLOAD="$(cat 2>/dev/null || true)"

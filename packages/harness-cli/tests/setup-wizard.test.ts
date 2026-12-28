@@ -13,6 +13,7 @@ import {
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
   buildSurfacePaletteFromBgRgb,
+  CLI_VERSION,
   createCliUi,
   createDefaultHarnessRegistry,
   displayWidth,
@@ -1097,5 +1098,71 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
     assert.ok(elapsed < 300, `Expected DA1 fence to resolve early, took ${elapsed}ms`)
     assert.equal(getActiveSurfacePalette().mode, 'light')
     assert.equal(input2.read(), null)
+  })
+
+  it('prominently alerts outdated installed Harness plugins in Interactive Hub and updates them in one action', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-hub-outdated-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+        TOKTAKEN_NO_ALT_SCREEN: '1',
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+      const fakeCli = path.join(tmpDir, 'fake-bin.js')
+
+      await updateStoredConfig(
+        {
+          apiUrl: 'https://api.example.com',
+          deviceKey: 'tt_dev_hub_outdated_test_key_1234',
+        },
+        paths
+      )
+      await registry.require('antigravity-cli').install({
+        nodePath: process.execPath,
+        cliEntryPath: fakeCli,
+        pluginVersion: '0.1.0',
+      })
+
+      const { adapter: prompts, seenSelectOptions } = createScriptedPrompts({
+        selects: ['update-plugins', 'exit'],
+      })
+
+      let stdout = ''
+      const exitCode = await runCli({
+        argv: [],
+        registry,
+        paths,
+        env,
+        cliEntryPath: fakeCli,
+        prompts,
+        stdout: (chunk) => {
+          stdout += chunk
+        },
+      })
+
+      assert.equal(exitCode, 0)
+      assert.match(stdout, /⚠ 1个需更新/)
+      assert.match(stdout, /检测到 1 个已安装的 Harness 插件与当前 CLI/)
+      assert.match(stdout, /\[antigravity-cli\] 已更新插件 \(v0\.1\.0 → v/)
+      assert.match(stdout, /已将 1 个 Harness 插件升级至 v/)
+
+      // First root menu defaulted directly to `update-plugins`, second loop no longer shows it
+      assert.equal(seenSelectOptions[0]?.defaultValue, 'update-plugins')
+      assert.equal(seenSelectOptions[0]?.options[0]?.value, 'update-plugins')
+      assert.equal(
+        seenSelectOptions[1]?.options.some((opt) => opt.value === 'update-plugins'),
+        false
+      )
+
+      const updatedStatus = await registry
+        .require('antigravity-cli')
+        .getStatus({ expectedPluginVersion: CLI_VERSION })
+      assert.equal(updatedStatus.installedPluginVersion, CLI_VERSION)
+      assert.equal(updatedStatus.pluginUpdateAvailable, false)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

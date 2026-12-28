@@ -1,4 +1,7 @@
+import { formatJsPluginVersionHeader, resolvePackageVersion } from '@toktaken/harness-core'
 import { PI_EXTENSION_MARKER, PI_HARNESS_ID } from './types.js'
+
+const DEFAULT_PI_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 
 /**
  * Generates a zero-dependency, fail-open Pi auto-discovered extension (`.js`).
@@ -7,12 +10,18 @@ import { PI_EXTENSION_MARKER, PI_HARNESS_ID } from './types.js'
  *   singleton local `relay.sock` (1.5s in-memory coalescing, zero subprocess spawns per message!).
  * - Spawns `toktaken hook pi <agent_end|session_shutdown>` at turn/session end for durable turn accounting.
  */
-export function buildPiExtensionSource(nodePath: string, cliEntryPath: string): string {
+export function buildPiExtensionSource(
+  nodePath: string,
+  cliEntryPath: string,
+  pluginVersion = DEFAULT_PI_PLUGIN_VERSION
+): string {
   const serializedNode = JSON.stringify(nodePath)
   const serializedCli = JSON.stringify(cliEntryPath)
   const serializedHarness = JSON.stringify(PI_HARNESS_ID)
+  const versionHeader = formatJsPluginVersionHeader(pluginVersion)
 
   return `// ${PI_EXTENSION_MARKER}
+${versionHeader}
 // Managed by TokTaken harness reporter (${PI_HARNESS_ID}). Do not edit; re-run \`toktaken install ${PI_HARNESS_ID}\`.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'

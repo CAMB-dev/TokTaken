@@ -4,19 +4,25 @@ import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type {
-  CursorStoreLike,
-  HarnessAdapter,
-  HarnessHookContext,
-  HarnessHookOutput,
-  HarnessInstallOptions,
-  HarnessInstallResult,
-  HarnessStatusInfo,
-  HarnessSyncOptions,
-  HarnessSyncOutput,
-  HarnessUninstallResult,
-  ReporterLogger,
-  SessionCursor,
+import {
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
+  formatPluginVersionDetail,
+  resolvePackageVersion,
+  resolvePluginVersion,
+  type CursorStoreLike,
+  type HarnessAdapter,
+  type HarnessHookContext,
+  type HarnessHookOutput,
+  type HarnessInstallOptions,
+  type HarnessInstallResult,
+  type HarnessStatusInfo,
+  type HarnessStatusOptions,
+  type HarnessSyncOptions,
+  type HarnessSyncOutput,
+  type HarnessUninstallResult,
+  type ReporterLogger,
+  type SessionCursor,
 } from '@toktaken/harness-core'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import { buildPiExtensionSource } from './extension.js'
@@ -34,6 +40,7 @@ import {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 /** During offline sync, a session untouched for this long is treated as settled. */
 const IDLE_FINALIZE_MS = 10 * 60_000
 
@@ -85,20 +92,50 @@ export class PiHarnessAdapter implements HarnessAdapter {
     return path.join(this.agentDir, 'sessions')
   }
 
-  async getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo> {
+  async getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo> {
     const extensionPath = this.getExtensionPath(options?.targetDir)
     const dataPath = options?.dataDir ? path.resolve(options.dataDir) : this.getDefaultSessionsDir()
+    const bundledPluginVersion = resolvePluginVersion(
+      options?.expectedPluginVersion,
+      ADAPTER_PLUGIN_VERSION
+    )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
     if (version) details.push(`binary=pi v${version}`)
     details.push(`dataDir=${dataPath}${existsSync(dataPath) ? '' : ' (not found)'}`)
 
-    const installed = await isManagedExtensionInstalled(extensionPath)
+    const extState = await readManagedExtensionState(extensionPath)
+    const installed = extState.installed
     details.push(
       installed
         ? `extension installed (${extensionPath})`
         : `extension not installed (${extensionPath})`
     )
+
+    let versionMeta:
+      | {
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+          pluginUpdateAvailable: boolean
+        }
+      | {
+          bundledPluginVersion: string
+          pluginUpdateAvailable: false
+        }
+
+    if (installed) {
+      const versionEval = evaluatePluginVersionStatus(
+        extState.pluginVersion,
+        bundledPluginVersion
+      )
+      details.push(formatPluginVersionDetail(versionEval))
+      versionMeta = versionEval
+    } else {
+      versionMeta = {
+        bundledPluginVersion,
+        pluginUpdateAvailable: false,
+      }
+    }
 
     return {
       harness: this.id,
@@ -106,6 +143,7 @@ export class PiHarnessAdapter implements HarnessAdapter {
       detected: Boolean(version) || existsSync(this.agentDir),
       installed,
       ...(version ? { version } : {}),
+      ...versionMeta,
       installPath: extensionPath,
       dataPath,
       details,
@@ -114,8 +152,9 @@ export class PiHarnessAdapter implements HarnessAdapter {
 
   async install(options: HarnessInstallOptions): Promise<HarnessInstallResult> {
     const extensionPath = this.getExtensionPath(options.targetDir)
+    const pluginVersion = resolvePluginVersion(options.pluginVersion, ADAPTER_PLUGIN_VERSION)
     await mkdir(path.dirname(extensionPath), { recursive: true, mode: 0o755 })
-    const source = buildPiExtensionSource(options.nodePath, options.cliEntryPath)
+    const source = buildPiExtensionSource(options.nodePath, options.cliEntryPath, pluginVersion)
     await writeFile(extensionPath, source, { encoding: 'utf8', mode: 0o644 })
     await chmod(extensionPath, 0o644)
 
@@ -331,12 +370,20 @@ export function createPiAdapter(options: PiAdapterOptions = {}): PiHarnessAdapte
   return new PiHarnessAdapter(options)
 }
 
-async function isManagedExtensionInstalled(extensionPath: string): Promise<boolean> {
+async function readManagedExtensionState(
+  extensionPath: string
+): Promise<{ installed: boolean; pluginVersion: string | null }> {
   try {
     const content = await readFile(extensionPath, 'utf8')
-    return content.includes(PI_EXTENSION_MARKER)
+    if (!content.includes(PI_EXTENSION_MARKER)) {
+      return { installed: false, pluginVersion: null }
+    }
+    return {
+      installed: true,
+      pluginVersion: extractPluginVersionFromContent(content),
+    }
   } catch {
-    return false
+    return { installed: false, pluginVersion: null }
   }
 }
 

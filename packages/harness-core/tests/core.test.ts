@@ -7,7 +7,12 @@ import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
   createReporterLogger,
   DiskSpoolStore,
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
   FileCursorStore,
+  formatJsPluginVersionHeader,
+  formatPluginVersionDetail,
+  formatShellPluginVersionHeader,
   loadReporterConfig,
   normalizeModelIdentifier,
   removeUpstreamConfig,
@@ -719,5 +724,29 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     assert.equal(versionInfo.latestVersion, '0.3.0')
     assert.equal(versionInfo.updateAvailable, true)
     assert.equal(versionInfo.updateRequired, false)
+  })
+
+  it('formats, extracts, and evaluates Harness plugin version markers', () => {
+    const shHeader = formatShellPluginVersionHeader('v0.2.0')
+    assert.equal(shHeader, '# toktaken-plugin-version: 0.2.0')
+    assert.equal(extractPluginVersionFromContent(`#!/usr/bin/env sh\n${shHeader}\necho hi\n`), '0.2.0')
+
+    const jsHeader = formatJsPluginVersionHeader('0.3.1')
+    assert.equal(jsHeader, '// toktaken-plugin-version: 0.3.1')
+    assert.equal(extractPluginVersionFromContent(`// marker\n${jsHeader}\nexport default {}\n`), '0.3.1')
+    assert.equal(extractPluginVersionFromContent('#!/usr/bin/env sh\n# legacy script\n'), null)
+
+    const current = evaluatePluginVersionStatus('0.2.0', '0.2.0')
+    assert.equal(current.pluginUpdateAvailable, false)
+    assert.equal(formatPluginVersionDetail(current), 'pluginVersion=v0.2.0')
+
+    const outdated = evaluatePluginVersionStatus('0.1.0', '0.2.0')
+    assert.equal(outdated.pluginUpdateAvailable, true)
+    assert.equal(formatPluginVersionDetail(outdated), 'pluginVersion=v0.1.0 (outdated, bundled v0.2.0)')
+
+    const legacy = evaluatePluginVersionStatus(null, '0.2.0')
+    assert.equal(legacy.pluginUpdateAvailable, true)
+    assert.equal(legacy.installedPluginVersion, null)
+    assert.equal(formatPluginVersionDetail(legacy), 'pluginVersion=unknown (outdated, bundled v0.2.0)')
   })
 })

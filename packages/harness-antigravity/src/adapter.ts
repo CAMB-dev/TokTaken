@@ -5,8 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  evaluatePluginVersionStatus,
+  extractPluginVersionFromContent,
+  formatPluginVersionDetail,
+  formatShellPluginVersionHeader,
   normalizeModelIdentifier,
   readIncrementalJsonlLines,
+  resolvePackageVersion,
+  resolvePluginVersion,
   resolveProjectKey,
   toNonNegativeInt,
   toValidIsoTimestamp,
@@ -17,6 +23,7 @@ import {
   type HarnessInstallOptions,
   type HarnessInstallResult,
   type HarnessStatusInfo,
+  type HarnessStatusOptions,
   type HarnessSyncOptions,
   type HarnessSyncOutput,
   type HarnessUninstallResult,
@@ -25,6 +32,7 @@ import {
   type SessionCursor,
 } from '@toktaken/harness-core'
 import {
+  normalizeClientVersion,
   REALTIME_MAX_REQUESTS_PER_BATCH,
   type TelemetryRealtimeIngestInput,
   type TelemetryRealtimeRequestItem,
@@ -41,6 +49,7 @@ import {
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
+const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 
 export interface AntigravityAdapterOptions {
   homeDir?: string
@@ -91,11 +100,15 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
     return path.join(pluginsRoot, this.spec.pluginName)
   }
 
-  async getStatus(options?: { targetDir?: string; dataDir?: string }): Promise<HarnessStatusInfo> {
+  async getStatus(options?: HarnessStatusOptions): Promise<HarnessStatusInfo> {
     const profiles = options?.targetDir
       ? [this.buildExplicitProfile(options.targetDir, options.dataDir)]
       : await this.discoverProfiles(options?.dataDir)
 
+    const bundledPluginVersion = resolvePluginVersion(
+      options?.expectedPluginVersion,
+      ADAPTER_PLUGIN_VERSION
+    )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
     if (version) {
@@ -104,6 +117,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
 
     let anyDataDirExists = false
     let allInstalled = profiles.length > 0
+    const profilePluginVersions: Array<string | null> = []
 
     for (const profile of profiles) {
       const pluginDir = path.join(profile.pluginsRoot, this.spec.pluginName)
@@ -118,11 +132,18 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       details.push(`${prefix}dataDir=${profile.dataDir}${dataDirExists ? '' : ' (not found)'}`)
       if (installedHere) {
         const enabledInConfig = await this.readPluginEnabledFlag(profile.configPath)
+        const installedVersionHere = await readInstalledAntigravityPluginVersion(
+          pluginDir,
+          bundledPluginVersion
+        )
+        profilePluginVersions.push(installedVersionHere)
+        const versionEval = evaluatePluginVersionStatus(installedVersionHere, bundledPluginVersion)
         details.push(
           enabledInConfig === false
             ? `${prefix}plugin installed (disabled in ${profile.configPath})`
             : `${prefix}plugin installed & enabled (${pluginDir})`
         )
+        details.push(`${prefix}${formatPluginVersionDetail(versionEval)}`)
       } else {
         details.push(`${prefix}plugin not installed (${pluginDir})`)
       }
@@ -132,12 +153,36 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
     const installPath = path.join(primary.pluginsRoot, this.spec.pluginName)
     const detected = Boolean(version) || anyDataDirExists
 
+    let versionMeta:
+      | {
+          installedPluginVersion: string | null
+          bundledPluginVersion: string
+          pluginUpdateAvailable: boolean
+        }
+      | {
+          bundledPluginVersion: string
+          pluginUpdateAvailable: false
+        }
+
+    if (allInstalled && profilePluginVersions.length > 0) {
+      const outdatedVersion = profilePluginVersions.find((v) => v !== bundledPluginVersion)
+      const effectiveInstalledVersion =
+        outdatedVersion !== undefined ? outdatedVersion : profilePluginVersions[0]!
+      versionMeta = evaluatePluginVersionStatus(effectiveInstalledVersion, bundledPluginVersion)
+    } else {
+      versionMeta = {
+        bundledPluginVersion,
+        pluginUpdateAvailable: false,
+      }
+    }
+
     return {
       harness: this.id,
       displayName: this.displayName,
       detected,
       installed: allInstalled,
       ...(version ? { version } : {}),
+      ...versionMeta,
       installPath,
       dataPath: primary.dataDir,
       details,
@@ -149,6 +194,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       ? [this.buildExplicitProfile(options.targetDir)]
       : await this.discoverProfiles()
 
+    const pluginVersion = resolvePluginVersion(options.pluginVersion, ADAPTER_PLUGIN_VERSION)
     const details: string[] = []
     const warnings: string[] = []
     let primaryPluginDir = this.getPluginDir(options.targetDir)
@@ -167,20 +213,26 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       const pluginManifest = {
         name: this.spec.pluginName,
         description: 'Reports Antigravity CLI turn-level and real-time LLM token telemetry to TokTaken.',
-        version: '0.1.0',
+        version: pluginVersion,
         author: {
           name: 'TokTaken',
         },
       }
 
-      const hookCommand = buildRunnerScript(options.nodePath, options.cliEntryPath, this.id)
+      const hookCommand = buildRunnerScript(
+        options.nodePath,
+        options.cliEntryPath,
+        this.id,
+        pluginVersion
+      )
       await writeFile(runnerPath, hookCommand, { encoding: 'utf8', mode: 0o755 })
       await chmod(runnerPath, 0o755)
 
       const postInvocationCommand = buildPostInvocationRunnerScript(
         options.nodePath,
         options.cliEntryPath,
-        this.id
+        this.id,
+        pluginVersion
       )
       await writeFile(postInvocationRunnerPath, postInvocationCommand, {
         encoding: 'utf8',
@@ -810,11 +862,47 @@ function inferAppDataDirFromTranscript(transcriptPath: string): string | null {
   return normalized.slice(0, index)
 }
 
-function buildRunnerScript(nodePath: string, cliEntryPath: string, harnessId: string): string {
+async function readInstalledAntigravityPluginVersion(
+  pluginDir: string,
+  expectedVersion: string
+): Promise<string | null> {
+  let manifestVersion: string | null = null
+  try {
+    const raw = await readFile(path.join(pluginDir, 'plugin.json'), 'utf8')
+    const parsed = JSON.parse(raw) as { version?: unknown }
+    if (typeof parsed.version === 'string') {
+      manifestVersion = normalizeClientVersion(parsed.version)
+    }
+  } catch {
+    manifestVersion = null
+  }
+
+  let runnerVersion: string | null = null
+  try {
+    const runnerContent = await readFile(path.join(pluginDir, 'hooks', 'on-stop.sh'), 'utf8')
+    runnerVersion = extractPluginVersionFromContent(runnerContent)
+  } catch {
+    runnerVersion = null
+  }
+
+  if (manifestVersion && runnerVersion && manifestVersion !== runnerVersion) {
+    return manifestVersion !== expectedVersion ? manifestVersion : runnerVersion
+  }
+  return runnerVersion ?? manifestVersion
+}
+
+function buildRunnerScript(
+  nodePath: string,
+  cliEntryPath: string,
+  harnessId: string,
+  pluginVersion = ADAPTER_PLUGIN_VERSION
+): string {
   const quotedNode = shellQuote(nodePath)
   const quotedCli = shellQuote(cliEntryPath)
   const quotedHarness = shellQuote(harnessId)
+  const versionHeader = formatShellPluginVersionHeader(pluginVersion)
   return `#!/usr/bin/env sh
+${versionHeader}
 # Managed by TokTaken harness reporter (${harnessId})
 # Fail-open wrapper: guarantees valid Stop hook JSON on stdout even if reporter fails.
 PAYLOAD="$(cat 2>/dev/null || true)"
@@ -829,12 +917,15 @@ exit 0
 function buildPostInvocationRunnerScript(
   nodePath: string,
   cliEntryPath: string,
-  harnessId: string
+  harnessId: string,
+  pluginVersion = ADAPTER_PLUGIN_VERSION
 ): string {
   const quotedNode = shellQuote(nodePath)
   const quotedCli = shellQuote(cliEntryPath)
   const quotedHarness = shellQuote(harnessId)
+  const versionHeader = formatShellPluginVersionHeader(pluginVersion)
   return `#!/usr/bin/env sh
+${versionHeader}
 # Managed by TokTaken harness reporter (${harnessId})
 # Zero-latency PostInvocation real-time pulse: prints {} immediately and runs detached.
 PAYLOAD="$(cat 2>/dev/null || true)"
