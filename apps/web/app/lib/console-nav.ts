@@ -9,6 +9,8 @@ export interface ConsoleNavItem {
   to?: string
   /** 仅在指定视图下显示于侧栏主导航；缺省为个人与组织视图共用 */
   scope?: 'personal' | 'organization'
+  /** 仅在组织创建人或管理员（owner / admin）身份下显示 */
+  adminOnly?: boolean
   /** 顶栏搜索的附加匹配词 */
   keywords?: string
 }
@@ -41,6 +43,16 @@ export const CONSOLE_NAV_ITEMS: ConsoleNavItem[] = [
     tone: 'orange',
     scope: 'organization',
     keywords: '组织 排行榜 榜单 成员排行 模型排行 harness 排行 预估金额 排名 org rankings leaderboard',
+  },
+  {
+    id: 'org-manage',
+    label: '管理',
+    to: '/manage',
+    icon: 'settings',
+    tone: 'pink',
+    scope: 'organization',
+    adminOnly: true,
+    keywords: '组织 管理 成员 角色 邀请链接 管理员 创建人 转让 退出 org manage members invites settings',
   },
 ]
 

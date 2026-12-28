@@ -6,7 +6,15 @@ import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { useOrganizationDetailQuery } from '~/composables/queries/useOrganizationDetailQuery'
 import { formatOrganizationError } from '~/lib/organization-utils'
 
-const props = defineProps<{ organizationId: number }>()
+const props = withDefaults(
+  defineProps<{
+    organizationId: number
+    inOrganizationScope?: boolean
+  }>(),
+  {
+    inOrganizationScope: false,
+  }
+)
 
 const { user } = useAuthSessionQuery()
 const { organization, members, isPending, isError, error } = useOrganizationDetailQuery(
@@ -69,6 +77,7 @@ function handleOpenRemove(member: OrganizationMemberSummary) {
     <OrganizationDetailHeader
       :organization="organization"
       :can-transfer-ownership="transferCandidates.length > 0"
+      :in-organization-scope="inOrganizationScope"
       @open-leave="leaveDialogOpen = true"
       @open-transfer="handleOpenTransfer(null)"
     />

@@ -15,8 +15,14 @@ export interface ConsoleSearchResult {
 /** 顶栏搜索：匹配已开放的页面（遵循当前深链接视图）与当前用户所属的组织视图。 */
 export function useConsoleSearch(query: Ref<string>) {
   const { organizations } = useOrganizationsQuery()
-  const { isOrganizationScope, scopeOverviewPath, scopeOrgTrendsPath, scopeOrgRankingsPath } =
-    useWorkspaceScope()
+  const {
+    isOrganizationScope,
+    isOrganizationAdmin,
+    scopeOverviewPath,
+    scopeOrgTrendsPath,
+    scopeOrgRankingsPath,
+    scopeOrgManagePath,
+  } = useWorkspaceScope()
 
   const results = computed<ConsoleSearchResult[]>(() => {
     const needle = query.value.trim().toLowerCase()
@@ -25,6 +31,7 @@ export function useConsoleSearch(query: Ref<string>) {
     const pages = [...CONSOLE_NAV_ITEMS, ...CONSOLE_QUICK_SEARCH_ITEMS].flatMap((item) => {
       if (item.scope === 'personal' && isOrganizationScope.value) return []
       if (item.scope === 'organization' && !isOrganizationScope.value) return []
+      if (item.adminOnly && !isOrganizationAdmin.value) return []
 
       const target =
         item.id === 'overview'
@@ -33,7 +40,9 @@ export function useConsoleSearch(query: Ref<string>) {
             ? scopeOrgTrendsPath.value
             : item.id === 'org-rankings'
               ? scopeOrgRankingsPath.value
-              : item.to
+              : item.id === 'org-manage'
+                ? scopeOrgManagePath.value
+                : item.to
 
       return target && matches(`${item.label} ${item.keywords ?? ''}`)
         ? [

@@ -8,9 +8,11 @@ withDefaults(
   defineProps<{
     organization: OrganizationListItem
     canTransferOwnership?: boolean
+    inOrganizationScope?: boolean
   }>(),
   {
     canTransferOwnership: false,
+    inOrganizationScope: false,
   }
 )
 
@@ -22,7 +24,7 @@ const emit = defineEmits<{
 
 <template>
   <div>
-    <NuxtLink to="/organizations" class="ds-btn ds-btn--text mb-2 -ml-3">
+    <NuxtLink v-if="!inOrganizationScope" to="/organizations" class="ds-btn ds-btn--text mb-2 -ml-3">
       <GoogleIcon name="arrow_back" :size="18" />
       返回组织列表
     </NuxtLink>
@@ -46,6 +48,7 @@ const emit = defineEmits<{
 
       <div class="ds-pagehead__actions">
         <NuxtLink
+          v-if="!inOrganizationScope"
           :to="`/org/${encodeURIComponent(organization.slug)}`"
           class="ds-btn ds-btn--filled"
         >

@@ -64,6 +64,10 @@ export function toScopeHeaderFromPath(path: string): string | null {
   return null
 }
 
+export function isOrganizationAdminScope(scope: AnalyticsScopeRef | null | undefined): boolean {
+  return scope?.type === 'organization' && (scope.role === 'owner' || scope.role === 'admin')
+}
+
 export function buildScopeOverviewPath(scope: AnalyticsScopeRef | null): string {
   if (scope?.type === 'organization') {
     return `/org/${encodeURIComponent(scope.slug)}`
@@ -85,6 +89,13 @@ export function buildScopeOrgRankingsPath(scope: AnalyticsScopeRef | null): stri
   return null
 }
 
+export function buildScopeOrgManagePath(scope: AnalyticsScopeRef | null): string | null {
+  if (scope?.type === 'organization') {
+    return `/org/${encodeURIComponent(scope.slug)}/manage`
+  }
+  return null
+}
+
 export function isScopeOverviewRoute(path: string): boolean {
   if (path === '/') return true
   const orgMatch = ORG_PATH_PATTERN.exec(path)
@@ -99,6 +110,11 @@ export function isScopeOrgTrendsRoute(path: string): boolean {
 export function isScopeOrgRankingsRoute(path: string): boolean {
   const orgMatch = ORG_PATH_PATTERN.exec(path)
   return Boolean(orgMatch?.[1] && (orgMatch[2] === 'rankings' || orgMatch[2]?.startsWith('rankings/')))
+}
+
+export function isScopeOrgManageRoute(path: string): boolean {
+  const orgMatch = ORG_PATH_PATTERN.exec(path)
+  return Boolean(orgMatch?.[1] && (orgMatch[2] === 'manage' || orgMatch[2]?.startsWith('manage/')))
 }
 
 export function resolveScopeSwitchTarget(
@@ -122,6 +138,15 @@ export function resolveScopeSwitchTarget(
       return {
         path: orgRankingsPath,
         query: { ...currentQuery },
+      }
+    }
+  }
+
+  if (isScopeOrgManageRoute(currentPath) && isOrganizationAdminScope(targetScope)) {
+    const orgManagePath = buildScopeOrgManagePath(targetScope)
+    if (orgManagePath) {
+      return {
+        path: orgManagePath,
       }
     }
   }

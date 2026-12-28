@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
 import { CONSOLE_NAV_ITEMS } from '~/lib/console-nav'
 import {
+  isScopeOrgManageRoute,
   isScopeOrgRankingsRoute,
   isScopeOrgTrendsRoute,
   isScopeOverviewRoute,
@@ -11,18 +12,26 @@ import {
 
 const route = useRoute()
 const navRef = useTemplateRef<HTMLElement>('nav')
-const { isOrganizationScope, scopeOverviewPath, scopeOrgTrendsPath, scopeOrgRankingsPath } =
-  useWorkspaceScope()
+const {
+  isOrganizationScope,
+  isOrganizationAdmin,
+  scopeOverviewPath,
+  scopeOrgTrendsPath,
+  scopeOrgRankingsPath,
+  scopeOrgManagePath,
+} = useWorkspaceScope()
 
 const navItems = computed<ConsoleNavItem[]>(() =>
   CONSOLE_NAV_ITEMS.filter((item) => {
     if (item.scope === 'personal' && isOrganizationScope.value) return false
     if (item.scope === 'organization' && !isOrganizationScope.value) return false
+    if (item.adminOnly && !isOrganizationAdmin.value) return false
     return true
   }).map((item) => {
     if (item.id === 'overview') return { ...item, to: scopeOverviewPath.value }
     if (item.id === 'org-trends') return { ...item, to: scopeOrgTrendsPath.value ?? undefined }
     if (item.id === 'org-rankings') return { ...item, to: scopeOrgRankingsPath.value ?? undefined }
+    if (item.id === 'org-manage') return { ...item, to: scopeOrgManagePath.value ?? undefined }
     return item
   })
 )
@@ -36,6 +45,7 @@ function isNavItemActive(item: ConsoleNavItem): boolean {
   if (item.id === 'overview') return isScopeOverviewRoute(route.path)
   if (item.id === 'org-trends') return isScopeOrgTrendsRoute(route.path)
   if (item.id === 'org-rankings') return isScopeOrgRankingsRoute(route.path)
+  if (item.id === 'org-manage') return isScopeOrgManageRoute(route.path)
   return isRouteActive(item.to)
 }
 

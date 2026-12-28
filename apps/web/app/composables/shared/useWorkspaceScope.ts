@@ -4,9 +4,11 @@ import { computed, watch } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
 import {
+  buildScopeOrgManagePath,
   buildScopeOrgRankingsPath,
   buildScopeOrgTrendsPath,
   buildScopeOverviewPath,
+  isOrganizationAdminScope,
   parseScopeFromPath,
   readStoredScopeHeader,
   resolveScopeSwitchTarget,
@@ -104,6 +106,7 @@ export function useWorkspaceScope() {
   )
 
   const isOrganizationScope = computed(() => activeScope.value?.type === 'organization')
+  const isOrganizationAdmin = computed(() => isOrganizationAdminScope(activeScope.value))
 
   const activeOrganizationId = computed<number | null>(() => {
     if (activeScope.value?.type !== 'organization') return null
@@ -122,6 +125,7 @@ export function useWorkspaceScope() {
   const scopeOverviewPath = computed(() => buildScopeOverviewPath(activeScope.value))
   const scopeOrgTrendsPath = computed(() => buildScopeOrgTrendsPath(activeScope.value))
   const scopeOrgRankingsPath = computed(() => buildScopeOrgRankingsPath(activeScope.value))
+  const scopeOrgManagePath = computed(() => buildScopeOrgManagePath(activeScope.value))
 
   function syncScopeCache(scope: AnalyticsScopeRef) {
     const header = toScopeHeader(scope)
@@ -165,10 +169,12 @@ export function useWorkspaceScope() {
     personalScope,
     organizationScopes,
     isOrganizationScope,
+    isOrganizationAdmin,
     activeScopeLabel,
     scopeOverviewPath,
     scopeOrgTrendsPath,
     scopeOrgRankingsPath,
+    scopeOrgManagePath,
     routeOrganizationSlug,
     routeOrganizationScope,
     isRouteOrganizationNotFound,

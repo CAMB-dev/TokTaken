@@ -2,6 +2,16 @@
 import { computed } from 'vue'
 import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
+import { isOrganizationAdminScope } from '~/lib/scope-routes'
+
+const props = withDefaults(
+  defineProps<{
+    requireAdmin?: boolean
+  }>(),
+  {
+    requireAdmin: false,
+  }
+)
 
 const { isPending, isFetching } = useAuthSessionQuery()
 const { routeOrganizationSlug, routeOrganizationScope } = useWorkspaceScope()
@@ -15,11 +25,16 @@ const resolvedOrganization = computed(() => {
     id,
     name: scope.name,
     slug: scope.slug,
+    isAdmin: isOrganizationAdminScope(scope),
   }
 })
 
 const isWaitingForScope = computed(
   () => !resolvedOrganization.value && (isPending.value || isFetching.value)
+)
+
+const isPermissionDenied = computed(() =>
+  Boolean(props.requireAdmin && resolvedOrganization.value && !resolvedOrganization.value.isAdmin)
 )
 </script>
 
@@ -27,6 +42,21 @@ const isWaitingForScope = computed(
   <template v-if="isWaitingForScope">
     <OverviewKpiSkeleton />
   </template>
+
+  <div v-else-if="isPermissionDenied && resolvedOrganization" class="ds-card">
+    <EmptyState
+      icon="lock"
+      title="需要组织管理员权限"
+      :description="`仅「${resolvedOrganization.name}」的创建人或管理员可以管理成员、角色与邀请链接。`"
+    >
+      <NuxtLink
+        :to="`/org/${encodeURIComponent(resolvedOrganization.slug)}`"
+        class="ds-btn ds-btn--filled"
+      >
+        返回组织总览
+      </NuxtLink>
+    </EmptyState>
+  </div>
 
   <slot
     v-else-if="resolvedOrganization"
