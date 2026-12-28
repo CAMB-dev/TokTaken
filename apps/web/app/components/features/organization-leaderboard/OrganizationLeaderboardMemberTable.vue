@@ -53,7 +53,7 @@ function isViewer(userId: number): boolean {
 </script>
 
 <template>
-  <table class="ds-table ds-table--dense w-full min-w-[920px] [&_thead_th]:border-b-0">
+  <table class="ds-table ds-table--dense w-full min-w-[920px]">
     <thead>
       <tr>
         <th class="w-16 text-center">#</th>

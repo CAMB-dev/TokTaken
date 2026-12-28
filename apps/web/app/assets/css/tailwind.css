@@ -78,6 +78,11 @@
       padding-right: 8px;
     }
   }
+
+  /* 指标标签卡内嵌表格：保留表头底线，并将表头与 tbody 分割线统一减淡，避免与顶部标签栏分割线冲突 */
+  .ds-mtc .ds-table :is(thead th, tbody td) {
+    border-bottom-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 32%, transparent);
+  }
 }
 
 /* shadcn 弹窗遮罩没有暴露 class，这里统一为 M3 的 32% scrim */
