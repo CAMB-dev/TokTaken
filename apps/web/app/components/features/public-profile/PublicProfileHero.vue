@@ -7,8 +7,7 @@ import type {
   PublicProfileSummary,
 } from '@toktaken/shared'
 import { useClipboard } from '@vueuse/core'
-import { computed, ref } from 'vue'
-import { formatCompactTokens, formatPercent } from '~/lib/telemetry-format'
+import { computed } from 'vue'
 
 const props = defineProps<{
   profile: PublicProfileIdentity
@@ -25,45 +24,12 @@ const emit = defineEmits<{
 }>()
 
 const { copy, copied } = useClipboard({ copiedDuring: 2000 })
-const avatarFailed = ref(false)
 
 const RANGE_OPTIONS: ReadonlyArray<{ value: PublicProfileRange; label: string }> = [
   { value: 'last_7d', label: '近 7 天' },
   { value: 'last_30d', label: '近 30 天' },
   { value: 'this_year', label: '今年' },
 ]
-
-const showAvatarImage = computed(() => Boolean(props.profile.avatarUrl && !avatarFailed.value))
-
-const leftMotifs = computed(() => [
-  {
-    key: 'tokens',
-    icon: 'toll',
-    cls: 'ds-public-motif--blue hidden sm:inline-flex',
-    title: `周期累计 ${formatCompactTokens(props.summary.totalTokens)} Token`,
-  },
-  {
-    key: 'active',
-    icon: 'bolt',
-    cls: 'ds-public-motif--green hidden sm:inline-flex',
-    title: `过去一年活跃 ${props.heatmapSummary.activeDays} 天`,
-  },
-])
-
-const rightMotifs = computed(() => [
-  {
-    key: 'reasoning',
-    icon: 'psychology',
-    cls: 'ds-public-motif--purple hidden sm:inline-flex',
-    title: `思考 Token 占比 ${formatPercent(props.summary.reasoningShare)}`,
-  },
-  {
-    key: 'stack',
-    icon: 'hub',
-    cls: 'ds-public-motif--pink hidden sm:inline-flex',
-    title: `${props.summary.activeModelCount} 个模型 · ${props.summary.activeHarnessCount} 个工具`,
-  },
-])
 
 const highlightBadge = computed(() => {
   if (props.heatmapSummary.currentStreakDays >= 2) {
@@ -84,42 +50,11 @@ function handleShareLink() {
 
 <template>
   <section class="flex flex-col items-center pt-6 pb-8 text-center sm:pt-10 sm:pb-10">
-    <div class="flex items-center justify-center gap-4 sm:gap-7">
-      <span
-        v-for="motif in leftMotifs"
-        :key="motif.key"
-        :class="['ds-public-motif', motif.cls]"
-        :title="motif.title"
-        aria-hidden="true"
-      >
-        <GoogleIcon :name="motif.icon" :size="18" :filled="true" />
-      </span>
-
-      <div
-        class="ds-avatar-scallop relative flex size-[104px] shrink-0 items-center justify-center overflow-hidden bg-(--md-sys-color-primary-container) text-(--md-sys-color-on-primary-container) sm:size-[112px]"
-      >
-        <img
-          v-if="showAvatarImage"
-          :src="profile.avatarUrl!"
-          :alt="profile.displayName"
-          class="size-full object-cover"
-          @error="avatarFailed = true"
-        >
-        <span v-else class="text-[32px] font-medium tracking-tight select-none">
-          {{ profile.initials }}
-        </span>
-      </div>
-
-      <span
-        v-for="motif in rightMotifs"
-        :key="motif.key"
-        :class="['ds-public-motif', motif.cls]"
-        :title="motif.title"
-        aria-hidden="true"
-      >
-        <GoogleIcon :name="motif.icon" :size="18" :filled="true" />
-      </span>
-    </div>
+    <PublicProfileHeroStage
+      :profile="profile"
+      :summary="summary"
+      :heatmap-summary="heatmapSummary"
+    />
 
     <span
       class="mt-3.5 inline-flex max-w-[260px] items-center truncate rounded-full border border-border/80 bg-card px-3.5 py-1 text-[12px] font-medium text-foreground"

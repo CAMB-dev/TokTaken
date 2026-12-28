@@ -1012,13 +1012,96 @@ html.ds,
   color: var(--md-sys-color-on-primary);
 }
 
+/* 公开个人主页动态 Hero：Token 光谱光环、有机变形徽章与悬停数据胶囊 */
+.ds-hero-spectrum-ring {
+  background: conic-gradient(
+    from 210deg,
+    var(--ds-series-1),
+    var(--ds-series-3),
+    var(--ds-series-5),
+    var(--ds-series-4),
+    var(--ds-series-2),
+    var(--ds-series-1)
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 2.5px),
+    #000 calc(100% - 1.5px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 2.5px),
+    #000 calc(100% - 1.5px)
+  );
+  transition: opacity var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard),
+    transform var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-standard);
+}
+
+.ds-hero-motif__shape {
+  will-change: transform, width, height, border-radius;
+}
+
+.ds-hero-motif--tokens {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ds-series-1-mid) 88%, var(--md-sys-color-primary)),
+    var(--md-sys-color-primary)
+  );
+  color: var(--md-sys-color-on-primary);
+}
+
+.ds-hero-motif--active {
+  background: linear-gradient(135deg, var(--ds-tone-green), var(--ds-series-6));
+  color: var(--md-sys-color-on-tertiary);
+}
+
+.ds-hero-motif--reasoning {
+  background: linear-gradient(135deg, var(--ds-tone-purple), var(--ds-series-7));
+  color: var(--md-sys-color-on-primary);
+}
+
+.ds-hero-motif__warm {
+  background: linear-gradient(135deg, var(--ds-tone-yellow), var(--ds-series-4));
+}
+
+.ds-hero-motif--stack {
+  background: linear-gradient(135deg, var(--ds-series-5), var(--ds-series-8));
+  color: var(--md-sys-color-on-primary);
+}
+
+.ds-hero-motif__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--ds-elevation-popover);
+  font-size: 12px;
+  line-height: 16px;
+  opacity: 0;
+  transform: translateY(6px) scale(0.92);
+  transition: opacity 180ms var(--md-sys-motion-easing-standard),
+    transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.ds-hero-motif__pill.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ds-switch,
   .ds-switch__thumb,
-  .ds-public-motif {
+  .ds-public-motif,
+  .ds-hero-spectrum-ring,
+  .ds-hero-motif__pill {
     transition: none;
   }
   .ds-public-motif:hover {
+    transform: none;
+  }
+  .ds-hero-motif__pill {
     transform: none;
   }
 }
