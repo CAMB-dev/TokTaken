@@ -86,25 +86,34 @@ function handleRotated(result: RotateDeviceKeyResponse) {
       </div>
     </div>
 
-    <InlineAlert v-if="isLoadFailed">
-      {{ errorMessage || '无法加载设备列表，请稍后重试' }}
-      <template #action>
-        <button type="button" class="ds-btn ds-btn--text ds-btn--sm" @click="refetch()">重试</button>
-      </template>
-    </InlineAlert>
+    <div class="grid items-start gap-5 @min-[1100px]/page:grid-cols-12">
+      <div class="min-w-0 @min-[1100px]/page:col-span-8 @min-[1600px]/page:col-span-9">
+        <InlineAlert v-if="isLoadFailed">
+          {{ errorMessage || '无法加载设备列表，请稍后重试' }}
+          <template #action>
+            <button type="button" class="ds-btn ds-btn--text ds-btn--sm" @click="refetch()">重试</button>
+          </template>
+        </InlineAlert>
 
-    <DeviceCardGrid
-      v-else
-      :devices="filteredDevices"
-      :scope-label="PERSONAL_SCOPE_LABEL"
-      :can-manage="true"
-      :is-loading="isInitialLoading"
-      @create="openCreate"
-      @edit="openEdit"
-      @rotate-key="(target) => openConfirm(target, 'rotate')"
-      @revoke="(target) => openConfirm(target, 'revoke')"
-      @delete="(target) => openConfirm(target, 'delete')"
-    />
+        <DeviceCardGrid
+          v-else
+          :devices="filteredDevices"
+          :scope-label="PERSONAL_SCOPE_LABEL"
+          :can-manage="true"
+          :is-loading="isInitialLoading"
+          @create="openCreate"
+          @edit="openEdit"
+          @rotate-key="(target) => openConfirm(target, 'rotate')"
+          @revoke="(target) => openConfirm(target, 'revoke')"
+          @delete="(target) => openConfirm(target, 'delete')"
+        />
+      </div>
+
+      <DeviceCliGuideCard
+        class="min-w-0 @min-[1100px]/page:sticky @min-[1100px]/page:top-4 @min-[1100px]/page:col-span-4 @min-[1600px]/page:col-span-3"
+        @open-connect="openCreate"
+      />
+    </div>
 
     <DeviceConnectDialog
       v-model:open="connectOpen"

@@ -62,6 +62,66 @@ export function buildDeviceSetupCommand(apiBaseUrl: string): string {
   return `npx @toktaken/harness-cli setup --api-url ${normalizedBase}`
 }
 
+export type DeviceCliCommandMode = 'npx' | 'global'
+
+export interface DeviceCliCommandSpec {
+  id: string
+  title: string
+  command: string
+  description: string
+}
+
+export function buildDeviceCliCommands(
+  apiBaseUrl: string,
+  mode: DeviceCliCommandMode
+): DeviceCliCommandSpec[] {
+  const normalizedBase = apiBaseUrl.replace(/\/+$/, '')
+
+  if (mode === 'global') {
+    return [
+      {
+        id: 'install',
+        title: '全局安装 CLI',
+        command: 'npm i -g @toktaken/harness-cli',
+        description: '安装后可直接在终端运行 toktaken 命令',
+      },
+      {
+        id: 'setup',
+        title: '首次授权接入',
+        command: `toktaken setup --api-url ${normalizedBase}`,
+        description: '通过浏览器授权绑定本机并启用上报插件',
+      },
+      {
+        id: 'hub',
+        title: '打开交互式控制台',
+        command: 'toktaken',
+        description: '统一管理 Harness 插件、历史同步与实时连接',
+      },
+    ]
+  }
+
+  return [
+    {
+      id: 'setup',
+      title: '首次授权接入',
+      command: buildDeviceSetupCommand(normalizedBase),
+      description: '通过浏览器授权绑定本机并启用上报插件',
+    },
+    {
+      id: 'hub',
+      title: '打开交互式控制台',
+      command: 'npx @toktaken/harness-cli',
+      description: '统一管理 Harness 插件、历史同步与实时连接',
+    },
+    {
+      id: 'sync',
+      title: '补传历史数据',
+      command: 'npx @toktaken/harness-cli sync all',
+      description: '扫描并补传本机已有的历史会话记录',
+    },
+  ]
+}
+
 const DEVICE_ERROR_MESSAGES: Record<string, string> = {
   E_DEVICE_NOT_FOUND: '未找到该设备，可能已被删除',
   E_DEVICE_ACCESS_DENIED: '你没有权限操作该设备',

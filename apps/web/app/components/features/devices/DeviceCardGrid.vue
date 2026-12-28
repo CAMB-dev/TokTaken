@@ -27,7 +27,7 @@ const showCreateLast = computed(() => props.canManage && !showCreateFirst.value)
 <template>
   <div
     v-if="isLoading"
-    class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-3"
+    class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1600px]/page:grid-cols-3 @min-[2200px]/page:grid-cols-4"
     aria-busy="true"
     aria-label="正在加载设备"
   >
@@ -47,7 +47,10 @@ const showCreateLast = computed(() => props.canManage && !showCreateFirst.value)
     <EmptyState icon="devices" title="暂无已注册设备" description="当前组织空间还没有注册任何设备。" />
   </div>
 
-  <div v-else class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1100px]/page:grid-cols-3">
+  <div
+    v-else
+    class="grid gap-5 @min-[700px]/page:grid-cols-2 @min-[1600px]/page:grid-cols-3 @min-[2200px]/page:grid-cols-4"
+  >
     <DeviceCreateCard v-if="showCreateFirst" :scope-label="scopeLabel" @click="emit('create')" />
     <DeviceCard
       v-for="device in devices"
