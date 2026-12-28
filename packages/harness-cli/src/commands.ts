@@ -38,7 +38,7 @@ export function renderHarnessList(
         ? ` ${ui.dim(`[aliases: ${adapter.aliases.join(', ')}]`)}`
         : ''
     writeOut(
-      `  ${ui.cyan('•')} ${ui.bold(adapter.id.padEnd(18))} ${adapter.displayName}${aliasText} ${ui.dim(`— ${adapter.description}`)}\n`
+      `${ui.railLine(`${ui.cyan('•')} ${ui.bold(adapter.id.padEnd(18))} ${adapter.displayName}${aliasText} ${ui.dim(`— ${adapter.description}`)}`)}\n`
     )
   }
 }
@@ -67,13 +67,13 @@ export async function renderConfigShow(
 
   if (config.upstreams.length > 1) {
     writeOut(
-      `\n${ui.section(`Upstreams (${config.upstreams.length} configured, source=${config.sources.upstreams})`)}\n`
+      `${ui.railLine()}\n${ui.section(`Upstreams (${config.upstreams.length} configured, source=${config.sources.upstreams})`)}\n`
     )
     for (const upstream of config.upstreams) {
       const stateLabel = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
       const badge = ui.badge(stateLabel, upstream.enabled ? 'success' : 'muted')
       writeOut(
-        `  ${ui.cyan('•')} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}`)}\n`
+        `${ui.railLine(`${ui.cyan('•')} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}`)}`)}\n`
       )
     }
   }
@@ -122,7 +122,7 @@ export async function renderUpstreamList(options: {
     const badge = ui.badge(label, upstream.enabled ? 'success' : 'muted')
     const dot = upstream.enabled ? ui.green('●') : ui.dim('○')
     writeOut(
-      `  ${dot} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms`)}\n`
+      `${ui.railLine(`${dot} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms`)}`)}\n`
     )
   }
 
@@ -136,13 +136,14 @@ export async function renderStatusReport(options: {
   writeOut: (s: string) => void
   ui: CliUi
   asJson?: boolean
+  embedded?: boolean
   fetchImpl?: typeof fetch
 }): Promise<{
   config: ResolvedReporterConfig
   pendingSpool: number
   relayPing: RelayPingResponse | null
 }> {
-  const { registry, paths, env, writeOut, ui, asJson, fetchImpl } = options
+  const { registry, paths, env, writeOut, ui, asJson, embedded, fetchImpl } = options
   const config = await loadReporterConfig({ paths, env })
   const spool = new DiskSpoolStore({
     spoolDir: paths.spoolDir,
@@ -227,13 +228,13 @@ export async function renderStatusReport(options: {
   }
 
   const relaySummaryText = formatRelayStatusBadge(relayPing)
-  writeOut(
-    `${ui.banner(
-      `TokTaken Harness Reporter v${CLI_VERSION} · 运行状态`,
-      '多上游连接可达性 · 本地待发队列 · 实时中继与插件状态'
-    )}\n`
-  )
-  writeOut(`\n${ui.section('连接与队列概览')}\n`)
+  if (embedded) {
+    writeOut(`${ui.section('连接与队列概览')}\n`)
+  } else {
+    writeOut(
+      `\n${ui.banner(`TokTaken Harness Reporter v${CLI_VERSION} · 运行状态`)}\n${ui.railLine()}\n${ui.section('连接与队列概览')}\n`
+    )
+  }
 
   if (upstreamHealths.length <= 1) {
     const healthText = health.ok
@@ -267,7 +268,7 @@ export async function renderStatusReport(options: {
       ])}\n`
     )
     writeOut(
-      `\n${ui.section(`Upstreams (${enabledCount}/${config.upstreams.length} enabled)`)}\n`
+      `${ui.railLine()}\n${ui.section(`Upstreams (${enabledCount}/${config.upstreams.length} enabled)`)}\n`
     )
     for (const { upstream, health: h } of upstreamHealths) {
       const stateBadge = ui.badge(
@@ -279,12 +280,12 @@ export async function renderStatusReport(options: {
         : ui.red(`unreachable: ${h.error ?? 'error'}`)
       const pending = pendingByUpstream[upstream.name] ?? 0
       writeOut(
-        `  ${upstream.enabled ? ui.green('●') : ui.dim('○')} ${ui.bold(upstream.name.padEnd(14))} ${stateBadge} ${upstream.apiUrl} (${healthBadge}) | key=${maskDeviceKey(upstream.deviceKey)} | pending=${pending}\n`
+        `${ui.railLine(`${upstream.enabled ? ui.green('●') : ui.dim('○')} ${ui.bold(upstream.name.padEnd(14))} ${stateBadge} ${upstream.apiUrl} (${healthBadge}) ${ui.dim(`· key=${maskDeviceKey(upstream.deviceKey)} · pending=${pending}`)}`)}\n`
       )
     }
   }
 
-  writeOut(`\n${ui.section('Harnesses')}\n`)
+  writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
   for (const item of harnesses) {
     const badge = item.installed
       ? ui.badge('installed', 'success')
@@ -293,8 +294,11 @@ export async function renderStatusReport(options: {
         : ui.badge('not found', 'muted')
     const dot = item.installed ? ui.green('●') : item.detected ? ui.cyan('•') : ui.dim('○')
     writeOut(
-      `  ${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' | '))}\n`
+      `${ui.railLine(`${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' · '))}`)}\n`
     )
+  }
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
   }
 
   return { config, pendingSpool, relayPing }
@@ -306,9 +310,10 @@ export async function renderDoctorReport(options: {
   env: NodeJS.ProcessEnv
   writeOut: (s: string) => void
   ui: CliUi
+  embedded?: boolean
   fetchImpl?: typeof fetch
 }): Promise<void> {
-  const { registry, paths, env, writeOut, ui, fetchImpl } = options
+  const { registry, paths, env, writeOut, ui, embedded, fetchImpl } = options
   const config = await loadReporterConfig({ paths, env })
   const spool = new DiskSpoolStore({
     spoolDir: paths.spoolDir,
@@ -340,13 +345,13 @@ export async function renderDoctorReport(options: {
   const primary = upstreamHealths.find((item) => item.upstream.primary) ?? upstreamHealths[0]
   const primaryHealth = primary?.health ?? { ok: false, error: 'unreachable' }
 
-  writeOut(
-    `${ui.banner(
-      `TokTaken Reporter Doctor v${CLI_VERSION} · 本机健康诊断`,
-      '配置文件 · 遥测驱动连通性 · 死信队列 · 适配器健康自检'
-    )}\n`
-  )
-  writeOut(`\n${ui.section('核心配置与连通性')}\n`)
+  if (embedded) {
+    writeOut(`${ui.section('核心配置与连通性')}\n`)
+  } else {
+    writeOut(
+      `\n${ui.banner(`TokTaken Reporter Doctor v${CLI_VERSION} · 本机健康诊断`)}\n${ui.railLine()}\n${ui.section('核心配置与连通性')}\n`
+    )
+  }
 
   const rows: KeyValueRow[] = [
     {
@@ -405,21 +410,21 @@ export async function renderDoctorReport(options: {
       const keyText = upstream.deviceKey ? maskDeviceKey(upstream.deviceKey) : ui.yellow('MISSING')
       const pending = pendingByUpstream[upstream.name] ?? 0
       writeOut(
-        `    ${stateBadge} ${ui.bold(upstream.name)} -> ${upstream.apiUrl} | ${healthText} | key=${keyText} | pending=${pending}\n`
+        `${ui.railLine(`  ${stateBadge} ${ui.bold(upstream.name.padEnd(12))} ${upstream.apiUrl} · ${healthText} · key=${keyText} · pending=${pending}`)}\n`
       )
     }
   }
 
-  writeOut(`\n${ui.section('Harnesses')}\n`)
+  writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
   for (const status of statuses) {
     const badge = status.installed
       ? ui.badge('OK', 'success')
       : status.detected
         ? ui.badge('UNINSTALLED', 'warn')
         : ui.badge('ABSENT', 'muted')
-    writeOut(`  ${badge} ${ui.bold(status.harness)} ${ui.dim(`(${status.displayName})`)}\n`)
+    writeOut(`${ui.railLine(`${badge} ${ui.bold(status.harness)} ${ui.dim(`(${status.displayName})`)}`)}\n`)
     for (const detail of status.details) {
-      writeOut(`      ${ui.dim('│')} ${detail}\n`)
+      writeOut(`${ui.railLine(`    ${ui.dim('·')} ${ui.dim(detail)}`)}\n`)
     }
   }
 
@@ -427,11 +432,14 @@ export async function renderDoctorReport(options: {
     const logContent = await readFile(paths.logFile, 'utf8').catch(() => '')
     const tail = logContent.trim().split('\n').filter(Boolean).slice(-5)
     if (tail.length > 0) {
-      writeOut(`\n${ui.section('Recent logs')}\n`)
+      writeOut(`${ui.railLine()}\n${ui.section('Recent logs')}\n`)
       for (const line of tail) {
-        writeOut(`  ${ui.dim('│')} ${line}\n`)
+        writeOut(`${ui.railLine(ui.dim(line))}\n`)
       }
     }
+  }
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
   }
 }
 

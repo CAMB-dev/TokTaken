@@ -40,11 +40,13 @@ export interface CliUi {
   badge(label: string, tone?: BadgeTone): string
   banner(title: string, subtitle?: string): string
   section(title: string, rightHint?: string): string
+  railLine(text?: string): string
+  footer(hint?: string): string
   rule(): string
   box(lines: readonly string[], options?: { title?: string; tone?: BoxTone }): string
   kvRows(
     rows: readonly KeyValueRow[],
-    options?: { rail?: boolean; sep?: ':' | '='; minKeyWidth?: number; indent?: number }
+    options?: { rail?: boolean; sep?: ':' | '=' | ''; minKeyWidth?: number; indent?: number }
   ): string
   statusLine(
     tone: 'success' | 'warn' | 'error' | 'info' | 'muted',
@@ -97,21 +99,21 @@ export function padEndDisplay(text: string, targetWidth: number): string {
 
 export function createCliUi(options: CliUiOptions = {}): CliUi {
   const useColor = Boolean(options.useColor)
-  const baseWidth = Math.max(48, options.width ?? 66)
+  const baseWidth = Math.max(52, options.width ?? 68)
 
   const paint = (code: string, text: string): string =>
     useColor ? `${code}${text}${ANSI.reset}` : text
 
-  const tonePaint = (tone: BoxTone, text: string): string => {
+  const titleAccent = (tone: BoxTone, text: string): string => {
     switch (tone) {
       case 'cyan':
-        return paint(ANSI.cyan, text)
+        return paint(ANSI.bold + ANSI.cyan, text)
       case 'green':
-        return paint(ANSI.green, text)
+        return paint(ANSI.bold + ANSI.green, text)
       case 'yellow':
-        return paint(ANSI.yellow, text)
+        return paint(ANSI.bold + ANSI.yellow, text)
       case 'muted':
-        return paint(ANSI.dim, text)
+        return paint(ANSI.bold, text)
     }
   }
 
@@ -129,60 +131,63 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       const bracketed = `[${label}]`
       switch (tone) {
         case 'success':
-          return paint(ANSI.green + ANSI.bold, bracketed)
+          return paint(ANSI.green, bracketed)
         case 'warn':
-          return paint(ANSI.yellow + ANSI.bold, bracketed)
+          return paint(ANSI.yellow, bracketed)
         case 'error':
-          return paint(ANSI.red + ANSI.bold, bracketed)
+          return paint(ANSI.red, bracketed)
         case 'info':
-          return paint(ANSI.cyan + ANSI.bold, bracketed)
+          return paint(ANSI.cyan, bracketed)
         case 'muted':
           return paint(ANSI.dim, bracketed)
       }
     },
 
     banner(title: string, subtitle?: string): string {
-      const contentLines = subtitle ? [title, subtitle] : [title]
-      const maxContent = Math.max(...contentLines.map((line) => displayWidth(line)))
-      const innerWidth = Math.max(baseWidth - 2, maxContent + 4)
-
-      const topDashCount = Math.max(2, innerWidth - displayWidth(title) - 3)
-      const topBorder = `${paint(ANSI.cyan, '╭─')} ${paint(ANSI.bold + ANSI.cyan, title)} ${paint(
-        ANSI.cyan,
-        `${'─'.repeat(topDashCount)}╮`
+      const dashCount = Math.max(4, baseWidth - 5 - displayWidth(title) - 1)
+      const topLine = `  ${paint(ANSI.dim, '╭─')} ${paint(ANSI.bold + ANSI.cyan, title)} ${paint(
+        ANSI.dim,
+        '─'.repeat(dashCount)
       )}`
-
-      const out: string[] = [topBorder]
-      if (subtitle) {
-        const paddedSub = padEndDisplay(subtitle, innerWidth - 4)
-        out.push(
-          `${paint(ANSI.cyan, '│')}  ${paint(ANSI.dim, paddedSub)}  ${paint(ANSI.cyan, '│')}`
-        )
+      if (!subtitle) {
+        return topLine
       }
-      out.push(paint(ANSI.cyan, `╰${'─'.repeat(innerWidth)}╯`))
-      return out.join('\n')
+      return `${topLine}\n  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, subtitle)}`
     },
 
     section(title: string, rightHint?: string): string {
-      const prefix = '── '
       const titleWidth = displayWidth(title)
       if (rightHint) {
         const hintWidth = displayWidth(rightHint)
-        const middleDashes = Math.max(2, baseWidth - 3 - titleWidth - hintWidth - 2)
-        return `${paint(ANSI.cyan, prefix)}${paint(ANSI.bold, title)} ${paint(
+        const middleDashes = Math.max(3, baseWidth - 5 - titleWidth - hintWidth - 2)
+        return `  ${paint(ANSI.dim, '├─')} ${paint(ANSI.bold, title)} ${paint(
           ANSI.dim,
           '─'.repeat(middleDashes)
         )} ${paint(ANSI.dim, rightHint)}`
       }
-      const dashCount = Math.max(3, baseWidth - 3 - titleWidth - 1)
-      return `${paint(ANSI.cyan, prefix)}${paint(ANSI.bold, title)} ${paint(
+      const dashCount = Math.max(4, baseWidth - 5 - titleWidth - 1)
+      return `  ${paint(ANSI.dim, '├─')} ${paint(ANSI.bold, title)} ${paint(
         ANSI.dim,
         '─'.repeat(dashCount)
       )}`
     },
 
+    railLine(text?: string): string {
+      if (!text) {
+        return `  ${paint(ANSI.dim, '│')}`
+      }
+      return `  ${paint(ANSI.dim, '│')}  ${text}`
+    },
+
+    footer(hint?: string): string {
+      if (!hint) {
+        return `  ${paint(ANSI.dim, `╰${'─'.repeat(baseWidth - 3)}`)}`
+      }
+      return `  ${paint(ANSI.dim, '╰─')} ${paint(ANSI.dim, hint)}`
+    },
+
     rule(): string {
-      return paint(ANSI.dim, '─'.repeat(baseWidth))
+      return `  ${paint(ANSI.dim, `├${'─'.repeat(baseWidth - 3)}`)}`
     },
 
     box(lines: readonly string[], boxOptions: { title?: string; tone?: BoxTone } = {}): string {
@@ -191,33 +196,35 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       const titleWidth = title ? displayWidth(title) + 4 : 0
       const maxLineWidth =
         lines.length > 0 ? Math.max(...lines.map((line) => displayWidth(line))) : 0
-      const innerWidth = Math.max(baseWidth - 2, maxLineWidth + 4, titleWidth + 4)
+      const innerWidth = Math.max(baseWidth - 8, maxLineWidth + 4, titleWidth + 4)
 
       const out: string[] = []
       if (title) {
         const dashCount = Math.max(2, innerWidth - displayWidth(title) - 3)
         out.push(
-          `${tonePaint(tone, '╭─')} ${paint(ANSI.bold, title)} ${tonePaint(
-            tone,
+          `  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, '╭─')} ${titleAccent(tone, title)} ${paint(
+            ANSI.dim,
             `${'─'.repeat(dashCount)}╮`
           )}`
         )
       } else {
-        out.push(tonePaint(tone, `╭${'─'.repeat(innerWidth)}╮`))
+        out.push(`  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, `╭${'─'.repeat(innerWidth)}╮`)}`)
       }
 
       for (const line of lines) {
         const padded = padEndDisplay(line, innerWidth - 4)
-        out.push(`${tonePaint(tone, '│')}  ${padded}  ${tonePaint(tone, '│')}`)
+        out.push(
+          `  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, '│')}  ${padded}  ${paint(ANSI.dim, '│')}`
+        )
       }
 
-      out.push(tonePaint(tone, `╰${'─'.repeat(innerWidth)}╯`))
+      out.push(`  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, `╰${'─'.repeat(innerWidth)}╯`)}`)
       return out.join('\n')
     },
 
     kvRows(
       rows: readonly KeyValueRow[],
-      kvOptions: { rail?: boolean; sep?: ':' | '='; minKeyWidth?: number; indent?: number } = {}
+      kvOptions: { rail?: boolean; sep?: ':' | '=' | ''; minKeyWidth?: number; indent?: number } = {}
     ): string {
       if (rows.length === 0) return ''
       const rail = kvOptions.rail ?? true
@@ -227,12 +234,13 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
         kvOptions.minKeyWidth ?? 0,
         ...rows.map((row) => displayWidth(row.key))
       )
-      const prefix = rail ? `${indentSpaces}${paint(ANSI.dim, '│')} ` : indentSpaces
+      const prefix = rail ? `${indentSpaces}${paint(ANSI.dim, '│')}  ` : `${indentSpaces}   `
 
       return rows
         .map((row) => {
           const paddedKey = padEndDisplay(row.key, keyWidth)
-          return `${prefix}${paint(ANSI.dim, paddedKey)} ${paint(ANSI.dim, sep)} ${row.value}`
+          const divider = sep ? ` ${paint(ANSI.dim, sep)} ` : '   '
+          return `${prefix}${paint(ANSI.dim, paddedKey)}${divider}${row.value}`
         })
         .join('\n')
     },
@@ -242,18 +250,20 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       text: string,
       indent = 0
     ): string {
-      const pad = ' '.repeat(indent)
+      // Align with the 2-space rail spine when indent <= 2, or indent deeper inside rail blocks.
+      const extraPad = indent > 2 ? ' '.repeat(indent - 2) : ''
+      const railPrefix = `  ${paint(ANSI.dim, '│')}  ${extraPad}`
       switch (tone) {
         case 'success':
-          return `${pad}${paint(ANSI.green + ANSI.bold, '✔')} ${text}`
+          return `${railPrefix}${paint(ANSI.green + ANSI.bold, '✔')} ${text}`
         case 'warn':
-          return `${pad}${paint(ANSI.yellow + ANSI.bold, '⚠')} ${text}`
+          return `${railPrefix}${paint(ANSI.yellow + ANSI.bold, '⚠')} ${text}`
         case 'error':
-          return `${pad}${paint(ANSI.red + ANSI.bold, '✖')} ${text}`
+          return `${railPrefix}${paint(ANSI.red + ANSI.bold, '✖')} ${text}`
         case 'info':
-          return `${pad}${paint(ANSI.cyan, '•')} ${text}`
+          return `${railPrefix}${paint(ANSI.cyan, '•')} ${text}`
         case 'muted':
-          return `${pad}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`
+          return `${railPrefix}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`
       }
     },
   }

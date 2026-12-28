@@ -1037,41 +1037,40 @@ export function formatHelpText(
 ): string {
   const harnessList = registry
     .list()
-    .map((item) => `  ${ui.cyan('•')} ${ui.bold(item.id.padEnd(18))} ${item.description}`)
+    .map((item) => ui.railLine(`${ui.cyan('•')} ${ui.bold(item.id.padEnd(18))} ${ui.dim(item.description)}`))
     .join('\n')
 
-  return `${ui.banner(
-    `TokTaken Harness Telemetry Reporter v${CLI_VERSION}`,
-    'Multi-Harness LLM Token Telemetry, Realtime Stream & Historical Sync CLI'
-  )}
+  const commandRows: Array<[string, string]> = [
+    ['(no args)', 'Interactive Main Control Hub covering all CLI features'],
+    ['setup [--api-url <url>]', 'Interactive device authorization, Harness setup & historical sync'],
+    ['config [show|set|path]', 'Inspect or update API URL, device key, disabled, debug & timeout'],
+    ['upstream <subcommand>', 'Manage reporting upstreams (list | add | set | enable | disable | remove)'],
+    ['install [harness|all]', 'Interactive setup when omitted, or install a specific harness'],
+    ['uninstall <harness|all>', 'Uninstall telemetry hook/plugin for a harness'],
+    ['status [--json]', 'Check config, all upstreams reachability, spool queue & harnesses'],
+    ['sync <harness|all> [opts]', 'Scan & report historical turns (--include-reported, --since 24h, --dry-run)'],
+    ['flush [options]', 'Upload pending spooled turns (--quiet, --max <n>, --upstream <name>)'],
+    ['relay [status|serve|stop]', 'Inspect or control the local multiplexed WebSocket relay'],
+    ['doctor', 'Run full local diagnostics across all upstreams and harnesses'],
+    ['list', 'List all registered harness adapters'],
+  ]
 
+  const formattedCommands = commandRows
+    .map(([cmd, desc]) => ui.railLine(`${ui.bold(cmd.padEnd(27))} ${ui.dim(desc)}`))
+    .join('\n')
+
+  return `
+${ui.banner(`TokTaken Harness Telemetry Reporter v${CLI_VERSION}`)}
+${ui.railLine()}
 ${ui.section('Usage')}
-  toktaken                       Open interactive Main Control Hub (TTY)
-  toktaken <command> [options]   Execute a specific subcommand directly
-
+${ui.railLine(`${ui.cyan('toktaken')}                       ${ui.dim('Open interactive Main Control Hub (TTY)')}`)}
+${ui.railLine(`${ui.cyan('toktaken <command> [options]')}   ${ui.dim('Execute a specific subcommand directly')}`)}
+${ui.railLine()}
 ${ui.section('Commands')}
-  (no args)                      Interactive Main Control Hub covering all CLI features
-  setup [--api-url <url>]        Interactive device authorization, Harness setup & historical sync
-  config                         Interactive setup (or: config show | set | path)
-  config show                    Show active API URL, masked device key, upstreams, and config path
-  config set [options]           Save --api-url, --device-key, --disabled, --debug, --timeout-ms
-  upstream list [--json]         List all configured reporting upstreams (e.g. prod + staging)
-  upstream add [name] [opts]     Add an upstream (--api-url, --device-key, or omit key for browser auth)
-  upstream set <name> [opts]     Update an upstream's URL, key, enabled state, or timeout
-  upstream enable <name>         Enable reporting to a named upstream
-  upstream disable <name>        Pause reporting to a named upstream without deleting pending turns
-  upstream remove <name>         Remove a named upstream target
-  install [harness|all]          Interactive setup when no harness given, or install a specific harness
-  uninstall <harness|all>        Uninstall telemetry hook/plugin for a harness
-  status [--json]                Check config, all upstreams reachability, spool queue, and harness status
-  sync <harness|all> [options]   Scan & report historical local turns (--include-reported, --since 24h, --dry-run)
-  flush [options]                Upload pending spooled turns (--quiet, --max <n>, --upstream <name>)
-  relay [status|serve|stop]      Inspect or control the local multiplexed WebSocket relay (--quiet, --json)
-  hook <harness> <event>         Internal entrypoint invoked by harness lifecycle hooks
-  doctor                         Run full local diagnostics across all upstreams and harnesses
-  list                           List all registered harness adapters
-
+${formattedCommands}
+${ui.railLine()}
 ${ui.section('Available Harnesses')}
 ${harnessList}
+${ui.footer()}
 `
 }

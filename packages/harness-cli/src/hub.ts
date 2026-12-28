@@ -77,13 +77,6 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
   } = options
   const ui = options.ui ?? createCliUi({ useColor: false })
 
-  writeOut(
-    `\n${ui.banner(
-      `TokTaken CLI v${CLI_VERSION} · 总控控制台`,
-      '多模型编码代理 Token 遥测 · 实时流上报 · 历史同步管理中心'
-    )}\n`
-  )
-
   while (true) {
     const snapshot = await collectOverviewSnapshot({ registry, paths, env })
     const { config, pendingSpool, statuses, relayPing } = snapshot
@@ -97,35 +90,37 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
     const connectionText = !hasAnyDeviceKey
       ? ui.yellow('未绑定设备密钥（建议先运行快速授权与配置向导）')
       : config.upstreams.length <= 1
-        ? `${config.apiUrl} ${ui.dim(`· 密钥 ${maskDeviceKey(config.deviceKey)}`)}`
-        : `已启用 ${enabledUpstreams.length}/${config.upstreams.length} 个上游 ${ui.dim(`· 主上游 ${config.apiUrl}`)}`
+        ? `${config.apiUrl} ${ui.dim(`· ${maskDeviceKey(config.deviceKey)}`)}`
+        : `${enabledUpstreams.length}/${config.upstreams.length} 上游已启用 ${ui.dim(`· ${config.apiUrl}`)}`
 
     const reportingText = config.disabled
-      ? ui.yellow('已暂停 (disabled=true)')
-      : `${ui.green('正常开启')}${config.debug ? ui.dim(' · 调试日志开启') : ''}`
+      ? ui.yellow('○ 已暂停 (disabled=true)')
+      : `${ui.green('● 正常开启')}${config.debug ? ui.dim(' · 调试日志开启') : ''}`
 
     const installedPreview =
       installedStatuses.length > 0
         ? ` ${ui.dim(`(${installedStatuses.map((s) => s.harness).join(', ')})`)}`
         : ''
-    const harnessText = `已启用 ${installedStatuses.length} 个 / 已检测 ${detectedStatuses.length} 个${installedPreview}`
+    const harnessText = `${installedStatuses.length} 已启用 / ${detectedStatuses.length} 已检测${installedPreview}`
 
     const relayText = relayPing
       ? ui.green(`Relay 运行中 (pid=${relayPing.pid})`)
       : ui.dim('Relay 按需待命')
-    const queueText = `待发队列 ${pendingSpool} 条 · ${relayText}`
+    const queueText = `${pendingSpool} 条待发 ${ui.dim('·')} ${relayText}`
 
-    writeOut(`\n${ui.section('当前运行概览')}\n`)
+    writeOut(
+      `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · 遥测控制台`)}\n${ui.railLine()}\n${ui.section('当前运行概览')}\n`
+    )
     writeOut(
       `${ui.kvRows(
         [
           { key: '连接凭证', value: connectionText },
           { key: '全局上报', value: reportingText },
-          { key: 'Harness', value: harnessText },
+          { key: '上报插件', value: harnessText },
           { key: '队列中继', value: queueText },
         ],
-        { minKeyWidth: 8 }
-      )}\n\n`
+        { sep: '', minKeyWidth: 8 }
+      )}\n${ui.railLine()}\n`
     )
 
     const defaultAction: RootMenuAction = !hasAnyDeviceKey
@@ -138,66 +133,66 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
     try {
       action = await prompts.select<RootMenuAction>({
         message: '请选择要执行的操作',
-        hint: '  ↑/↓ 移动 · 1-9 快捷定位 · 回车 确认 · Esc 退出',
+        hint: '↑/↓ 选择 · 1-9 直达 · Enter 确认 · Esc 退出',
         defaultValue: defaultAction,
         options: [
           {
             value: 'setup',
             label: '快速授权与配置向导',
-            hint: '设备浏览器授权、配置 Harness 插件与历史数据上报',
+            hint: '浏览器授权绑定、配置插件与历史同步',
           },
           {
             value: 'harnesses',
-            label: '配置 Harness 上报插件',
-            hint: '勾选启用或移除各 Harness 插件，可按需同步历史数据',
+            label: '配置 Harness 插件',
+            hint: '勾选启用或卸载各工具的上报插件',
           },
           {
             value: 'sync',
-            label: '同步 / 重新上报历史数据',
-            hint: '支持全量重报（含已上报）、增量补传、指定时间范围与预览',
+            label: '同步 / 重报历史数据',
+            hint: '增量补传或全量重报本机历史会话',
           },
           {
             value: 'status',
             label: '连接状态与待发队列',
-            hint: '检测所有上游连通性、查看队列并立即刷新发送 (Flush)',
+            hint: '检测上游连通性、立即推送待发队列',
           },
           {
             value: 'upstreams',
             label: '多上游目标管理',
-            hint: '查看、新增、修改、启用/停用或删除上报上游',
+            hint: '查看、新增、启停或删除上报上游',
           },
           {
             value: 'config',
             label: '连接凭证与全局设置',
-            hint: '查看配置详情、更换密钥、暂停/恢复全局上报与调试设置',
+            hint: '更换密钥、暂停上报、超时与调试开关',
           },
           {
             value: 'relay',
             label: '实时中继服务 (Relay)',
-            hint: '查看或停止本机 WebSocket 多路复用实时中继进程',
+            hint: '查看或停止本地 WebSocket 复用进程',
           },
           {
             value: 'doctor',
             label: '健康诊断与适配器列表',
-            hint: '运行全面自检、查看死信队列/日志与支持的适配器',
+            hint: '环境自检、死信队列与支持的适配器',
           },
           {
             value: 'exit',
             label: '退出控制台',
-            hint: '离开交互式界面',
+            dividerBefore: true,
           },
         ],
       })
     } catch (error) {
       if (error instanceof PromptCancelledError) {
-        writeOut(`${ui.statusLine('info', '已退出 TokTaken 控制台。')}\n`)
+        writeOut(`${ui.footer('已退出 TokTaken 控制台。')}\n`)
         return 130
       }
       throw error
     }
 
     if (action === 'exit') {
-      writeOut(`\n${ui.statusLine('info', '已退出 TokTaken 控制台。')}\n`)
+      writeOut(`${ui.footer('已退出 TokTaken 控制台。')}\n`)
       return 0
     }
 
@@ -272,13 +267,14 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
           await runHubDoctorFlow({ registry, paths, env, prompts, writeOut, ui, fetchImpl })
           break
       }
+      writeOut(`${ui.footer()}\n`)
     } catch (error) {
       if (error instanceof PromptCancelledError) {
-        writeOut(`\n${ui.statusLine('info', '已取消当前操作，返回主菜单。')}\n`)
+        writeOut(`${ui.footer('已取消当前操作，返回主菜单。')}\n`)
         continue
       }
       const message = error instanceof Error ? error.message : String(error)
-      writeErr(`\n${ui.statusLine('error', `操作执行出错：${message}`)}\n`)
+      writeErr(`${ui.statusLine('error', `操作执行出错：${message}`)}\n${ui.footer()}\n`)
     }
   }
 }
@@ -317,7 +313,7 @@ async function runHubSyncFlow(options: {
   const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
   const syncAdapters = registry.list().filter(isSyncCapableAdapter)
 
-  writeOut(`\n${ui.section('同步 / 重新上报历史会话数据')}\n`)
+  writeOut(`${ui.railLine()}\n${ui.section('同步 / 重新上报历史会话数据')}\n`)
   if (syncAdapters.length === 0) {
     writeOut(`${ui.statusLine('warn', '当前没有支持离线历史同步的 Harness 适配器。', 2)}\n`)
     return
@@ -335,11 +331,12 @@ async function runHubSyncFlow(options: {
       {
         value: 'partial',
         label: '部分挑选 Harness',
-        hint: '自行勾选一个或多个需要扫描同步的 Harness',
+        hint: '手动勾选需要扫描同步的 Harness',
       },
       {
         value: 'back',
         label: '返回主菜单',
+        dividerBefore: true,
       },
     ],
   })
@@ -456,7 +453,7 @@ async function runHubSyncFlow(options: {
     }
   }
 
-  writeOut('\n')
+  writeOut(`${ui.railLine()}\n`)
   const result = await runHistoricalSync({
     adapters: targetAdapters,
     paths,
@@ -487,17 +484,18 @@ async function runHubStatusFlow(options: {
   const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
 
   while (true) {
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const { config, pendingSpool } = await renderStatusReport({
       registry,
       paths,
       env,
       writeOut,
       ui,
+      embedded: true,
       ...(fetchImpl ? { fetchImpl } : {}),
     })
 
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const nextAction = await prompts.select<'flush' | 'refresh' | 'back'>({
       message: '状态与队列操作',
       defaultValue: pendingSpool > 0 ? 'flush' : 'back',
@@ -544,7 +542,7 @@ async function runHubStatusFlow(options: {
       }
     }
 
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     await executeSpoolFlush({
       paths,
       env,
@@ -571,9 +569,9 @@ async function runHubUpstreamsFlow(options: {
     options
 
   while (true) {
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const config = await renderUpstreamList({ paths, env, writeOut, ui })
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
 
     const subAction = await prompts.select<
       'add-oauth' | 'add-manual' | 'edit' | 'toggle' | 'remove' | 'back'
@@ -800,9 +798,9 @@ async function runHubConfigFlow(options: {
     options
 
   while (true) {
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const config = await renderConfigShow(paths, env, writeOut, ui)
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
 
     const subAction = await prompts.select<
       'reauth' | 'manual' | 'toggle-disabled' | 'toggle-debug' | 'timeout' | 'paths' | 'back'
@@ -945,9 +943,9 @@ async function runHubRelayFlow(options: {
   const { paths, prompts, writeOut, ui } = options
 
   while (true) {
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const ping = await renderRelayStatus({ paths, writeOut, ui })
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
 
     const relayOptions: Array<{ value: 'stop' | 'refresh' | 'back'; label: string; hint?: string }> =
       []
@@ -972,7 +970,7 @@ async function runHubRelayFlow(options: {
     if (choice === 'back') return
     if (choice === 'refresh') continue
     if (choice === 'stop') {
-      writeOut('\n')
+      writeOut(`${ui.railLine()}\n`)
       await stopRelayService({ paths, writeOut, ui })
     }
   }
@@ -989,18 +987,19 @@ async function runHubDoctorFlow(options: {
 }): Promise<void> {
   const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
 
-  writeOut('\n')
+  writeOut(`${ui.railLine()}\n`)
   await renderDoctorReport({
     registry,
     paths,
     env,
     writeOut,
     ui,
+    embedded: true,
     ...(fetchImpl ? { fetchImpl } : {}),
   })
 
   while (true) {
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     const choice = await prompts.select<'list' | 'rerun' | 'back'>({
       message: '诊断与适配器选项',
       defaultValue: 'back',
@@ -1021,7 +1020,7 @@ async function runHubDoctorFlow(options: {
     })
 
     if (choice === 'back') return
-    writeOut('\n')
+    writeOut(`${ui.railLine()}\n`)
     if (choice === 'list') {
       renderHarnessList(registry, writeOut, ui)
     } else if (choice === 'rerun') {

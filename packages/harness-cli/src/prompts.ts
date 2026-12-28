@@ -1,4 +1,5 @@
 import { createInterface, emitKeypressEvents, type Key } from 'node:readline'
+import { displayWidth, padEndDisplay } from './ui.js'
 
 export class PromptCancelledError extends Error {
   constructor(message = 'Cancelled by user.') {
@@ -23,6 +24,8 @@ export interface SelectOption<T extends string = string> {
   value: T
   label: string
   hint?: string
+  /** Inserts a subtle blank rail spacer row above this option (e.g. before Exit / Back). */
+  dividerBefore?: boolean
 }
 
 export interface SelectPromptOptions<T extends string = string> {
@@ -30,6 +33,8 @@ export interface SelectPromptOptions<T extends string = string> {
   hint?: string
   options: SelectOption<T>[]
   defaultValue?: T
+  /** Show 1..9 index column (auto-enabled when 5 <= options.length <= 9 unless explicitly set). */
+  numbered?: boolean
 }
 
 export interface MultiSelectOption<T extends string = string> {
@@ -67,6 +72,8 @@ export interface TerminalPromptStreams {
   input?: TerminalInputStream
   output?: TerminalOutputStream
 }
+
+const RAIL_WIDTH = 68
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -108,7 +115,7 @@ export async function runTextPrompt(
       : options.placeholder
         ? ` ${paint(useColor, ANSI.dim, `[${options.placeholder}]`)}`
         : ''
-    const promptLine = `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}${suffix}: `
+    const promptLine = `  ${paint(useColor, ANSI.dim, '├─')} ${paint(useColor, ANSI.bold, options.message)}${suffix}: `
 
     const answer = await readSingleLine(input, output, promptLine)
     const resolved = answer.trim() || options.defaultValue || ''
@@ -116,7 +123,7 @@ export async function runTextPrompt(
     if (options.validate) {
       const err = options.validate(resolved)
       if (err) {
-        output.write(`  ${paint(useColor, ANSI.red, `✖ ${err}`)}\n`)
+        output.write(`  ${paint(useColor, ANSI.dim, '│')}  ${paint(useColor, ANSI.red, `✖ ${err}`)}\n`)
         continue
       }
     }
@@ -162,10 +169,15 @@ export async function runConfirmPrompt(
       const noPill = !value
         ? paint(useColor, ANSI.cyan + ANSI.bold, '● 否 (N)')
         : paint(useColor, ANSI.dim, '○ 否 (N)')
-      const header = `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}  ${yesPill}   ${noPill}`
-      const help = paint(useColor, ANSI.dim, '  ←/→ 切换 · Y/N 快捷选择 · 回车 确认 · Esc 取消')
-      output.write(`${header}\n${help}\n`)
-      renderedLines = 2
+      const header = formatPromptHeader(useColor, options.message)
+      const choices = `  ${paint(useColor, ANSI.dim, '│')}  ${yesPill}    ${noPill}`
+      const footer = `  ${paint(useColor, ANSI.dim, '╰─')} ${paint(
+        useColor,
+        ANSI.dim,
+        '←/→ 切换 · Y/N 快捷选择 · Enter 确认 · Esc 取消'
+      )}`
+      output.write(`${header}\n${choices}\n${footer}\n`)
+      renderedLines = 3
     }
 
     const cleanup = () => {
@@ -182,9 +194,7 @@ export async function runConfirmPrompt(
     const finish = (confirmed: boolean) => {
       clearRendered()
       cleanup()
-      output.write(
-        `${paint(useColor, ANSI.green, '✔')} ${paint(useColor, ANSI.bold, options.message)} ${paint(useColor, ANSI.cyan, confirmed ? '是' : '否')}\n`
-      )
+      output.write(formatCompletedPrompt(useColor, options.message, confirmed ? '是' : '否'))
       resolve(confirmed)
     }
 
@@ -249,6 +259,12 @@ export async function runSelectPrompt<T extends string = string>(
       : -1
   let cursor = initialIdx >= 0 ? initialIdx : 0
 
+  const showNumbers =
+    options.numbered ?? (options.options.length >= 5 && options.options.length <= 9)
+  const hasAnyHint = options.options.some((item) => Boolean(item.hint))
+  const maxLabelWidth = Math.max(...options.options.map((item) => displayWidth(item.label)))
+  const labelColWidth = hasAnyHint ? Math.min(34, maxLabelWidth + 3) : maxLabelWidth
+
   return new Promise<T>((resolve, reject) => {
     emitKeypressEvents(input)
     const wasRaw = Boolean(input.isRaw)
@@ -271,24 +287,47 @@ export async function runSelectPrompt<T extends string = string>(
 
     const render = () => {
       clearRendered()
-      const lines: string[] = []
-      lines.push(
-        `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}`
-      )
-      lines.push(
-        paint(useColor, ANSI.dim, options.hint ?? '  ↑/↓ 移动 · 回车 确认 · Esc 取消')
-      )
+      const rail = `  ${paint(useColor, ANSI.dim, '│')}`
+      const lines: string[] = [formatPromptHeader(useColor, options.message), rail]
 
       for (const [idx, item] of options.options.entries()) {
+        if (item.dividerBefore && idx > 0) {
+          lines.push(rail)
+        }
+
         const isActive = idx === cursor
-        const pointer = isActive ? paint(useColor, ANSI.cyan + ANSI.bold, '❯') : ' '
+        // Use identical 1-cell geometric circles (`●` / `○`) without an oversized `❯` chevron
+        // so active and inactive rows align to the exact pixel across CJK terminal fonts.
         const radio = isActive
           ? paint(useColor, ANSI.cyan + ANSI.bold, '●')
           : paint(useColor, ANSI.dim, '○')
-        const label = isActive ? paint(useColor, ANSI.bold, item.label) : item.label
-        const hintText = item.hint ? ` ${paint(useColor, ANSI.dim, `· ${item.hint}`)}` : ''
-        lines.push(`  ${pointer} ${radio} ${label}${hintText}`)
+        const numCol = showNumbers
+          ? isActive
+            ? ` ${paint(useColor, ANSI.cyan + ANSI.bold, String(idx + 1))} `
+            : ` ${paint(useColor, ANSI.dim, String(idx + 1))} `
+          : ' '
+
+        const paddedLabel = item.hint ? padEndDisplay(item.label, labelColWidth) : item.label
+        const styledLabel = isActive
+          ? paint(useColor, ANSI.cyan + ANSI.bold, paddedLabel)
+          : paddedLabel
+        const styledHint = item.hint
+          ? isActive
+            ? item.hint
+            : paint(useColor, ANSI.dim, item.hint)
+          : ''
+
+        lines.push(`${rail}  ${radio}${numCol}${styledLabel}${styledHint}`)
       }
+
+      lines.push(rail)
+      const footerHint = (
+        options.hint ??
+        (showNumbers
+          ? '↑/↓ 选择 · 1-9 定位 · Enter 确认 · Esc 取消'
+          : '↑/↓ 选择 · Enter 确认 · Esc 取消')
+      ).trim()
+      lines.push(`  ${paint(useColor, ANSI.dim, '╰─')} ${paint(useColor, ANSI.dim, footerHint)}`)
 
       output.write(`${lines.join('\n')}\n`)
       renderedLines = lines.length
@@ -339,9 +378,7 @@ export async function runSelectPrompt<T extends string = string>(
         const selected = options.options[cursor]!
         clearRendered()
         cleanup()
-        output.write(
-          `${paint(useColor, ANSI.green, '✔')} ${paint(useColor, ANSI.bold, options.message)} ${paint(useColor, ANSI.cyan, selected.label)}\n`
-        )
+        output.write(formatCompletedPrompt(useColor, options.message, selected.label))
         resolve(selected.value)
       }
     }
@@ -367,6 +404,9 @@ export async function runMultiSelectPrompt<T extends string = string>(
   const selected = new Set<T>(
     options.options.filter((item) => item.checked).map((item) => item.value)
   )
+  const hasAnyHint = options.options.some((item) => Boolean(item.hint))
+  const maxLabelWidth = Math.max(...options.options.map((item) => displayWidth(item.label)))
+  const labelColWidth = hasAnyHint ? Math.min(42, maxLabelWidth + 3) : maxLabelWidth
 
   return new Promise<T[]>((resolve, reject) => {
     emitKeypressEvents(input)
@@ -390,29 +430,37 @@ export async function runMultiSelectPrompt<T extends string = string>(
 
     const render = () => {
       clearRendered()
-      const lines: string[] = []
-      lines.push(
-        `${paint(useColor, ANSI.cyan, '?')} ${paint(useColor, ANSI.bold, options.message)}`
-      )
-      lines.push(
-        paint(
-          useColor,
-          ANSI.dim,
-          options.hint ?? '  ↑/↓ 移动 · 空格 选中/取消 · A 全选/全不选 · 回车 确认'
-        )
-      )
+      const rail = `  ${paint(useColor, ANSI.dim, '│')}`
+      const lines: string[] = [formatPromptHeader(useColor, options.message), rail]
 
       for (const [idx, item] of options.options.entries()) {
         const isActive = idx === cursor
         const isChecked = selected.has(item.value)
-        const pointer = isActive ? paint(useColor, ANSI.cyan + ANSI.bold, '❯') : ' '
+        // Pure 1-cell ASCII `>` vs `' '` ensures zero horizontal jitter across CJK fonts.
+        const pointer = isActive ? paint(useColor, ANSI.cyan + ANSI.bold, '>') : ' '
         const checkbox = isChecked
           ? paint(useColor, ANSI.green + ANSI.bold, '[✓]')
-          : paint(useColor, ANSI.dim, '[ ]')
-        const label = isActive ? paint(useColor, ANSI.bold, item.label) : item.label
-        const hintText = item.hint ? ` ${paint(useColor, ANSI.dim, `· ${item.hint}`)}` : ''
-        lines.push(`  ${pointer} ${checkbox} ${label}${hintText}`)
+          : isActive
+            ? paint(useColor, ANSI.cyan, '[ ]')
+            : paint(useColor, ANSI.dim, '[ ]')
+        const paddedLabel = item.hint ? padEndDisplay(item.label, labelColWidth) : item.label
+        const styledLabel = isActive
+          ? paint(useColor, ANSI.cyan + ANSI.bold, paddedLabel)
+          : paddedLabel
+        const styledHint = item.hint
+          ? isActive
+            ? item.hint
+            : paint(useColor, ANSI.dim, item.hint)
+          : ''
+
+        lines.push(`${rail}  ${pointer} ${checkbox} ${styledLabel}${styledHint}`)
       }
+
+      lines.push(rail)
+      const footerHint = (
+        options.hint ?? '↑/↓ 移动 · Space 勾选 · A 全选 · Enter 确认 · Esc 取消'
+      ).trim()
+      lines.push(`  ${paint(useColor, ANSI.dim, '╰─')} ${paint(useColor, ANSI.dim, footerHint)}`)
 
       output.write(`${lines.join('\n')}\n`)
       renderedLines = lines.length
@@ -486,9 +534,7 @@ export async function runMultiSelectPrompt<T extends string = string>(
         clearRendered()
         cleanup()
         const summaryText = summaryLabels.length > 0 ? summaryLabels.join(', ') : '未选择任何项'
-        output.write(
-          `${paint(useColor, ANSI.green, '✔')} ${paint(useColor, ANSI.bold, options.message)} ${paint(useColor, ANSI.cyan, summaryText)}\n`
-        )
+        output.write(formatCompletedPrompt(useColor, options.message, summaryText))
         resolve(orderedSelection)
       }
     }
@@ -496,6 +542,23 @@ export async function runMultiSelectPrompt<T extends string = string>(
     input.on('keypress', onKeypress)
     render()
   })
+}
+
+function formatPromptHeader(useColor: boolean, message: string): string {
+  const dashCount = Math.max(4, RAIL_WIDTH - 5 - displayWidth(message) - 1)
+  return `  ${paint(useColor, ANSI.dim, '├─')} ${paint(useColor, ANSI.bold, message)} ${paint(
+    useColor,
+    ANSI.dim,
+    '─'.repeat(dashCount)
+  )}`
+}
+
+function formatCompletedPrompt(useColor: boolean, message: string, answer: string): string {
+  return `  ${paint(useColor, ANSI.dim, '├─')} ${paint(useColor, ANSI.green, '✔')} ${paint(
+    useColor,
+    ANSI.bold,
+    message
+  )}  ${paint(useColor, ANSI.cyan, answer)}\n`
 }
 
 async function readSingleLine(
