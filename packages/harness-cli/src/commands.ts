@@ -28,18 +28,23 @@ export function formatRelayStatusBadge(ping: RelayPingResponse | null): string {
 export function renderHarnessList(
   registry: HarnessRegistry,
   writeOut: (s: string) => void,
-  ui: CliUi
+  ui: CliUi,
+  embedded = false
 ): void {
   const adapters = registry.list()
-  writeOut(`${ui.section(`Registered harnesses (${adapters.length})`)}\n`)
+  const title = `Registered harnesses (${adapters.length})`
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
   for (const adapter of adapters) {
     const aliasText =
       adapter.aliases && adapter.aliases.length > 0
         ? ` ${ui.dim(`[aliases: ${adapter.aliases.join(', ')}]`)}`
         : ''
     writeOut(
-      `${ui.railLine(`${ui.cyan('•')} ${ui.bold(adapter.id.padEnd(18))} ${adapter.displayName}${aliasText} ${ui.dim(`— ${adapter.description}`)}`)}\n`
+      `${ui.railLine(`${ui.cyan('•')} ${ui.bold(adapter.id.padEnd(18))} ${adapter.displayName}${aliasText} ${ui.dim(`— ${adapter.description}`)}`, 20)}\n`
     )
+  }
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
   }
 }
 
@@ -47,10 +52,12 @@ export async function renderConfigShow(
   paths: ReporterPaths,
   env: NodeJS.ProcessEnv,
   writeOut: (s: string) => void,
-  ui: CliUi
+  ui: CliUi,
+  embedded = false
 ): Promise<ResolvedReporterConfig> {
   const config = await loadReporterConfig({ paths, env })
-  writeOut(`${ui.section('当前连接与全局配置')}\n`)
+  const title = '当前连接与全局配置'
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
   writeOut(
     `${ui.kvRows([
       { key: 'Config file', value: paths.configFile },
@@ -73,9 +80,12 @@ export async function renderConfigShow(
       const stateLabel = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
       const badge = ui.badge(stateLabel, upstream.enabled ? 'success' : 'muted')
       writeOut(
-        `${ui.railLine(`${ui.cyan('•')} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}`)}`)}\n`
+        `${ui.railLine(`${ui.cyan('•')} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}`)}`, 16)}\n`
       )
     }
+  }
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
   }
 
   return config
@@ -87,8 +97,9 @@ export async function renderUpstreamList(options: {
   writeOut: (s: string) => void
   ui: CliUi
   asJson?: boolean
+  embedded?: boolean
 }): Promise<ResolvedReporterConfig> {
-  const { paths, env, writeOut, ui, asJson } = options
+  const { paths, env, writeOut, ui, asJson, embedded } = options
   const config = await loadReporterConfig({ paths, env })
 
   if (asJson) {
@@ -114,16 +125,18 @@ export async function renderUpstreamList(options: {
     return config
   }
 
-  writeOut(
-    `${ui.section(`Configured upstreams (${config.upstreams.length}, source=${config.sources.upstreams})`)}\n`
-  )
+  const title = `Configured upstreams (${config.upstreams.length}, source=${config.sources.upstreams})`
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
   for (const upstream of config.upstreams) {
     const label = `${upstream.enabled ? 'enabled' : 'disabled'}${upstream.primary ? ', primary' : ''}`
     const badge = ui.badge(label, upstream.enabled ? 'success' : 'muted')
     const dot = upstream.enabled ? ui.green('●') : ui.dim('○')
     writeOut(
-      `${ui.railLine(`${dot} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms`)}`)}\n`
+      `${ui.railLine(`${dot} ${ui.bold(upstream.name.padEnd(14))} ${badge} ${upstream.apiUrl}  ${ui.dim(`key=${maskDeviceKey(upstream.deviceKey)}  timeout=${upstream.timeoutMs}ms`)}`, 16)}\n`
     )
+  }
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
   }
 
   return config
@@ -280,7 +293,7 @@ export async function renderStatusReport(options: {
         : ui.red(`unreachable: ${h.error ?? 'error'}`)
       const pending = pendingByUpstream[upstream.name] ?? 0
       writeOut(
-        `${ui.railLine(`${upstream.enabled ? ui.green('●') : ui.dim('○')} ${ui.bold(upstream.name.padEnd(14))} ${stateBadge} ${upstream.apiUrl} (${healthBadge}) ${ui.dim(`· key=${maskDeviceKey(upstream.deviceKey)} · pending=${pending}`)}`)}\n`
+        `${ui.railLine(`${upstream.enabled ? ui.green('●') : ui.dim('○')} ${ui.bold(upstream.name.padEnd(14))} ${stateBadge} ${upstream.apiUrl} (${healthBadge}) ${ui.dim(`· key=${maskDeviceKey(upstream.deviceKey)} · pending=${pending}`)}`, 17)}\n`
       )
     }
   }
@@ -294,7 +307,7 @@ export async function renderStatusReport(options: {
         : ui.badge('not found', 'muted')
     const dot = item.installed ? ui.green('●') : item.detected ? ui.cyan('•') : ui.dim('○')
     writeOut(
-      `${ui.railLine(`${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' · '))}`)}\n`
+      `${ui.railLine(`${dot} ${ui.bold(item.harness.padEnd(18))} ${badge} ${ui.dim(item.details.join(' · '))}`, 21)}\n`
     )
   }
   if (!embedded) {
@@ -494,8 +507,9 @@ export async function renderRelayStatus(options: {
   writeOut: (s: string) => void
   ui: CliUi
   asJson?: boolean
+  embedded?: boolean
 }): Promise<RelayPingResponse | null> {
-  const { paths, writeOut, ui, asJson } = options
+  const { paths, writeOut, ui, asJson, embedded } = options
   const client = new RelayClient({ socketPath: paths.relaySocketPath })
   const ping = await client.ping()
 
@@ -522,7 +536,8 @@ export async function renderRelayStatus(options: {
     return ping
   }
 
-  writeOut(`${ui.section('本机多路复用实时中继 (Relay)')}\n`)
+  const title = '本机多路复用实时中继 (Relay)'
+  writeOut(`${embedded ? ui.section(title) : `\n${ui.banner(title)}`}\n`)
   const rows: KeyValueRow[] = [
     { key: 'Relay', value: formatRelayStatusBadge(ping) },
     { key: 'Socket', value: paths.relaySocketPath },
@@ -532,6 +547,9 @@ export async function renderRelayStatus(options: {
     rows.push({ key: 'Queued RT', value: `${ping.pendingRealtimeCount} request(s)` })
   }
   writeOut(`${ui.kvRows(rows, { minKeyWidth: 9 })}\n`)
+  if (!embedded) {
+    writeOut(`${ui.footer()}\n`)
+  }
   return ping
 }
 

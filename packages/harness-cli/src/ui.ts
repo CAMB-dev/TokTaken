@@ -1,4 +1,5 @@
 export const CLI_VERSION = '0.2.0'
+export const DEFAULT_CARD_OUTER_WIDTH = 88
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -12,8 +13,9 @@ const ANSI = {
   magenta: '\x1b[35m',
 } as const
 
-// Matches standard CSI SGR escape sequences.
-const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*m/g
+// Matches standard CSI ANSI escape sequences (SGR colors, cursor visibility, erase).
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[A-Za-z]/g
+const ANSI_TOKEN_RE = /(\x1b\[[0-9;]*m)/g
 
 export type BadgeTone = 'success' | 'warn' | 'error' | 'info' | 'muted'
 export type BoxTone = 'cyan' | 'green' | 'yellow' | 'muted'
@@ -30,6 +32,7 @@ export interface KeyValueRow {
 
 export interface CliUi {
   readonly useColor: boolean
+  /** Outer width of the 4-sided card (excluding 2-space left margin). */
   readonly width: number
   bold(text: string): string
   dim(text: string): string
@@ -40,7 +43,7 @@ export interface CliUi {
   badge(label: string, tone?: BadgeTone): string
   banner(title: string, subtitle?: string): string
   section(title: string, rightHint?: string): string
-  railLine(text?: string): string
+  railLine(text?: string, continuationIndent?: number): string
   footer(hint?: string): string
   rule(): string
   box(lines: readonly string[], options?: { title?: string; tone?: BoxTone }): string
@@ -53,6 +56,18 @@ export interface CliUi {
     text: string,
     indent?: number
   ): string
+}
+
+export function resolveCardOuterWidth(explicitWidth?: number, columns?: number): number {
+  if (typeof explicitWidth === 'number' && Number.isFinite(explicitWidth)) {
+    return Math.max(58, Math.round(explicitWidth))
+  }
+  const termCols =
+    columns ?? (process.stdout.isTTY ? process.stdout.columns : undefined)
+  if (typeof termCols === 'number' && termCols > 0) {
+    return Math.max(58, Math.min(DEFAULT_CARD_OUTER_WIDTH, termCols - 4))
+  }
+  return DEFAULT_CARD_OUTER_WIDTH
 }
 
 export function resolveUseColor(options: {
@@ -75,6 +90,12 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI_ESCAPE_RE, '')
 }
 
+export function charDisplayWidth(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0
+  if (code === 0) return 0
+  return isFullwidthCodePoint(code) ? 2 : 1
+}
+
 /**
  * Computes terminal column width accounting for East Asian Wide / Fullwidth CJK characters.
  */
@@ -82,9 +103,7 @@ export function displayWidth(text: string): number {
   const plain = stripAnsi(text)
   let width = 0
   for (const ch of plain) {
-    const code = ch.codePointAt(0) ?? 0
-    if (code === 0) continue
-    width += isFullwidthCodePoint(code) ? 2 : 1
+    width += charDisplayWidth(ch)
   }
   return width
 }
@@ -97,9 +116,159 @@ export function padEndDisplay(text: string, targetWidth: number): string {
   return `${text}${' '.repeat(targetWidth - current)}`
 }
 
+/**
+ * Truncates an ANSI-styled string to fit within `maxWidth` display columns.
+ */
+export function truncateAnsiDisplay(text: string, maxWidth: number): string {
+  if (displayWidth(text) <= maxWidth) {
+    return text
+  }
+  if (maxWidth <= 3) {
+    return '.'.repeat(Math.max(0, maxWidth))
+  }
+  const limit = maxWidth - 3
+  const parts = text.split(ANSI_TOKEN_RE)
+  let out = ''
+  let width = 0
+  let hasAnsi = false
+
+  for (const part of parts) {
+    if (!part) continue
+    if (part.startsWith('\x1b[')) {
+      out += part
+      hasAnsi = true
+      continue
+    }
+    for (const ch of part) {
+      const w = charDisplayWidth(ch)
+      if (width + w > limit) {
+        return `${out}...${hasAnsi ? ANSI.reset : ''}`
+      }
+      out += ch
+      width += w
+    }
+  }
+  return `${out}...${hasAnsi ? ANSI.reset : ''}`
+}
+
+/**
+ * Wraps an ANSI-styled string into lines of at most `maxWidth` display columns,
+ * preserving active ANSI SGR codes across line breaks and padding every line to
+ * exact `maxWidth` columns so right-hand box borders align to the exact character cell.
+ */
+export function wrapAndPadAnsiLines(
+  text: string,
+  maxWidth: number,
+  continuationIndent = 0
+): string[] {
+  if (maxWidth <= 4) {
+    return [padEndDisplay(stripAnsi(text).slice(0, Math.max(1, maxWidth)), Math.max(1, maxWidth))]
+  }
+
+  if (text.length === 0) {
+    return [' '.repeat(maxWidth)]
+  }
+
+  if (displayWidth(text) <= maxWidth) {
+    return [padEndDisplay(text, maxWidth)]
+  }
+
+  const clampedIndent = Math.min(Math.max(0, continuationIndent), Math.floor(maxWidth / 2))
+  const indentPrefix = ' '.repeat(clampedIndent)
+
+  const parts = text.split(ANSI_TOKEN_RE)
+  const lines: string[] = []
+  let activeSgr: string[] = []
+  let currentLine = ''
+  let currentWidth = 0
+
+  const flushLine = () => {
+    const closeReset = activeSgr.length > 0 ? ANSI.reset : ''
+    const pad = ' '.repeat(Math.max(0, maxWidth - currentWidth))
+    lines.push(`${currentLine}${closeReset}${pad}`)
+    currentLine = `${indentPrefix}${activeSgr.join('')}`
+    currentWidth = clampedIndent
+  }
+
+  for (const part of parts) {
+    if (!part) continue
+    if (part.startsWith('\x1b[')) {
+      if (part === ANSI.reset) {
+        activeSgr = []
+      } else {
+        activeSgr.push(part)
+      }
+      currentLine += part
+      continue
+    }
+
+    for (const ch of part) {
+      const w = charDisplayWidth(ch)
+      if (currentWidth + w > maxWidth) {
+        flushLine()
+      }
+      currentLine += ch
+      currentWidth += w
+    }
+  }
+
+  if (currentWidth > clampedIndent || lines.length === 0) {
+    const closeReset = activeSgr.length > 0 ? ANSI.reset : ''
+    const pad = ' '.repeat(Math.max(0, maxWidth - currentWidth))
+    lines.push(`${currentLine}${closeReset}${pad}`)
+  }
+
+  return lines
+}
+
+export function formatFramedRow(
+  useColor: boolean,
+  outerWidth: number,
+  content = '',
+  continuationIndent = 0
+): string {
+  const border = useColor ? `${ANSI.dim}│${ANSI.reset}` : '│'
+  const innerWidth = Math.max(10, outerWidth - 6)
+  const wrapped = wrapAndPadAnsiLines(content, innerWidth, continuationIndent)
+  return wrapped.map((line) => `  ${border}  ${line}  ${border}`).join('\n')
+}
+
+export function formatFramedHeader(
+  useColor: boolean,
+  outerWidth: number,
+  corner: '╭' | '├' | '╰',
+  endCorner: '╮' | '┤' | '╯',
+  styledTitle?: string,
+  styledRightHint?: string
+): string {
+  const paintDim = (s: string) => (useColor ? `${ANSI.dim}${s}${ANSI.reset}` : s)
+
+  if (!styledTitle) {
+    return `  ${paintDim(`${corner}${'─'.repeat(Math.max(2, outerWidth - 2))}${endCorner}`)}`
+  }
+
+  const maxTitleCols = outerWidth - 7
+  const safeTitle =
+    displayWidth(styledTitle) > maxTitleCols
+      ? truncateAnsiDisplay(styledTitle, maxTitleCols)
+      : styledTitle
+  const titleWidth = displayWidth(safeTitle)
+
+  if (styledRightHint) {
+    const hintWidth = displayWidth(styledRightHint)
+    if (titleWidth + hintWidth + 8 <= outerWidth) {
+      const middleDashes = Math.max(2, outerWidth - titleWidth - hintWidth - 7)
+      return `  ${paintDim(`${corner}─`)} ${safeTitle} ${paintDim('─'.repeat(middleDashes))} ${styledRightHint} ${paintDim(`─${endCorner}`)}`
+    }
+  }
+
+  const dashCount = Math.max(2, outerWidth - titleWidth - 5)
+  return `  ${paintDim(`${corner}─`)} ${safeTitle} ${paintDim(`${'─'.repeat(dashCount)}${endCorner}`)}`
+}
+
 export function createCliUi(options: CliUiOptions = {}): CliUi {
   const useColor = Boolean(options.useColor)
-  const baseWidth = Math.max(52, options.width ?? 68)
+  const outerWidth = resolveCardOuterWidth(options.width)
 
   const paint = (code: string, text: string): string =>
     useColor ? `${code}${text}${ANSI.reset}` : text
@@ -117,9 +286,12 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
     }
   }
 
+  const row = (content = '', continuationIndent = 0): string =>
+    formatFramedRow(useColor, outerWidth, content, continuationIndent)
+
   return {
     useColor,
-    width: baseWidth,
+    width: outerWidth,
     bold: (text) => paint(ANSI.bold, text),
     dim: (text) => paint(ANSI.dim, text),
     cyan: (text) => paint(ANSI.cyan, text),
@@ -144,81 +316,68 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
     },
 
     banner(title: string, subtitle?: string): string {
-      const dashCount = Math.max(4, baseWidth - 5 - displayWidth(title) - 1)
-      const topLine = `  ${paint(ANSI.dim, '╭─')} ${paint(ANSI.bold + ANSI.cyan, title)} ${paint(
-        ANSI.dim,
-        '─'.repeat(dashCount)
-      )}`
+      const topLine = formatFramedHeader(
+        useColor,
+        outerWidth,
+        '╭',
+        '╮',
+        paint(ANSI.bold + ANSI.cyan, title)
+      )
       if (!subtitle) {
         return topLine
       }
-      return `${topLine}\n  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, subtitle)}`
+      return `${topLine}\n${row(paint(ANSI.dim, subtitle))}`
     },
 
     section(title: string, rightHint?: string): string {
-      const titleWidth = displayWidth(title)
-      if (rightHint) {
-        const hintWidth = displayWidth(rightHint)
-        const middleDashes = Math.max(3, baseWidth - 5 - titleWidth - hintWidth - 2)
-        return `  ${paint(ANSI.dim, '├─')} ${paint(ANSI.bold, title)} ${paint(
-          ANSI.dim,
-          '─'.repeat(middleDashes)
-        )} ${paint(ANSI.dim, rightHint)}`
-      }
-      const dashCount = Math.max(4, baseWidth - 5 - titleWidth - 1)
-      return `  ${paint(ANSI.dim, '├─')} ${paint(ANSI.bold, title)} ${paint(
-        ANSI.dim,
-        '─'.repeat(dashCount)
-      )}`
+      return formatFramedHeader(
+        useColor,
+        outerWidth,
+        '├',
+        '┤',
+        paint(ANSI.bold, title),
+        rightHint ? paint(ANSI.dim, rightHint) : undefined
+      )
     },
 
-    railLine(text?: string): string {
-      if (!text) {
-        return `  ${paint(ANSI.dim, '│')}`
-      }
-      return `  ${paint(ANSI.dim, '│')}  ${text}`
+    railLine(text?: string, continuationIndent = 0): string {
+      return row(text ?? '', continuationIndent)
     },
 
     footer(hint?: string): string {
-      if (!hint) {
-        return `  ${paint(ANSI.dim, `╰${'─'.repeat(baseWidth - 3)}`)}`
-      }
-      return `  ${paint(ANSI.dim, '╰─')} ${paint(ANSI.dim, hint)}`
+      return formatFramedHeader(
+        useColor,
+        outerWidth,
+        '╰',
+        '╯',
+        hint ? paint(ANSI.dim, hint) : undefined
+      )
     },
 
     rule(): string {
-      return `  ${paint(ANSI.dim, `├${'─'.repeat(baseWidth - 3)}`)}`
+      return formatFramedHeader(useColor, outerWidth, '├', '┤')
     },
 
     box(lines: readonly string[], boxOptions: { title?: string; tone?: BoxTone } = {}): string {
       const tone = boxOptions.tone ?? 'cyan'
-      const title = boxOptions.title
-      const titleWidth = title ? displayWidth(title) + 4 : 0
-      const maxLineWidth =
-        lines.length > 0 ? Math.max(...lines.map((line) => displayWidth(line))) : 0
-      const innerWidth = Math.max(baseWidth - 8, maxLineWidth + 4, titleWidth + 4)
-
       const out: string[] = []
-      if (title) {
-        const dashCount = Math.max(2, innerWidth - displayWidth(title) - 3)
+      if (boxOptions.title) {
         out.push(
-          `  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, '╭─')} ${titleAccent(tone, title)} ${paint(
-            ANSI.dim,
-            `${'─'.repeat(dashCount)}╮`
-          )}`
+          formatFramedHeader(
+            useColor,
+            outerWidth,
+            '├',
+            '┤',
+            titleAccent(tone, boxOptions.title)
+          )
         )
       } else {
-        out.push(`  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, `╭${'─'.repeat(innerWidth)}╮`)}`)
+        out.push(formatFramedHeader(useColor, outerWidth, '├', '┤'))
       }
-
       for (const line of lines) {
-        const padded = padEndDisplay(line, innerWidth - 4)
-        out.push(
-          `  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, '│')}  ${padded}  ${paint(ANSI.dim, '│')}`
-        )
+        out.push(row(line))
       }
-
-      out.push(`  ${paint(ANSI.dim, '│')}  ${paint(ANSI.dim, `╰${'─'.repeat(innerWidth)}╯`)}`)
+      out.push(formatFramedHeader(useColor, outerWidth, '├', '┤'))
       return out.join('\n')
     },
 
@@ -227,20 +386,22 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       kvOptions: { rail?: boolean; sep?: ':' | '=' | ''; minKeyWidth?: number; indent?: number } = {}
     ): string {
       if (rows.length === 0) return ''
-      const rail = kvOptions.rail ?? true
       const sep = kvOptions.sep ?? ':'
-      const indentSpaces = ' '.repeat(kvOptions.indent ?? 2)
+      const extraIndent =
+        kvOptions.indent !== undefined && kvOptions.indent > 2
+          ? ' '.repeat(kvOptions.indent - 2)
+          : ''
       const keyWidth = Math.max(
         kvOptions.minKeyWidth ?? 0,
-        ...rows.map((row) => displayWidth(row.key))
+        ...rows.map((item) => displayWidth(item.key))
       )
-      const prefix = rail ? `${indentSpaces}${paint(ANSI.dim, '│')}  ` : `${indentSpaces}   `
+      const divider = sep ? ` ${paint(ANSI.dim, sep)} ` : '   '
+      const contIndent = displayWidth(extraIndent) + keyWidth + 3
 
       return rows
-        .map((row) => {
-          const paddedKey = padEndDisplay(row.key, keyWidth)
-          const divider = sep ? ` ${paint(ANSI.dim, sep)} ` : '   '
-          return `${prefix}${paint(ANSI.dim, paddedKey)}${divider}${row.value}`
+        .map((item) => {
+          const paddedKey = padEndDisplay(item.key, keyWidth)
+          return row(`${extraIndent}${paint(ANSI.dim, paddedKey)}${divider}${item.value}`, contIndent)
         })
         .join('\n')
     },
@@ -250,20 +411,20 @@ export function createCliUi(options: CliUiOptions = {}): CliUi {
       text: string,
       indent = 0
     ): string {
-      // Align with the 2-space rail spine when indent <= 2, or indent deeper inside rail blocks.
       const extraPad = indent > 2 ? ' '.repeat(indent - 2) : ''
-      const railPrefix = `  ${paint(ANSI.dim, '│')}  ${extraPad}`
+      const contIndent = extraPad.length + 2
+      // Use strictly 1-cell non-emoji glyphs (`✓`, `!`, `✗`, `•`, `○`) so right border `│` never shifts.
       switch (tone) {
         case 'success':
-          return `${railPrefix}${paint(ANSI.green + ANSI.bold, '✔')} ${text}`
+          return row(`${extraPad}${paint(ANSI.green + ANSI.bold, '✓')} ${text}`, contIndent)
         case 'warn':
-          return `${railPrefix}${paint(ANSI.yellow + ANSI.bold, '⚠')} ${text}`
+          return row(`${extraPad}${paint(ANSI.yellow + ANSI.bold, '!')} ${text}`, contIndent)
         case 'error':
-          return `${railPrefix}${paint(ANSI.red + ANSI.bold, '✖')} ${text}`
+          return row(`${extraPad}${paint(ANSI.red + ANSI.bold, '✗')} ${text}`, contIndent)
         case 'info':
-          return `${railPrefix}${paint(ANSI.cyan, '•')} ${text}`
+          return row(`${extraPad}${paint(ANSI.cyan, '•')} ${text}`, contIndent)
         case 'muted':
-          return `${railPrefix}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`
+          return row(`${extraPad}${paint(ANSI.dim, '○')} ${paint(ANSI.dim, text)}`, contIndent)
       }
     },
   }

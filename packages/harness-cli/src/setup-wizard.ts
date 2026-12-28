@@ -765,12 +765,14 @@ function createPollingWaiter(options: {
   let cancelled = false
   let pendingReject: ((err: Error) => void) | null = null
   let pendingTimer: ReturnType<typeof setTimeout> | null = null
-  let dotCount = 0
+  const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+  let frameIdx = 0
 
   const renderLine = () => {
-    const dots = '.'.repeat((dotCount % 3) + 1).padEnd(3, ' ')
-    dotCount += 1
-    writeOut(`\r\x1b[2K  ⏳ 正在等待浏览器确认授权${dots} ${ui.dim('(按 Ctrl+C 或 Esc 取消)')}`)
+    const frame = spinnerFrames[frameIdx % spinnerFrames.length]!
+    frameIdx += 1
+    const content = `${ui.cyan(frame)} 正在等待浏览器确认授权... ${ui.dim('(按 Ctrl+C 或 Esc 取消)')}`
+    writeOut(`\r\x1b[2K${ui.railLine(content)}`)
   }
 
   const input = process.stdin

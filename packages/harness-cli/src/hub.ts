@@ -570,7 +570,7 @@ async function runHubUpstreamsFlow(options: {
 
   while (true) {
     writeOut(`${ui.railLine()}\n`)
-    const config = await renderUpstreamList({ paths, env, writeOut, ui })
+    const config = await renderUpstreamList({ paths, env, writeOut, ui, embedded: true })
     writeOut(`${ui.railLine()}\n`)
 
     const subAction = await prompts.select<
@@ -799,7 +799,7 @@ async function runHubConfigFlow(options: {
 
   while (true) {
     writeOut(`${ui.railLine()}\n`)
-    const config = await renderConfigShow(paths, env, writeOut, ui)
+    const config = await renderConfigShow(paths, env, writeOut, ui, true)
     writeOut(`${ui.railLine()}\n`)
 
     const subAction = await prompts.select<
@@ -944,7 +944,7 @@ async function runHubRelayFlow(options: {
 
   while (true) {
     writeOut(`${ui.railLine()}\n`)
-    const ping = await renderRelayStatus({ paths, writeOut, ui })
+    const ping = await renderRelayStatus({ paths, writeOut, ui, embedded: true })
     writeOut(`${ui.railLine()}\n`)
 
     const relayOptions: Array<{ value: 'stop' | 'refresh' | 'back'; label: string; hint?: string }> =
@@ -1022,7 +1022,7 @@ async function runHubDoctorFlow(options: {
     if (choice === 'back') return
     writeOut(`${ui.railLine()}\n`)
     if (choice === 'list') {
-      renderHarnessList(registry, writeOut, ui)
+      renderHarnessList(registry, writeOut, ui, true)
     } else if (choice === 'rerun') {
       await renderDoctorReport({
         registry,
@@ -1030,6 +1030,7 @@ async function runHubDoctorFlow(options: {
         env,
         writeOut,
         ui,
+        embedded: true,
         ...(fetchImpl ? { fetchImpl } : {}),
       })
     }
