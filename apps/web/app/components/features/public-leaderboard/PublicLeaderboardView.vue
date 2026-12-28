@@ -68,12 +68,7 @@ useHead({
     />
 
     <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
-      <PublicLeaderboardHero
-        v-model:range="range"
-        v-model:sort-by="sortBy"
-        :summary="leaderboard?.summary ?? null"
-        :is-fetching="isFetching"
-      />
+      <PublicLeaderboardHero :summary="leaderboard?.summary ?? null" />
 
       <div class="space-y-5">
         <PublicLeaderboardBanner
@@ -81,6 +76,12 @@ useHead({
           :viewer-entry="viewerEntry"
           :sort-by="sortBy"
           @open-settings="openSettingsDialog('public-profile')"
+        />
+
+        <PublicLeaderboardToolbar
+          v-model:range="range"
+          v-model:sort-by="sortBy"
+          :is-fetching="isFetching"
         />
 
         <PublicLeaderboardSkeleton v-if="isInitialLoading" />

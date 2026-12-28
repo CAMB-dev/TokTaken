@@ -90,12 +90,10 @@ useHead(() => ({
 
       <div v-else-if="profileData" class="space-y-5">
         <PublicProfileHero
-          v-model:range="range"
           :profile="profileData.profile"
           :summary="profileData.summary"
           :heatmap-summary="profileData.heatmap.summary"
           :top-model="profileData.topModel"
-          :is-fetching="isFetching"
           @open-poster="posterDialogOpen = true"
         />
 
@@ -105,6 +103,8 @@ useHead(() => ({
           :display-name="profileData.profile.displayName"
           :slug="profileData.profile.personalSlug"
         />
+
+        <PublicProfileRangeBar v-model="range" :is-fetching="isFetching" />
 
         <PublicProfileKpiGrid
           :summary="profileData.summary"
