@@ -1,5 +1,6 @@
 export * from './api/envelope.js'
 export * from './auth/auth.js'
+export * from './cli/version.js'
 export * from './device/device.js'
 export * from './device/device_auth.js'
 export * from './organization/organization.js'

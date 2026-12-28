@@ -15,6 +15,7 @@ export interface DeviceSummary {
   keyPrefix: string
   keyRotatedAt: string | null
   lastSeenAt: string | null
+  clientVersion: string | null
   revokedAt: string | null
   createdAt: string
   updatedAt: string | null

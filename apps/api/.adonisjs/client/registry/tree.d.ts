@@ -5,6 +5,9 @@ export interface ApiDefinition {
   health: {
     show: typeof routes['health.show']
   }
+  cli: {
+    version: typeof routes['cli.version']
+  }
   auth: {
     providers: typeof routes['auth.providers']
     session: typeof routes['auth.session']

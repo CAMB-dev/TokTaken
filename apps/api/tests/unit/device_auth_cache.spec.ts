@@ -36,7 +36,11 @@ import MemoryRealtimeTelemetryStore from '#telemetry/realtime/memory_realtime_st
 class CountingDeviceRepository {
   readonly records = new Map<string, Device>()
   findByKeyHashCalls = 0
-  touchCalls: Array<{ deviceId: string; ipAddress: string | null }> = []
+  touchCalls: Array<{
+    deviceId: string
+    ipAddress: string | null
+    clientVersion: string | null
+  }> = []
   failTouchLastSeen = false
 
   async listPersonalByOwner(userId: number, status?: DeviceStatus): Promise<Device[]> {
@@ -80,6 +84,7 @@ class CountingDeviceRepository {
     device.keyRotatedAt = null
     device.lastSeenAt = null
     device.lastSeenIp = null
+    device.clientVersion = null
     device.revokedAt = null
     device.createdAt = DateTime.utc()
     device.updatedAt = device.createdAt
@@ -114,11 +119,25 @@ class CountingDeviceRepository {
     this.records.delete(device.id)
   }
 
-  async touchLastSeen(deviceId: string, ipAddress?: string | null): Promise<void> {
+  async touchLastSeen(
+    deviceId: string,
+    ipAddress?: string | null,
+    clientVersion?: string | null
+  ): Promise<void> {
     if (this.failTouchLastSeen) {
       throw new Error('simulated touch write failure')
     }
-    this.touchCalls.push({ deviceId, ipAddress: ipAddress ?? null })
+    if (clientVersion) {
+      const device = this.records.get(deviceId)
+      if (device) {
+        device.clientVersion = clientVersion
+      }
+    }
+    this.touchCalls.push({
+      deviceId,
+      ipAddress: ipAddress ?? null,
+      clientVersion: clientVersion ?? null,
+    })
   }
 }
 
@@ -412,5 +431,45 @@ test.group('DeviceAuthService 60s In-Memory Cache & Revocation Hooks', () => {
     unsubscribe()
     authService.invalidateDevice('another-id')
     assert.lengthOf(events, 4)
+  })
+
+  test('records reported clientVersion on device and immediately persists version changes within throttle window', async ({
+    assert,
+  }) => {
+    const { deviceRepo, deviceService, authService } = createHarness()
+    authService.configureCache({ ttlMs: 60_000, touchIntervalMs: 60_000 })
+
+    const created = await deviceService.createDevice(12, {
+      name: 'Versioned Mac',
+      kind: 'mac',
+    })
+    assert.isNull(created.device.clientVersion)
+
+    const t0 = 1_760_000_000_000
+    await authService.authenticate(created.deviceKey, '10.0.0.10', {
+      nowMs: t0,
+      clientVersion: '0.1.0',
+    })
+    assert.equal(deviceRepo.touchCalls.length, 1)
+    assert.equal(deviceRepo.touchCalls[0]?.clientVersion, '0.1.0')
+
+    // Same version inside throttle window -> does not trigger extra DB write
+    await authService.authenticate(created.deviceKey, '10.0.0.10', {
+      nowMs: t0 + 10_000,
+      clientVersion: '0.1.0',
+    })
+    assert.equal(deviceRepo.touchCalls.length, 1)
+
+    // Upgraded version inside throttle window -> triggers immediate background touch
+    await authService.authenticate(created.deviceKey, '10.0.0.10', {
+      nowMs: t0 + 20_000,
+      clientVersion: '0.2.0',
+    })
+    await Promise.resolve()
+    assert.equal(deviceRepo.touchCalls.length, 2)
+    assert.equal(deviceRepo.touchCalls[1]?.clientVersion, '0.2.0')
+
+    const summary = await deviceService.getDevice(12, created.device.id)
+    assert.equal(summary.clientVersion, '0.2.0')
   })
 })

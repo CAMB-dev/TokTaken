@@ -1,5 +1,7 @@
 import {
   REALTIME_WS_INGEST_PATH,
+  TOKTAKEN_CLIENT_VERSION_HEADER,
+  normalizeClientVersion,
   type TelemetryIngestWsClientMessage,
   type TelemetryIngestWsServerMessage,
   type TelemetryRealtimeIngestInput,
@@ -14,12 +16,12 @@ import {
   type TokTakenTransportClient,
 } from './client.js'
 import type { ReporterLogger } from './types.js'
+import { REPORTER_VERSION } from './version.js'
 
 const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_KEEP_ALIVE_INTERVAL_MS = 45_000
 const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 10_000
 const DEFAULT_WS_UNSUPPORTED_COOLDOWN_MS = 60_000
-const RELAY_USER_AGENT = 'toktaken-harness-relay/0.1.0'
 
 class WsUpgradeFallbackError extends Error {
   readonly httpStatus: number | undefined
@@ -45,6 +47,7 @@ export interface UpstreamWsIngestClientOptions {
   keepAliveIntervalMs?: number
   keepAliveTimeoutMs?: number
   wsUnsupportedCooldownMs?: number
+  clientVersion?: string
   fetchImpl?: typeof fetch
   httpClient?: TokTakenIngestClient
   logger?: ReporterLogger
@@ -81,6 +84,7 @@ export class UpstreamWsIngestClient implements TokTakenTransportClient {
   private readonly keepAliveIntervalMs: number
   private readonly keepAliveTimeoutMs: number
   private readonly wsUnsupportedCooldownMs: number
+  private readonly clientVersion: string
   private readonly httpClient: TokTakenIngestClient
   private readonly logger: ReporterLogger | undefined
   private readonly webSocketFactory: (url: string, options: ClientOptions) => WebSocket
@@ -106,6 +110,7 @@ export class UpstreamWsIngestClient implements TokTakenTransportClient {
       options.keepAliveTimeoutMs ?? Math.min(this.timeoutMs, DEFAULT_KEEP_ALIVE_TIMEOUT_MS)
     this.wsUnsupportedCooldownMs =
       options.wsUnsupportedCooldownMs ?? DEFAULT_WS_UNSUPPORTED_COOLDOWN_MS
+    this.clientVersion = normalizeClientVersion(options.clientVersion) ?? REPORTER_VERSION
     this.logger = options.logger
     this.httpClient =
       options.httpClient ??
@@ -113,6 +118,7 @@ export class UpstreamWsIngestClient implements TokTakenTransportClient {
         apiUrl: this.apiUrl,
         deviceKey: this.deviceKey,
         timeoutMs: this.timeoutMs,
+        clientVersion: this.clientVersion,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       })
     this.webSocketFactory =
@@ -386,7 +392,8 @@ export class UpstreamWsIngestClient implements TokTakenTransportClient {
       const socket = this.webSocketFactory(this.wsUrl, {
         headers: {
           Authorization: `Bearer ${this.deviceKey}`,
-          'User-Agent': RELAY_USER_AGENT,
+          'User-Agent': `toktaken-harness-relay/${this.clientVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: this.clientVersion,
         },
         handshakeTimeout: this.timeoutMs,
       })

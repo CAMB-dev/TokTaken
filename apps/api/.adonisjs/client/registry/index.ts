@@ -14,6 +14,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"health"]],
     types: placeholder as Registry['health.show']['types'],
   },
+  'cli.version': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/cli/version',
+    tokens: [[0,"api"],[0,"v1"],[0,"cli"],[0,"version"]],
+    types: placeholder as Registry['cli.version']['types'],
+  },
   'auth.providers': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/auth/providers',

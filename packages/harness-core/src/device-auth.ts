@@ -1,15 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type {
-  ApiErrorResponse,
-  ApiSuccessResponse,
-  CreateDeviceAuthSessionRequest,
-  CreateDeviceAuthSessionResponse,
-  DeviceKind,
-  ExchangeDeviceAuthCodeRequest,
-  ExchangeDeviceAuthCodeResponse,
-  PollDeviceAuthSessionRequest,
-  PollDeviceAuthSessionResponse,
+import {
+  TOKTAKEN_CLIENT_VERSION_HEADER,
+  normalizeClientVersion,
+  type ApiErrorResponse,
+  type ApiSuccessResponse,
+  type CreateDeviceAuthSessionRequest,
+  type CreateDeviceAuthSessionResponse,
+  type DeviceKind,
+  type ExchangeDeviceAuthCodeRequest,
+  type ExchangeDeviceAuthCodeResponse,
+  type PollDeviceAuthSessionRequest,
+  type PollDeviceAuthSessionResponse,
 } from '@toktaken/shared'
+import { REPORTER_VERSION } from './version.js'
 
 export interface PkcePair {
   codeVerifier: string
@@ -32,6 +35,7 @@ export interface TokTakenDeviceAuthClientOptions {
   apiUrl: string
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  clientVersion?: string
 }
 
 export function generatePkcePair(): PkcePair {
@@ -59,11 +63,13 @@ export class TokTakenDeviceAuthClient {
   private readonly apiUrl: string
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
+  private readonly clientVersion: string
 
   constructor(options: TokTakenDeviceAuthClientOptions) {
     this.apiUrl = options.apiUrl.replace(/\/+$/, '')
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.clientVersion = normalizeClientVersion(options.clientVersion) ?? REPORTER_VERSION
   }
 
   async createSession(
@@ -93,7 +99,8 @@ export class TokTakenDeviceAuthClient {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'user-agent': 'toktaken-harness-reporter/0.2.0',
+          'user-agent': `toktaken-harness-reporter/${this.clientVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: this.clientVersion,
         },
         body: JSON.stringify(payload),
         signal: controller.signal,

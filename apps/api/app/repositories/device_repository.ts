@@ -72,12 +72,18 @@ export default class DeviceRepository {
     await device.delete()
   }
 
-  async touchLastSeen(deviceId: string, ipAddress?: string | null): Promise<void> {
-    await Device.query()
-      .where('id', deviceId)
-      .update({
-        last_seen_at: new Date(),
-        last_seen_ip: ipAddress ?? null,
-      })
+  async touchLastSeen(
+    deviceId: string,
+    ipAddress?: string | null,
+    clientVersion?: string | null
+  ): Promise<void> {
+    const patch: Record<string, unknown> = {
+      last_seen_at: new Date(),
+      last_seen_ip: ipAddress ?? null,
+    }
+    if (clientVersion && clientVersion.trim().length > 0) {
+      patch.client_version = clientVersion.trim()
+    }
+    await Device.query().where('id', deviceId).update(patch)
   }
 }

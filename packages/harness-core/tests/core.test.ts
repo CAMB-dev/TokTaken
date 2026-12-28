@@ -653,4 +653,70 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     assert.equal(recorded[0]?.url, 'https://api.toktaken.test/api/v1/device-auth/poll')
     assert.equal(recorded[0]?.ua, 'toktaken-harness-reporter/0.2.0')
   })
+
+  it('TokTakenIngestClient sends dynamic client version headers on ingest and fetches CLI version info', async () => {
+    const requests: Array<{ url: string; headers: Record<string, string> }> = []
+    const client = new TokTakenIngestClient({
+      apiUrl: 'https://api.toktaken.test',
+      deviceKey: 'tt_dev_testkey1234567890',
+      fetchImpl: async (input, init) => {
+        const url = String(input)
+        const headers = Object.fromEntries(
+          Object.entries((init?.headers as Record<string, string> | undefined) ?? {}).map(
+            ([k, v]) => [k.toLowerCase(), v]
+          )
+        )
+        requests.push({ url, headers })
+
+        if (url.includes('/api/v1/cli/version')) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                packageName: '@toktaken/harness-cli',
+                latestVersion: '0.3.0',
+                minSupportedVersion: '0.2.0',
+                upgradeCommand: 'npm i -g @toktaken/harness-cli@latest',
+                releaseNotesUrl: 'https://github.com/Hanmo123/TokTaken/releases',
+                message: null,
+                currentVersion: '0.2.0',
+                updateAvailable: true,
+                updateRequired: false,
+                checkedAt: '2026-12-28T12:00:00.000Z',
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: 'turn-ver-1',
+              sessionId: 'sess-ver-1',
+              deviceId: 'dev_1',
+              acceptedRequests: 1,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } }
+        )
+      },
+    })
+
+    await client.ingestTurn(sampleTurn())
+    const versionInfo = await client.fetchCliVersion()
+
+    assert.equal(requests.length, 2)
+    assert.equal(requests[0]?.headers['user-agent'], 'toktaken-harness-reporter/0.2.0')
+    assert.equal(requests[0]?.headers['x-toktaken-client-version'], '0.2.0')
+    assert.equal(
+      requests[1]?.url,
+      'https://api.toktaken.test/api/v1/cli/version?current=0.2.0'
+    )
+    assert.equal(requests[1]?.headers['x-toktaken-client-version'], '0.2.0')
+    assert.equal(versionInfo.latestVersion, '0.3.0')
+    assert.equal(versionInfo.updateAvailable, true)
+    assert.equal(versionInfo.updateRequired, false)
+  })
 })

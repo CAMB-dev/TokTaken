@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
+import { TOKTAKEN_CLIENT_VERSION_HEADER } from '@toktaken/shared'
 import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
 import DeviceAuthService from '#services/device_auth_service'
 
@@ -15,8 +16,14 @@ export default class DeviceAuthMiddleware {
       ctx.request.header('authorization'),
       ctx.request.header('x-toktaken-device-key')
     )
+    const clientVersion = deviceAuthService.extractClientVersionFromHeaders(
+      ctx.request.header(TOKTAKEN_CLIENT_VERSION_HEADER),
+      ctx.request.header('user-agent')
+    )
 
-    ctx.authenticatedDevice = await deviceAuthService.authenticate(rawKey, ctx.request.ip())
+    ctx.authenticatedDevice = await deviceAuthService.authenticate(rawKey, ctx.request.ip(), {
+      clientVersion,
+    })
     return next()
   }
 }

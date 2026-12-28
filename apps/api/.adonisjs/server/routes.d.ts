@@ -5,6 +5,7 @@ type ParamValue = string | number | bigint | boolean
 export type ScannedRoutes = {
   ALL: {
     'health.show': { paramsTuple?: []; params?: {} }
+    'cli.version': { paramsTuple?: []; params?: {} }
     'auth.providers': { paramsTuple?: []; params?: {} }
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.logout': { paramsTuple?: []; params?: {} }
@@ -60,6 +61,7 @@ export type ScannedRoutes = {
   }
   GET: {
     'health.show': { paramsTuple?: []; params?: {} }
+    'cli.version': { paramsTuple?: []; params?: {} }
     'auth.providers': { paramsTuple?: []; params?: {} }
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }
@@ -92,6 +94,7 @@ export type ScannedRoutes = {
   }
   HEAD: {
     'health.show': { paramsTuple?: []; params?: {} }
+    'cli.version': { paramsTuple?: []; params?: {} }
     'auth.providers': { paramsTuple?: []; params?: {} }
     'auth.session': { paramsTuple?: []; params?: {} }
     'auth.oauth.redirect': { paramsTuple: [ParamValue]; params: {'provider': ParamValue} }

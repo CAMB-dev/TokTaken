@@ -57,6 +57,14 @@ export default await Env.create(new URL('../', import.meta.url), {
   DORIS_PASSWORD: Env.schema.secret.optional(),
   DORIS_DATABASE: Env.schema.string.optional(),
 
+  // CLI Version & Upgrade Metadata
+  CLI_PACKAGE_NAME: Env.schema.string.optional(),
+  CLI_LATEST_VERSION: Env.schema.string.optional(),
+  CLI_MIN_SUPPORTED_VERSION: Env.schema.string.optional(),
+  CLI_UPGRADE_COMMAND: Env.schema.string.optional(),
+  CLI_RELEASE_NOTES_URL: Env.schema.string.optional(),
+  CLI_UPDATE_MESSAGE: Env.schema.string.optional(),
+
   // CORS
   CORS_ORIGINS: Env.schema.string.optional(),
 })

@@ -1,5 +1,9 @@
 import { inject } from '@adonisjs/core'
-import type { DeviceKind } from '@toktaken/shared'
+import {
+  extractClientVersionFromHeaders as extractSharedClientVersionFromHeaders,
+  normalizeClientVersion,
+  type DeviceKind,
+} from '@toktaken/shared'
 import DeviceKeyGenerator from '#auth/device/device_key_generator'
 import type { AuthenticatedDeviceContext } from '#dtos/device_dto'
 import { InvalidDeviceKeyException } from '#exceptions/device_exception'
@@ -20,6 +24,11 @@ export const DEFAULT_DEVICE_AUTH_CACHE_MAX_ENTRIES = 5_000
 
 export interface InvalidateDeviceOptions {
   disconnectSockets?: boolean
+}
+
+export interface AuthenticateDeviceOptions {
+  nowMs?: number
+  clientVersion?: string | null
 }
 
 export type DeviceInvalidatedListener = (
@@ -44,6 +53,7 @@ export default class DeviceAuthService {
   readonly #cacheByKeyHash = new Map<string, CachedDeviceAuthEntry>()
   readonly #keyHashesByDeviceId = new Map<string, Set<string>>()
   readonly #lastTouchedAtByDeviceId = new Map<string, number>()
+  readonly #lastClientVersionByDeviceId = new Map<string, string>()
   readonly #invalidatedListeners = new Set<DeviceInvalidatedListener>()
 
   #ttlMs = DEFAULT_DEVICE_AUTH_CACHE_TTL_MS
@@ -84,11 +94,25 @@ export default class DeviceAuthService {
     return directKey && directKey.length > 0 ? directKey : null
   }
 
+  extractClientVersionFromHeaders(
+    clientVersionHeader?: string | null,
+    userAgentHeader?: string | null
+  ): string | null {
+    return extractSharedClientVersionFromHeaders(clientVersionHeader, userAgentHeader)
+  }
+
   async authenticate(
     rawKey: string | null | undefined,
     clientIp?: string | null,
-    nowMs = Date.now()
+    optionsOrNowMs?: number | AuthenticateDeviceOptions
   ): Promise<AuthenticatedDeviceContext> {
+    const nowMs =
+      typeof optionsOrNowMs === 'number' ? optionsOrNowMs : (optionsOrNowMs?.nowMs ?? Date.now())
+    const clientVersion =
+      typeof optionsOrNowMs === 'object' && optionsOrNowMs !== null
+        ? normalizeClientVersion(optionsOrNowMs.clientVersion)
+        : null
+
     const normalizedKey = rawKey?.trim()
     if (!normalizedKey || !this.keyGenerator.isValidKeyFormat(normalizedKey)) {
       throw new InvalidDeviceKeyException()
@@ -107,11 +131,12 @@ export default class DeviceAuthService {
         this.#cacheByKeyHash.delete(keyHash)
         this.#cacheByKeyHash.set(keyHash, cached)
 
-        // Best-effort, non-blocking throttled touch on cache hit
-        if (this.#shouldTouchLastSeen(cached.context.deviceId, nowMs)) {
-          this.#recordTouched(cached.context.deviceId, nowMs)
+        // Best-effort, non-blocking throttled touch on cache hit; immediately persist
+        // when the device reports a new/changed client version.
+        if (this.#shouldTouchLastSeen(cached.context.deviceId, nowMs, clientVersion)) {
+          this.#recordTouched(cached.context.deviceId, nowMs, clientVersion)
           void this.deviceRepository
-            .touchLastSeen(cached.context.deviceId, clientIp ?? null)
+            .touchLastSeen(cached.context.deviceId, clientIp ?? null, clientVersion)
             .catch(() => {
               // Best-effort heartbeat timestamp update should never fail authentication.
             })
@@ -133,10 +158,15 @@ export default class DeviceAuthService {
       throw new InvalidDeviceKeyException('Device key has been revoked.')
     }
 
-    if (this.#shouldTouchLastSeen(device.id, nowMs)) {
-      this.#recordTouched(device.id, nowMs)
+    const existingRecordedVersion = normalizeClientVersion(device.clientVersion)
+    if (existingRecordedVersion && !this.#lastClientVersionByDeviceId.has(device.id)) {
+      this.#recordClientVersion(device.id, existingRecordedVersion)
+    }
+
+    if (this.#shouldTouchLastSeen(device.id, nowMs, clientVersion)) {
+      this.#recordTouched(device.id, nowMs, clientVersion)
       try {
-        await this.deviceRepository.touchLastSeen(device.id, clientIp ?? null)
+        await this.deviceRepository.touchLastSeen(device.id, clientIp ?? null, clientVersion)
       } catch {
         // Best-effort heartbeat timestamp update should not block device authentication.
       }
@@ -182,6 +212,7 @@ export default class DeviceAuthService {
 
     if (disconnectSockets) {
       this.#lastTouchedAtByDeviceId.delete(deviceId)
+      this.#lastClientVersionByDeviceId.delete(deviceId)
     }
 
     for (const listener of this.#invalidatedListeners) {
@@ -204,18 +235,22 @@ export default class DeviceAuthService {
     this.#cacheByKeyHash.clear()
     this.#keyHashesByDeviceId.clear()
     this.#lastTouchedAtByDeviceId.clear()
+    this.#lastClientVersionByDeviceId.clear()
   }
 
   get cacheSize(): number {
     return this.#cacheByKeyHash.size
   }
 
-  #shouldTouchLastSeen(deviceId: string, nowMs: number): boolean {
+  #shouldTouchLastSeen(deviceId: string, nowMs: number, clientVersion: string | null): boolean {
+    if (clientVersion && this.#lastClientVersionByDeviceId.get(deviceId) !== clientVersion) {
+      return true
+    }
     const lastTouchedAt = this.#lastTouchedAtByDeviceId.get(deviceId)
     return lastTouchedAt === undefined || nowMs - lastTouchedAt >= this.#touchIntervalMs
   }
 
-  #recordTouched(deviceId: string, nowMs: number): void {
+  #recordTouched(deviceId: string, nowMs: number, clientVersion: string | null): void {
     this.#lastTouchedAtByDeviceId.delete(deviceId)
     this.#lastTouchedAtByDeviceId.set(deviceId, nowMs)
     while (this.#lastTouchedAtByDeviceId.size > this.#maxEntries) {
@@ -224,6 +259,21 @@ export default class DeviceAuthService {
         break
       }
       this.#lastTouchedAtByDeviceId.delete(oldestDeviceId)
+    }
+    if (clientVersion) {
+      this.#recordClientVersion(deviceId, clientVersion)
+    }
+  }
+
+  #recordClientVersion(deviceId: string, clientVersion: string): void {
+    this.#lastClientVersionByDeviceId.delete(deviceId)
+    this.#lastClientVersionByDeviceId.set(deviceId, clientVersion)
+    while (this.#lastClientVersionByDeviceId.size > this.#maxEntries) {
+      const oldestDeviceId = this.#lastClientVersionByDeviceId.keys().next().value
+      if (oldestDeviceId === undefined) {
+        break
+      }
+      this.#lastClientVersionByDeviceId.delete(oldestDeviceId)
     }
   }
 

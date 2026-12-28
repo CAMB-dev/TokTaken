@@ -78,8 +78,10 @@ export class DeviceAuthSessionSchema extends BaseModel {
 }
 
 export class DeviceSchema extends BaseModel {
-  static $columns = ['createdAt', 'description', 'id', 'keyHash', 'keyPrefix', 'keyRotatedAt', 'kind', 'lastSeenAt', 'lastSeenIp', 'name', 'organizationId', 'ownerUserId', 'revokedAt', 'status', 'updatedAt'] as const
+  static $columns = ['clientVersion', 'createdAt', 'description', 'id', 'keyHash', 'keyPrefix', 'keyRotatedAt', 'kind', 'lastSeenAt', 'lastSeenIp', 'name', 'organizationId', 'ownerUserId', 'revokedAt', 'status', 'updatedAt'] as const
   $columns = DeviceSchema.$columns
+  @column()
+  declare clientVersion: string | null
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
   @column()

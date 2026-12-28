@@ -230,6 +230,7 @@ export default class DeviceService {
       keyPrefix: device.keyPrefix,
       keyRotatedAt: device.keyRotatedAt?.toISO() ?? null,
       lastSeenAt: device.lastSeenAt?.toISO() ?? null,
+      clientVersion: device.clientVersion ?? null,
       revokedAt: device.revokedAt?.toISO() ?? null,
       createdAt: device.createdAt.toISO() ?? new Date().toISOString(),
       updatedAt: device.updatedAt?.toISO() ?? null,

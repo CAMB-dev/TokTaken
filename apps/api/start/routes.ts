@@ -21,6 +21,7 @@ router.get('/', () => {
 router
   .group(() => {
     router.get('health', [controllers.Health, 'show']).as('health.show')
+    router.get('cli/version', [controllers.CliVersion, 'show']).as('cli.version')
 
     router
       .group(() => {

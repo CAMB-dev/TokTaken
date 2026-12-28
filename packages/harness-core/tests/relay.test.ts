@@ -70,7 +70,11 @@ async function startMockIngestServer(options: MockIngestServerOptions = {}) {
   let wsConnections = 0
   let pingFrames = 0
   let pingJsonMessages = 0
-  const upgradeHeaders: Array<{ auth: string | undefined; userAgent: string | undefined }> = []
+  const upgradeHeaders: Array<{
+    auth: string | undefined
+    userAgent: string | undefined
+    clientVersion: string | string[] | undefined
+  }> = []
   const wsRealtimePayloads: TelemetryRealtimeIngestInput[] = []
   const wsTurnBatches: TelemetryTurnIngestInput[][] = []
   const httpRealtimePayloads: TelemetryRealtimeIngestInput[] = []
@@ -235,6 +239,7 @@ async function startMockIngestServer(options: MockIngestServerOptions = {}) {
     upgradeHeaders.push({
       auth: req.headers.authorization,
       userAgent: req.headers['user-agent'],
+      clientVersion: req.headers['x-toktaken-client-version'],
     })
 
     if (options.disableWebSocket || req.url !== REALTIME_WS_INGEST_PATH) {
@@ -503,7 +508,8 @@ describe('RelayServer, RelayClient & UpstreamWsIngestClient', () => {
       assert.equal(mockServer.wsUpgrades, 1)
       assert.equal(mockServer.wsConnections, 1)
       assert.equal(mockServer.upgradeHeaders[0]?.auth, 'Bearer tt_dev_ws_mux_key_123456')
-      assert.equal(mockServer.upgradeHeaders[0]?.userAgent, 'toktaken-harness-relay/0.1.0')
+      assert.equal(mockServer.upgradeHeaders[0]?.userAgent, 'toktaken-harness-relay/0.2.0')
+      assert.equal(mockServer.upgradeHeaders[0]?.clientVersion, '0.2.0')
       assert.equal(mockServer.httpRealtimePayloads.length, 0)
       assert.equal(mockServer.httpTurnBatches.length, 0)
 

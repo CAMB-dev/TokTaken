@@ -10,6 +10,7 @@ import type { ResolvedSessionConfig } from '@adonisjs/session/types'
 import {
   REALTIME_WS_DASHBOARD_PATH,
   REALTIME_WS_INGEST_PATH,
+  TOKTAKEN_CLIENT_VERSION_HEADER,
   type TelemetryIngestWsServerMessage,
   type TelemetryRealtimeWsServerMessage,
 } from '@toktaken/shared'
@@ -198,7 +199,13 @@ export default class RealtimeWsGateway {
       const authHeader = firstHeaderValue(req.headers['authorization'])
       const keyHeader = firstHeaderValue(req.headers['x-toktaken-device-key'])
       const rawKey = this.deviceAuthService.extractKeyFromHeaders(authHeader, keyHeader)
-      deviceContext = await this.deviceAuthService.authenticate(rawKey, extractClientIp(req))
+      const clientVersion = this.deviceAuthService.extractClientVersionFromHeaders(
+        firstHeaderValue(req.headers[TOKTAKEN_CLIENT_VERSION_HEADER]),
+        firstHeaderValue(req.headers['user-agent'])
+      )
+      deviceContext = await this.deviceAuthService.authenticate(rawKey, extractClientIp(req), {
+        clientVersion,
+      })
     } catch {
       rejectUpgrade(socket, 401, 'Unauthorized')
       return

@@ -5,6 +5,7 @@
 
 export const controllers = {
   Auth: () => import('#controllers/auth_controller'),
+  CliVersion: () => import('#controllers/cli_version_controller'),
   DeviceAuth: () => import('#controllers/device_auth_controller'),
   Devices: () => import('#controllers/devices_controller'),
   Health: () => import('#controllers/health_controller'),

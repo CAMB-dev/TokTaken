@@ -1,4 +1,6 @@
-export const CLI_VERSION = '0.2.0'
+import { resolvePackageVersion } from '@toktaken/harness-core'
+
+export const CLI_VERSION = resolvePackageVersion(import.meta.url, '0.2.0')
 export const DEFAULT_CARD_OUTER_WIDTH = 88
 
 const ANSI = {

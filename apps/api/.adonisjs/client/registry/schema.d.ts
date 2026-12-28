@@ -21,6 +21,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/health_controller').default['show']>>>
     }
   }
+  'cli.version': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/cli/version'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/cli_version').cliVersionQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/cli_version_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/cli_version_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/cli_version_controller').default['show']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'auth.providers': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/auth/providers'

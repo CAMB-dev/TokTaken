@@ -1,12 +1,17 @@
 import {
+  CLI_VERSION_ENDPOINT_PATH,
   REALTIME_HTTP_INGEST_PATH,
+  TOKTAKEN_CLIENT_VERSION_HEADER,
+  normalizeClientVersion,
   type ApiErrorResponse,
   type ApiSuccessResponse,
+  type CliVersionInfoResponse,
   type TelemetryRealtimeIngestInput,
   type TelemetryTurnBatchIngestResponse,
   type TelemetryTurnIngestInput,
   type TelemetryTurnIngestResponse,
 } from '@toktaken/shared'
+import { REPORTER_VERSION } from './version.js'
 
 export interface HealthCheckResult {
   ok: boolean
@@ -55,6 +60,8 @@ export interface TokTakenIngestClientOptions {
   deviceKey: string | null
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  /** Reporter/CLI version reported in `X-TokTaken-Client-Version` and `User-Agent` headers */
+  clientVersion?: string
 }
 
 export class TokTakenIngestClient implements TokTakenTransportClient {
@@ -62,12 +69,14 @@ export class TokTakenIngestClient implements TokTakenTransportClient {
   private readonly deviceKey: string | null
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
+  private readonly clientVersion: string
 
   constructor(options: TokTakenIngestClientOptions) {
     this.apiUrl = options.apiUrl.replace(/\/+$/, '')
     this.deviceKey = options.deviceKey
     this.timeoutMs = options.timeoutMs ?? 5_000
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.clientVersion = normalizeClientVersion(options.clientVersion) ?? REPORTER_VERSION
   }
 
   async ingestTurn(payload: TelemetryTurnIngestInput): Promise<TelemetryTurnIngestResponse> {
@@ -121,7 +130,8 @@ export class TokTakenIngestClient implements TokTakenTransportClient {
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${this.deviceKey}`,
-          'user-agent': 'toktaken-harness-reporter/0.1.0',
+          'user-agent': `toktaken-harness-reporter/${this.clientVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: this.clientVersion,
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
@@ -165,6 +175,10 @@ export class TokTakenIngestClient implements TokTakenTransportClient {
     try {
       const response = await this.fetchImpl(`${this.apiUrl}/api/v1/health`, {
         method: 'GET',
+        headers: {
+          'user-agent': `toktaken-harness-reporter/${this.clientVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: this.clientVersion,
+        },
         signal: controller.signal,
       })
       const parsed = safeJsonParse(await response.text()) as {
@@ -195,6 +209,67 @@ export class TokTakenIngestClient implements TokTakenTransportClient {
     }
   }
 
+  /**
+   * Queries the server's public CLI version endpoint (`GET /api/v1/cli/version`)
+   * to discover the latest available version and whether an update is available/required.
+   */
+  async fetchCliVersion(currentVersion?: string): Promise<CliVersionInfoResponse> {
+    const reportedVersion = normalizeClientVersion(currentVersion) ?? this.clientVersion
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+
+    try {
+      const query = `?current=${encodeURIComponent(reportedVersion)}`
+      const response = await this.fetchImpl(`${this.apiUrl}${CLI_VERSION_ENDPOINT_PATH}${query}`, {
+        method: 'GET',
+        headers: {
+          'user-agent': `toktaken-harness-reporter/${reportedVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: reportedVersion,
+        },
+        signal: controller.signal,
+      })
+
+      const text = await response.text()
+      const parsed = safeJsonParse(text)
+
+      if (!response.ok) {
+        const apiErr = (parsed as ApiErrorResponse | null)?.error
+        const status = response.status
+        throw new IngestHttpError({
+          message: apiErr?.message || `HTTP ${status} from TokTaken CLI version endpoint`,
+          status,
+          code: apiErr?.code ?? `HTTP_${status}`,
+          retryable: status >= 500 || status === 408 || status === 429,
+        })
+      }
+
+      const success = parsed as ApiSuccessResponse<CliVersionInfoResponse> | null
+      if (!success?.data) {
+        throw new IngestHttpError({
+          message: 'Unexpected empty response body from TokTaken CLI version endpoint.',
+          status: response.status,
+          code: 'E_INVALID_RESPONSE',
+          retryable: true,
+        })
+      }
+
+      return success.data
+    } catch (error) {
+      if (error instanceof IngestHttpError) {
+        throw error
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new IngestHttpError({
+        message: `Network error fetching CLI version info: ${message}`,
+        status: 0,
+        code: 'E_NETWORK_ERROR',
+        retryable: true,
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private async postIngestJson<TData>(endpointPath: string, payload: unknown): Promise<TData> {
     if (!this.deviceKey) {
       throw new IngestHttpError({
@@ -215,7 +290,8 @@ export class TokTakenIngestClient implements TokTakenTransportClient {
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${this.deviceKey}`,
-          'user-agent': 'toktaken-harness-reporter/0.1.0',
+          'user-agent': `toktaken-harness-reporter/${this.clientVersion}`,
+          [TOKTAKEN_CLIENT_VERSION_HEADER]: this.clientVersion,
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
