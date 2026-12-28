@@ -641,8 +641,9 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       // Scripted Main Hub navigation:
       // 1. Root menu -> 'harnesses' -> enable ['claude-code'] -> historical sync select 'none'
       // 2. Root menu -> 'sync' -> scope 'all' -> range 'all' -> mode 'reupload' (re-reports historical data)
-      // 3. Root menu -> 'config' -> 'toggle-debug' -> 'back'
-      // 4. Root menu -> 'exit'
+      // 3. Root menu -> 'websocket' -> 'back'
+      // 4. Root menu -> 'config' -> 'toggle-debug' -> 'back'
+      // 5. Root menu -> 'exit'
       const { adapter: prompts, seenSelectOptions } = createScriptedPrompts({
         selects: [
           'harnesses',
@@ -651,6 +652,8 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
           'all',
           'all',
           'reupload',
+          'websocket',
+          'back',
           'config',
           'toggle-debug',
           'back',
@@ -676,6 +679,10 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       assert.equal(exitCode, 0)
       assert.match(stdout, /TokTaken CLI/)
       assert.match(stdout, /运行状态/)
+      assert.match(stdout, /已启用0个 \/ 共5个 Harness/)
+      assert.match(stdout, /WebSocket/)
+      assert.match(stdout, /无积压数据/)
+      assert.match(stdout, /本地 WebSocket 进程/)
       assert.match(stdout, /Flush result: sent=2/)
       assert.match(stdout, /已退出 TokTaken 控制台/)
 

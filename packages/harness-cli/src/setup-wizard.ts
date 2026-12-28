@@ -393,7 +393,7 @@ export async function runHarnessConfigurationStep(
     writeOut(
       `${ui.statusLine(
         'success',
-        `配置完成：已启用 ${installedCount} 个 Harness${removedCount > 0 ? `，已移除 ${removedCount} 个` : ''}。`
+        `配置完成：已启用${installedCount}个 Harness${removedCount > 0 ? `，已移除${removedCount}个` : ''}。`
       )}\n`
     )
   }

@@ -6,6 +6,7 @@ import {
   normalizeUpstreamName,
   RelayClient,
   removeUpstreamConfig,
+  TokTakenIngestClient,
   updateStoredConfig,
   updateUpstreamConfig,
   upsertUpstreamConfig,
@@ -18,8 +19,6 @@ import {
   renderConfigShow,
   renderDoctorReport,
   renderHarnessList,
-  renderRelayStatus,
-  renderStatusReport,
   renderUpstreamList,
   stopRelayService,
 } from './commands.js'
@@ -35,6 +34,7 @@ import {
   runHistoricalSync,
 } from './sync-runner.js'
 import { CLI_VERSION, createCliUi, type CliUi } from './ui.js'
+import { createTerminalViewport, type TerminalViewport } from './viewport.js'
 
 export interface InteractiveHubOptions {
   registry: HarnessRegistry
@@ -53,12 +53,16 @@ export interface InteractiveHubOptions {
 type RootMenuAction =
   | 'harnesses'
   | 'sync'
-  | 'status'
+  | 'websocket'
   | 'upstreams'
   | 'config'
-  | 'relay'
   | 'doctor'
   | 'exit'
+
+interface FlashNotice {
+  tone: 'success' | 'warn' | 'error' | 'info'
+  text: string
+}
 
 export async function runInteractiveHub(options: InteractiveHubOptions): Promise<number> {
   const {
@@ -74,192 +78,261 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
     hasCustomStdout,
   } = options
   const ui = options.ui ?? createCliUi({ useColor: false })
+  const viewport = createTerminalViewport({
+    enabled:
+      Boolean(process.stdin.isTTY && process.stdout.isTTY) &&
+      !hasCustomStdout &&
+      env.TOKTAKEN_NO_ALT_SCREEN !== '1',
+    writeOut,
+  })
 
-  while (true) {
-    const snapshot = await collectOverviewSnapshot({ registry, paths, env })
-    const { config, pendingSpool, statuses, relayPing } = snapshot
+  let rootNotice: FlashNotice | null = null
+  viewport.enter()
 
-    const installedStatuses = statuses.filter((s) => s.installed)
-    const detectedStatuses = statuses.filter((s) => s.detected)
-    const enabledUpstreams = config.upstreams.filter((u) => u.enabled)
-    const hasAnyDeviceKey =
-      Boolean(config.deviceKey) || config.upstreams.some((u) => Boolean(u.deviceKey))
+  try {
+    while (true) {
+      viewport.clear()
+      const snapshot = await collectOverviewSnapshot({ registry, paths, env })
+      const { config, pendingSpool, statuses, relayPing } = snapshot
 
-    const addressText = !hasAnyDeviceKey
-      ? ui.yellow('未绑定设备（请先在「设备绑定与设置」中完成授权）')
-      : config.upstreams.length <= 1
-        ? `${config.apiUrl} ${ui.dim(`· ${maskDeviceKey(config.deviceKey)}`)}`
-        : enabledUpstreams.length === config.upstreams.length
-          ? `${config.apiUrl} ${ui.dim(`等 ${config.upstreams.length} 个地址`)}`
-          : `${config.apiUrl} ${ui.dim(`(已开启 ${enabledUpstreams.length}/${config.upstreams.length} 个地址)`)}`
+      const installedStatuses = statuses.filter((s) => s.installed)
+      const enabledUpstreams = config.upstreams.filter((u) => u.enabled)
+      const hasAnyDeviceKey =
+        Boolean(config.deviceKey) || config.upstreams.some((u) => Boolean(u.deviceKey))
 
-    const reportingText = config.disabled
-      ? ui.yellow('○ 已暂停')
-      : `${ui.green('● 正常')}${config.debug ? ui.dim(' · 调试日志已开') : ''}`
+      const addressText = !hasAnyDeviceKey
+        ? ui.yellow('未绑定设备（请先在「设备绑定与设置」中完成授权）')
+        : config.upstreams.length <= 1
+          ? `${config.apiUrl} ${ui.dim(`· ${maskDeviceKey(config.deviceKey)}`)}`
+          : enabledUpstreams.length === config.upstreams.length
+            ? `${config.apiUrl} ${ui.dim(`等${config.upstreams.length}个地址`)}`
+            : `${config.apiUrl} ${ui.dim(`(已开启${enabledUpstreams.length}/${config.upstreams.length}个地址)`)}`
 
-    const installedPreview =
-      installedStatuses.length > 0
-        ? ` ${ui.dim(`(${installedStatuses.map((s) => s.harness).join(', ')})`)}`
-        : ''
-    const pluginText =
-      detectedStatuses.length === 0 && installedStatuses.length === 0
-        ? ui.dim('本机暂未发现支持的编码工具')
-        : `已启用 ${installedStatuses.length} 个 / 本机可用 ${detectedStatuses.length} 个${installedPreview}`
+      const reportingText = config.disabled
+        ? ui.yellow('○ 已暂停')
+        : `${ui.green('● 正常')}${config.debug ? ui.dim(' · 调试日志已开') : ''}`
 
-    const spoolText =
-      pendingSpool > 0 ? ui.yellow(`${pendingSpool} 条数据待补发`) : '无待发数据'
-    const serviceText = relayPing
-      ? ui.green('实时连接运行中')
-      : ui.dim('按需自动连接')
-    const transferText = `${spoolText} ${ui.dim('·')} ${serviceText}`
+      const installedPreview =
+        installedStatuses.length > 0
+          ? ` ${ui.dim(`(${installedStatuses.map((s) => s.harness).join(', ')})`)}`
+          : ''
+      const pluginText = `已启用${installedStatuses.length}个 / 共${statuses.length}个 Harness${installedPreview}`
 
-    writeOut(
-      `\n${ui.banner(`TokTaken CLI v${CLI_VERSION}`)}\n${ui.railLine()}\n${ui.section('运行状态')}\n`
-    )
-    writeOut(
-      `${ui.kvRows(
-        [
-          { key: '上报地址', value: addressText },
-          { key: '上报状态', value: reportingText },
-          { key: '插件状态', value: pluginText },
-          { key: '后台传输', value: transferText },
-        ],
-        { sep: '', minKeyWidth: 8 }
-      )}\n${ui.railLine()}\n`
-    )
+      const spoolText =
+        pendingSpool > 0 ? ui.yellow(`${pendingSpool}条积压数据`) : '无积压数据'
+      const wsConnectedCount = relayPing
+        ? relayPing.upstreams.filter((u) => u.enabled && u.connected).length
+        : 0
+      const wsAuthFailed = relayPing
+        ? relayPing.upstreams.some((u) => u.enabled && u.authFailed)
+        : false
+      const wsStateText = relayPing
+        ? wsAuthFailed
+          ? ui.red('密钥校验失败')
+          : wsConnectedCount > 0 || enabledUpstreams.length === 0
+            ? ui.green('已连接')
+            : ui.yellow('连接中')
+        : ui.dim('按需自动连接')
+      const websocketText = `${spoolText} ${ui.dim('·')} ${wsStateText}`
 
-    const defaultAction: RootMenuAction = !hasAnyDeviceKey
-      ? 'config'
-      : installedStatuses.length === 0
-        ? 'harnesses'
-        : 'status'
+      writeOut(
+        `\n${ui.banner(`TokTaken CLI v${CLI_VERSION}`)}\n${ui.railLine()}\n${ui.section('运行状态')}\n`
+      )
+      writeOut(
+        `${ui.kvRows(
+          [
+            { key: '上报地址', value: addressText },
+            { key: '上报状态', value: reportingText },
+            { key: '插件状态', value: pluginText },
+            { key: 'WebSocket', value: websocketText },
+          ],
+          { sep: '', minKeyWidth: 9 }
+        )}\n`
+      )
 
-    let action: RootMenuAction
-    try {
-      action = await prompts.select<RootMenuAction>({
-        message: '请选择操作',
-        hint: '↑/↓ 选择 · 1-8 直达 · Enter 确认 · Esc 退出',
-        defaultValue: defaultAction,
-        options: [
-          {
-            value: 'harnesses',
-            label: '管理上报插件',
-            hint: '为本机编码工具开启或关闭自动上报',
-          },
-          {
-            value: 'sync',
-            label: '上报历史数据',
-            hint: '将本机过往会话记录补传或重新上报',
-          },
-          {
-            value: 'status',
-            label: '连接与待发队列',
-            hint: '测试服务器连通性、立即补发积压数据',
-          },
-          {
-            value: 'upstreams',
-            label: '管理上报地址',
-            hint: '新增、停用或删除数据上报服务器',
-          },
-          {
-            value: 'config',
-            label: '设备绑定与设置',
-            hint: '更换设备密钥、暂停上报或开启调试日志',
-          },
-          {
-            value: 'relay',
-            label: '后台实时服务',
-            hint: '查看或停止后台实时数据推送进程',
-          },
-          {
-            value: 'doctor',
-            label: '环境自检与日志',
-            hint: '排查上报异常、查看最近日志与支持的工具',
-          },
-          {
-            value: 'exit',
-            label: '退出',
-            dividerBefore: true,
-          },
-        ],
-      })
-    } catch (error) {
-      if (error instanceof PromptCancelledError) {
-        writeOut(`${ui.footer('已退出 TokTaken 控制台。')}\n`)
-        return 130
+      if (rootNotice) {
+        writeOut(`${ui.railLine()}\n${ui.statusLine(rootNotice.tone, rootNotice.text)}\n`)
+        rootNotice = null
       }
-      throw error
-    }
+      writeOut(`${ui.railLine()}\n`)
 
-    if (action === 'exit') {
-      writeOut(`${ui.footer('已退出 TokTaken 控制台。')}\n`)
-      return 0
-    }
+      const defaultAction: RootMenuAction = !hasAnyDeviceKey
+        ? 'config'
+        : installedStatuses.length === 0
+          ? 'harnesses'
+          : 'websocket'
 
-    try {
-      switch (action) {
-        case 'harnesses':
-          await runHarnessConfigurationStep({
-            registry,
-            paths,
-            env,
-            cliEntryPath,
-            prompts,
-            writeOut,
-            ui,
-            didAuthorizeNewCredentials: false,
-            suppressFooterHint: true,
-            ...(fetchImpl ? { fetchImpl } : {}),
-          })
-          break
-        case 'sync':
-          await runHubSyncFlow({ registry, paths, env, prompts, writeOut, ui, fetchImpl })
-          break
-        case 'status':
-          await runHubStatusFlow({ registry, paths, env, prompts, writeOut, ui, fetchImpl })
-          break
-        case 'upstreams':
-          await runHubUpstreamsFlow({
-            paths,
-            env,
-            prompts,
-            writeOut,
-            writeErr,
-            ui,
-            fetchImpl,
-            openBrowser,
-            hasCustomStdout,
-          })
-          break
-        case 'config':
-          await runHubConfigFlow({
-            paths,
-            env,
-            prompts,
-            writeOut,
-            writeErr,
-            ui,
-            fetchImpl,
-            openBrowser,
-            hasCustomStdout,
-          })
-          break
-        case 'relay':
-          await runHubRelayFlow({ paths, prompts, writeOut, ui })
-          break
-        case 'doctor':
-          await runHubDoctorFlow({ registry, paths, env, prompts, writeOut, ui, fetchImpl })
-          break
+      let action: RootMenuAction
+      try {
+        action = await prompts.select<RootMenuAction>({
+          message: '请选择操作',
+          hint: '↑/↓ 选择 · 1-7 直达 · Enter 确认 · Esc 退出',
+          defaultValue: defaultAction,
+          options: [
+            {
+              value: 'harnesses',
+              label: '管理 Harness 插件',
+              hint: '开启或关闭各 Harness 的自动上报',
+            },
+            {
+              value: 'sync',
+              label: '上报历史数据',
+              hint: '将本机过往会话记录补传或重新上报',
+            },
+            {
+              value: 'websocket',
+              label: 'WebSocket 详情',
+              hint: '查看实时连接状态、补发积压数据或停止连接',
+            },
+            {
+              value: 'upstreams',
+              label: '管理上报地址',
+              hint: '新增、暂停或删除数据上报服务器',
+            },
+            {
+              value: 'config',
+              label: '设备绑定与设置',
+              hint: '更换设备密钥、暂停上报或开启调试日志',
+            },
+            {
+              value: 'doctor',
+              label: '环境自检与日志',
+              hint: '排查上报异常、查看最近日志与支持的 Harness',
+            },
+            {
+              value: 'exit',
+              label: '退出',
+              dividerBefore: true,
+            },
+          ],
+        })
+      } catch (error) {
+        if (error instanceof PromptCancelledError) {
+          viewport.leave()
+          writeOut(
+            viewport.enabled
+              ? `${ui.dim('·')} 已退出 TokTaken 控制台。\n`
+              : `${ui.footer('已退出 TokTaken 控制台。')}\n`
+          )
+          return 130
+        }
+        throw error
       }
-      writeOut(`${ui.footer()}\n`)
-    } catch (error) {
-      if (error instanceof PromptCancelledError) {
-        writeOut(`${ui.footer('已取消当前操作，返回主菜单。')}\n`)
-        continue
+
+      if (action === 'exit') {
+        viewport.leave()
+        writeOut(
+          viewport.enabled
+            ? `${ui.dim('·')} 已退出 TokTaken 控制台。\n`
+            : `${ui.footer('已退出 TokTaken 控制台。')}\n`
+        )
+        return 0
       }
-      const message = error instanceof Error ? error.message : String(error)
-      writeErr(`${ui.statusLine('error', `操作执行出错：${message}`)}\n${ui.footer()}\n`)
+
+      try {
+        switch (action) {
+          case 'harnesses':
+            viewport.clear()
+            if (viewport.enabled) {
+              writeOut(
+                `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} › 管理 Harness 插件`)}\n`
+              )
+            }
+            await runHarnessConfigurationStep({
+              registry,
+              paths,
+              env,
+              cliEntryPath,
+              prompts,
+              writeOut,
+              ui,
+              didAuthorizeNewCredentials: false,
+              suppressFooterHint: true,
+              ...(fetchImpl ? { fetchImpl } : {}),
+            })
+            await viewport.waitForContinue(ui)
+            break
+          case 'sync':
+            await runHubSyncFlow({
+              registry,
+              paths,
+              env,
+              prompts,
+              writeOut,
+              ui,
+              viewport,
+              fetchImpl,
+            })
+            break
+          case 'websocket':
+            await runHubWebSocketFlow({
+              paths,
+              env,
+              prompts,
+              writeOut,
+              ui,
+              viewport,
+              fetchImpl,
+            })
+            break
+          case 'upstreams':
+            await runHubUpstreamsFlow({
+              paths,
+              env,
+              prompts,
+              writeOut,
+              writeErr,
+              ui,
+              viewport,
+              fetchImpl,
+              openBrowser,
+              hasCustomStdout,
+            })
+            break
+          case 'config':
+            await runHubConfigFlow({
+              paths,
+              env,
+              prompts,
+              writeOut,
+              writeErr,
+              ui,
+              viewport,
+              fetchImpl,
+              openBrowser,
+              hasCustomStdout,
+            })
+            break
+          case 'doctor':
+            await runHubDoctorFlow({
+              registry,
+              paths,
+              env,
+              prompts,
+              writeOut,
+              ui,
+              viewport,
+              fetchImpl,
+            })
+            break
+        }
+      } catch (error) {
+        if (error instanceof PromptCancelledError) {
+          if (!viewport.enabled) {
+            writeOut(`${ui.footer('已取消当前操作，返回主菜单。')}\n`)
+          }
+          continue
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        if (viewport.enabled) {
+          rootNotice = { tone: 'error', text: `操作执行出错：${message}` }
+        } else {
+          writeErr(`${ui.statusLine('error', `操作执行出错：${message}`)}\n${ui.footer()}\n`)
+        }
+      }
     }
+  } finally {
+    viewport.leave()
   }
 }
 
@@ -285,6 +358,24 @@ async function collectOverviewSnapshot(options: {
   return { config, pendingSpool, statuses, relayPing }
 }
 
+function renderSubPageHeader(
+  viewport: TerminalViewport,
+  ui: CliUi,
+  writeOut: (chunk: string) => void,
+  title: string,
+  notice?: FlashNotice | null
+): void {
+  if (viewport.enabled) {
+    viewport.clear()
+    writeOut(`\n${ui.banner(`TokTaken CLI v${CLI_VERSION} › ${title}`)}\n${ui.railLine()}\n`)
+  } else {
+    writeOut(`${ui.railLine()}\n`)
+  }
+  if (notice) {
+    writeOut(`${ui.statusLine(notice.tone, notice.text)}\n${ui.railLine()}\n`)
+  }
+}
+
 async function runHubSyncFlow(options: {
   registry: HarnessRegistry
   paths: ReporterPaths
@@ -292,14 +383,20 @@ async function runHubSyncFlow(options: {
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   ui: CliUi
+  viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
 }): Promise<void> {
-  const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
+  const { registry, paths, env, prompts, writeOut, ui, viewport, fetchImpl } = options
   const syncAdapters = registry.list().filter(isSyncCapableAdapter)
 
-  writeOut(`${ui.railLine()}\n${ui.section('上报历史数据')}\n`)
+  renderSubPageHeader(viewport, ui, writeOut, '上报历史数据')
+  if (!viewport.enabled) {
+    writeOut(`${ui.section('上报历史数据')}\n`)
+  }
+
   if (syncAdapters.length === 0) {
-    writeOut(`${ui.statusLine('warn', '当前没有支持历史数据上报的编码工具。', 2)}\n`)
+    writeOut(`${ui.statusLine('warn', '当前没有支持历史数据上报的 Harness。', 2)}\n`)
+    await viewport.waitForContinue(ui)
     return
   }
 
@@ -310,22 +407,25 @@ async function runHubSyncFlow(options: {
       {
         value: 'all',
         label: '全部上报',
-        hint: `扫描本机所有支持的工具 (${syncAdapters.length} 个)`,
+        hint: `扫描本机全部${syncAdapters.length}个 Harness`,
       },
       {
         value: 'partial',
         label: '部分上报',
-        hint: '手动勾选需要上报历史数据的工具',
+        hint: '手动勾选需要上报历史数据的 Harness',
       },
       {
         value: 'back',
-        label: '返回主菜单',
+        label: '返回主界面',
         dividerBefore: true,
       },
     ],
   })
 
-  if (scope === 'back') return
+  if (scope === 'back') {
+    if (!viewport.enabled) writeOut(`${ui.footer()}\n`)
+    return
+  }
 
   let targetAdapters = syncAdapters
   if (scope === 'partial') {
@@ -334,7 +434,7 @@ async function runHubSyncFlow(options: {
     const hasAnyInstalled = statuses.some((s) => s.installed)
 
     const pickedIds = await prompts.multiSelect({
-      message: '请勾选要上报历史数据的工具',
+      message: '请勾选要上报历史数据的 Harness',
       options: syncAdapters.map((adapter) => {
         const status = statusMap.get(adapter.id)
         const installed = Boolean(status?.installed)
@@ -342,7 +442,7 @@ async function runHubSyncFlow(options: {
         return {
           value: adapter.id,
           label: `${adapter.displayName} (${adapter.id})`,
-          hint: installed ? '● 已启用' : detected ? '• 本机可用' : '○ 本机未安装',
+          hint: installed ? '● 已启用' : detected ? '• 未启用' : '○ 本机未安装',
           checked: hasAnyInstalled ? installed : detected,
         }
       }),
@@ -351,7 +451,8 @@ async function runHubSyncFlow(options: {
     const pickedSet = new Set(pickedIds)
     targetAdapters = syncAdapters.filter((a) => pickedSet.has(a.id))
     if (targetAdapters.length === 0) {
-      writeOut(`${ui.statusLine('info', '未选择任何工具，已取消。', 2)}\n`)
+      writeOut(`${ui.statusLine('info', '未选择任何 Harness，已取消。', 2)}\n`)
+      await viewport.waitForContinue(ui)
       return
     }
   }
@@ -361,9 +462,9 @@ async function runHubSyncFlow(options: {
     defaultValue: 'all',
     options: [
       { value: 'all', label: '全部历史', hint: '不限时间，扫描本机现存的所有会话记录' },
-      { value: '24h', label: '最近 24 小时', hint: '仅上报过去 24 小时内的会话' },
-      { value: '7d', label: '最近 7 天', hint: '仅上报过去 7 天内的会话' },
-      { value: '30d', label: '最近 30 天', hint: '仅上报过去 30 天内的会话' },
+      { value: '24h', label: '最近24小时', hint: '仅上报过去24小时内的会话' },
+      { value: '7d', label: '最近7天', hint: '仅上报过去7天内的会话' },
+      { value: '30d', label: '最近30天', hint: '仅上报过去30天内的会话' },
       {
         value: 'custom',
         label: '自定义时间',
@@ -421,7 +522,7 @@ async function runHubSyncFlow(options: {
         options: [
           {
             value: '__all__',
-            label: `全部已开启地址 (${enabledUpstreams.length} 个)`,
+            label: `全部已开启地址（共${enabledUpstreams.length}个）`,
             hint: enabledUpstreams.map((u) => u.name).join(', '),
           },
           ...enabledUpstreams.map((u) => ({
@@ -454,55 +555,163 @@ async function runHubSyncFlow(options: {
   if (!dryRun && result.totalTurns === 0) {
     writeOut(`${ui.statusLine('info', '扫描完成，没有需要上报的会话记录。', 2)}\n`)
   }
+  await viewport.waitForContinue(ui)
 }
 
-async function runHubStatusFlow(options: {
-  registry: HarnessRegistry
+async function runHubWebSocketFlow(options: {
   paths: ReporterPaths
   env: NodeJS.ProcessEnv
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   ui: CliUi
+  viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
 }): Promise<void> {
-  const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
+  const { paths, env, prompts, writeOut, ui, viewport, fetchImpl } = options
+  let notice: FlashNotice | null = null
 
   while (true) {
-    writeOut(`${ui.railLine()}\n`)
-    const { config, pendingSpool } = await renderStatusReport({
-      registry,
-      paths,
-      env,
-      writeOut,
-      ui,
-      embedded: true,
-      ...(fetchImpl ? { fetchImpl } : {}),
+    renderSubPageHeader(viewport, ui, writeOut, 'WebSocket 详情', notice)
+    notice = null
+
+    const config = await loadReporterConfig({ paths, env })
+    const spool = new DiskSpoolStore({
+      spoolDir: paths.spoolDir,
+      deadLetterDir: paths.deadLetterDir,
     })
+    const relayClient = new RelayClient({ socketPath: paths.relaySocketPath })
+    const upstreamNames = config.upstreams.map((u) => u.name)
+
+    const [upstreamHealths, pendingSpool, pendingByUpstream, relayPing] = await Promise.all([
+      Promise.all(
+        config.upstreams.map(async (upstream) => {
+          const client = new TokTakenIngestClient({
+            apiUrl: upstream.apiUrl,
+            deviceKey: upstream.deviceKey,
+            timeoutMs: Math.min(upstream.timeoutMs, 3_000),
+            ...(fetchImpl ? { fetchImpl } : {}),
+          })
+          return { upstream, health: await client.checkHealth() }
+        })
+      ),
+      spool.count(),
+      spool.countPendingByUpstream(upstreamNames),
+      relayClient.ping(),
+    ])
+
+    const wsUpstreamsMap = new Map(
+      (relayPing?.upstreams ?? []).map((item) => [item.name, item])
+    )
+    const connectedCount = (relayPing?.upstreams ?? []).filter(
+      (u) => u.enabled && u.connected
+    ).length
+    const enabledCount = config.upstreams.filter((u) => u.enabled).length
+
+    const processStatus = relayPing
+      ? connectedCount > 0 || enabledCount === 0
+        ? `${ui.green('● 已连接')} ${ui.dim(`(PID ${relayPing.pid})`)}`
+        : `${ui.yellow('● 连接中')} ${ui.dim(`(PID ${relayPing.pid})`)}`
+      : ui.dim('○ 未启动（产生新对话时自动连接）')
+
+    const backlogText =
+      pendingSpool > 0 ? ui.yellow(`${pendingSpool}条会话待补发`) : '无积压数据'
+
+    const kvRows = [
+      { key: '连接状态', value: processStatus },
+      { key: '积压队列', value: backlogText },
+      ...(relayPing
+        ? [
+            {
+              key: '实时缓冲',
+              value:
+                relayPing.pendingRealtimeCount > 0
+                  ? `${relayPing.pendingRealtimeCount}条请求待合并发送`
+                  : '空闲',
+            },
+            { key: '启动时间', value: relayPing.startedAt },
+          ]
+        : []),
+      { key: '本地通道', value: ui.dim(paths.relaySocketPath) },
+    ]
+
+    writeOut(`${ui.section('本地 WebSocket 进程')}\n`)
+    writeOut(`${ui.kvRows(kvRows, { sep: '', minKeyWidth: 8 })}\n`)
+
+    writeOut(`${ui.railLine()}\n${ui.section(`各上报地址连接状态（已开启${enabledCount}/${config.upstreams.length}个）`)}\n`)
+    for (const { upstream, health } of upstreamHealths) {
+      const wsInfo = wsUpstreamsMap.get(upstream.name)
+      const wsLabel = !upstream.enabled
+        ? ui.dim('已暂停')
+        : relayPing
+          ? wsInfo?.authFailed
+            ? ui.red('WS 密钥无效')
+            : wsInfo?.connected
+              ? ui.green('WS 已连接')
+              : ui.yellow('WS 重连中')
+          : ui.dim('WS 待命')
+      const httpLabel = health.ok ? ui.green('服务可达') : ui.red('服务不可达')
+      const pending = pendingByUpstream[upstream.name] ?? 0
+      const pendingLabel = pending > 0 ? ui.yellow(`积压${pending}条`) : ui.dim('无积压')
+      const dot = upstream.enabled ? (health.ok ? ui.green('●') : ui.yellow('●')) : ui.dim('○')
+
+      writeOut(
+        `${ui.railLine(`${dot} ${ui.bold(upstream.name.padEnd(10))} ${upstream.apiUrl} ${ui.dim('·')} ${wsLabel} ${ui.dim('·')} ${httpLabel} ${ui.dim('·')} ${pendingLabel}`, 12)}\n`
+      )
+    }
 
     writeOut(`${ui.railLine()}\n`)
-    const nextAction = await prompts.select<'flush' | 'refresh' | 'back'>({
-      message: '连接与队列操作',
+
+    const menuOptions: Array<{
+      value: 'refresh' | 'flush' | 'stop' | 'back'
+      label: string
+      hint?: string
+      dividerBefore?: boolean
+    }> = [
+      {
+        value: 'refresh',
+        label: '刷新连接状态',
+        hint: '重新检测 WebSocket 与各服务器连通性',
+      },
+      {
+        value: 'flush',
+        label: '立即补发积压数据',
+        hint: pendingSpool > 0 ? `当前有${pendingSpool}条积压数据` : '当前无积压数据',
+      },
+    ]
+
+    if (relayPing) {
+      menuOptions.push({
+        value: 'stop',
+        label: '断开并停止 WebSocket 进程',
+        hint: '下次产生新对话时会自动重新连接',
+      })
+    }
+
+    menuOptions.push({
+      value: 'back',
+      label: '返回主界面',
+      dividerBefore: true,
+    })
+
+    const nextAction = await prompts.select<'refresh' | 'flush' | 'stop' | 'back'>({
+      message: 'WebSocket 操作',
       defaultValue: pendingSpool > 0 ? 'flush' : 'back',
-      options: [
-        {
-          value: 'flush',
-          label: '立即补发待发数据',
-          hint: pendingSpool > 0 ? `当前有 ${pendingSpool} 条待发送` : '当前无积压数据',
-        },
-        {
-          value: 'refresh',
-          label: '重新测试连接',
-        },
-        {
-          value: 'back',
-          label: '返回主菜单',
-          dividerBefore: true,
-        },
-      ],
+      options: menuOptions,
     })
 
-    if (nextAction === 'back') return
+    if (nextAction === 'back') {
+      if (!viewport.enabled) writeOut(`${ui.footer()}\n`)
+      return
+    }
     if (nextAction === 'refresh') continue
+
+    if (nextAction === 'stop') {
+      const stopped = await stopRelayService({ paths, writeOut, ui, quiet: viewport.enabled })
+      notice = stopped
+        ? { tone: 'success', text: '已断开并停止后台 WebSocket 进程。' }
+        : { tone: 'info', text: '后台 WebSocket 进程当前未运行。' }
+      continue
+    }
 
     const enabledUpstreams = config.upstreams.filter((u) => u.enabled)
     let targetUpstream: string | undefined
@@ -513,7 +722,7 @@ async function runHubStatusFlow(options: {
         options: [
           {
             value: '__all__',
-            label: `全部已开启地址 (${enabledUpstreams.length} 个)`,
+            label: `全部已开启地址（共${enabledUpstreams.length}个）`,
           },
           ...enabledUpstreams.map((u) => ({
             value: u.name,
@@ -527,15 +736,19 @@ async function runHubStatusFlow(options: {
       }
     }
 
-    writeOut(`${ui.railLine()}\n`)
-    await executeSpoolFlush({
+    const summary = await executeSpoolFlush({
       paths,
       env,
       writeOut,
       ui,
+      quiet: viewport.enabled,
       ...(targetUpstream ? { upstream: targetUpstream } : {}),
       ...(fetchImpl ? { fetchImpl } : {}),
     })
+    notice = {
+      tone: summary.deferred > 0 && summary.sent === 0 ? 'warn' : 'success',
+      text: `补发完成：成功发送${summary.sent}条，去重跳过${summary.duplicates}条，剩余${summary.remaining}条。`,
+    }
   }
 }
 
@@ -546,15 +759,29 @@ async function runHubUpstreamsFlow(options: {
   writeOut: (chunk: string) => void
   writeErr: (chunk: string) => void
   ui: CliUi
+  viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
   openBrowser: OpenBrowserFn | false | undefined
   hasCustomStdout: boolean | undefined
 }): Promise<void> {
-  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl, openBrowser, hasCustomStdout } =
-    options
+  const {
+    paths,
+    env,
+    prompts,
+    writeOut,
+    writeErr,
+    ui,
+    viewport,
+    fetchImpl,
+    openBrowser,
+    hasCustomStdout,
+  } = options
+  let notice: FlashNotice | null = null
 
   while (true) {
-    writeOut(`${ui.railLine()}\n`)
+    renderSubPageHeader(viewport, ui, writeOut, '管理上报地址', notice)
+    notice = null
+
     const config = await renderUpstreamList({ paths, env, writeOut, ui, embedded: true })
     writeOut(`${ui.railLine()}\n`)
 
@@ -582,7 +809,7 @@ async function runHubUpstreamsFlow(options: {
         {
           value: 'toggle',
           label: '开启 / 暂停某个地址',
-          hint: '暂停期间不会丢失待发数据',
+          hint: '暂停期间不会丢失积压数据',
         },
         {
           value: 'remove',
@@ -590,13 +817,16 @@ async function runHubUpstreamsFlow(options: {
         },
         {
           value: 'back',
-          label: '返回主菜单',
+          label: '返回主界面',
           dividerBefore: true,
         },
       ],
     })
 
-    if (subAction === 'back') return
+    if (subAction === 'back') {
+      if (!viewport.enabled) writeOut(`${ui.footer()}\n`)
+      return
+    }
 
     if (subAction === 'add-oauth') {
       const rawName = await prompts.text({
@@ -608,7 +838,7 @@ async function runHubUpstreamsFlow(options: {
             : '仅支持 1-48 位小写字母、数字、"."、"_" 或 "-"',
       })
       const name = normalizeUpstreamName(rawName)!
-      await runUpstreamAuthorizationWizard({
+      const code = await runUpstreamAuthorizationWizard({
         name,
         paths,
         env,
@@ -620,6 +850,9 @@ async function runHubUpstreamsFlow(options: {
         ...(openBrowser !== undefined ? { openBrowser } : {}),
         ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
+      if (code === 0) {
+        notice = { tone: 'success', text: `已完成上报地址 "${name}" 的授权绑定。` }
+      }
       continue
     }
 
@@ -652,17 +885,18 @@ async function runHubUpstreamsFlow(options: {
         },
         paths
       )
-      writeOut(
-        `${ui.statusLine(
-          'success',
-          `${result.created ? '已新增' : '已更新'}上报地址 "${result.upstream.name}" (${result.upstream.apiUrl})`
-        )}\n`
-      )
+      const msg = `${result.created ? '已新增' : '已更新'}上报地址 "${result.upstream.name}" (${result.upstream.apiUrl})`
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
     if (config.upstreams.length === 0) {
-      writeOut(`${ui.statusLine('warn', '当前没有可操作的上报地址。', 2)}\n`)
+      notice = { tone: 'warn', text: '当前没有可操作的上报地址。' }
+      if (!viewport.enabled) writeOut(`${ui.statusLine('warn', notice.text, 2)}\n`)
       continue
     }
 
@@ -680,12 +914,12 @@ async function runHubUpstreamsFlow(options: {
     if (subAction === 'toggle') {
       const nextEnabled = !target.enabled
       await updateUpstreamConfig(target.name, { enabled: nextEnabled }, paths)
-      writeOut(
-        `${ui.statusLine(
-          'success',
-          `地址 "${target.name}" 已${nextEnabled ? '开启' : '暂停'}。`
-        )}\n`
-      )
+      const msg = `地址 "${target.name}" 已${nextEnabled ? '开启' : '暂停'}。`
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
@@ -696,11 +930,14 @@ async function runHubUpstreamsFlow(options: {
       })
       if (confirmed) {
         const res = await removeUpstreamConfig(target.name, paths)
-        writeOut(
-          res.removed
-            ? `${ui.statusLine('success', `已删除地址 "${target.name}"。`)}\n`
-            : `${ui.statusLine('warn', `未在配置文件中找到 "${target.name}"（可能来自环境变量）。`)}\n`
-        )
+        const msg = res.removed
+          ? `已删除地址 "${target.name}"。`
+          : `未在配置文件中找到 "${target.name}"（可能来自环境变量）。`
+        if (viewport.enabled) {
+          notice = { tone: res.removed ? 'success' : 'warn', text: msg }
+        } else {
+          writeOut(`${ui.statusLine(res.removed ? 'success' : 'warn', msg)}\n`)
+        }
       }
       continue
     }
@@ -713,14 +950,14 @@ async function runHubUpstreamsFlow(options: {
           { value: 'manual', label: '手动修改服务器地址与密钥' },
           {
             value: 'timeout',
-            label: `修改请求超时时间 (当前 ${target.timeoutMs}ms)`,
+            label: `修改请求超时时间 (当前${target.timeoutMs}ms)`,
           },
           { value: 'cancel', label: '取消', dividerBefore: true },
         ],
       })
 
       if (editMode === 'oauth') {
-        await runUpstreamAuthorizationWizard({
+        const code = await runUpstreamAuthorizationWizard({
           name: target.name,
           defaultApiUrl: target.apiUrl,
           enabled: target.enabled,
@@ -735,6 +972,9 @@ async function runHubUpstreamsFlow(options: {
           ...(openBrowser !== undefined ? { openBrowser } : {}),
           ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
         })
+        if (code === 0) {
+          notice = { tone: 'success', text: `已更新地址 "${target.name}" 的授权凭证。` }
+        }
       } else if (editMode === 'manual') {
         const nextUrl = await prompts.text({
           message: '服务器地址',
@@ -754,7 +994,12 @@ async function runHubUpstreamsFlow(options: {
           },
           paths
         )
-        writeOut(`${ui.statusLine('success', `已更新地址 "${target.name}"。`)}\n`)
+        const msg = `已更新地址 "${target.name}"。`
+        if (viewport.enabled) {
+          notice = { tone: 'success', text: msg }
+        } else {
+          writeOut(`${ui.statusLine('success', msg)}\n`)
+        }
       } else if (editMode === 'timeout') {
         const rawTimeout = await prompts.text({
           message: '请求超时时间 (毫秒，>= 250)',
@@ -763,7 +1008,12 @@ async function runHubUpstreamsFlow(options: {
             Number.isFinite(Number(v)) && Number(v) >= 250 ? null : '请输入 >= 250 的整数毫秒值',
         })
         await updateUpstreamConfig(target.name, { timeoutMs: Math.round(Number(rawTimeout)) }, paths)
-        writeOut(`${ui.statusLine('success', `已更新 "${target.name}" 的超时时间。`)}\n`)
+        const msg = `已更新 "${target.name}" 的超时时间。`
+        if (viewport.enabled) {
+          notice = { tone: 'success', text: msg }
+        } else {
+          writeOut(`${ui.statusLine('success', msg)}\n`)
+        }
       }
     }
   }
@@ -776,16 +1026,50 @@ async function runHubConfigFlow(options: {
   writeOut: (chunk: string) => void
   writeErr: (chunk: string) => void
   ui: CliUi
+  viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
   openBrowser: OpenBrowserFn | false | undefined
   hasCustomStdout: boolean | undefined
 }): Promise<void> {
-  const { paths, env, prompts, writeOut, writeErr, ui, fetchImpl, openBrowser, hasCustomStdout } =
-    options
+  const {
+    paths,
+    env,
+    prompts,
+    writeOut,
+    writeErr,
+    ui,
+    viewport,
+    fetchImpl,
+    openBrowser,
+    hasCustomStdout,
+  } = options
+  let notice: FlashNotice | null = null
+  let showPathsSection = false
 
   while (true) {
-    writeOut(`${ui.railLine()}\n`)
+    renderSubPageHeader(viewport, ui, writeOut, '设备绑定与设置', notice)
+    notice = null
+
     const config = await renderConfigShow(paths, env, writeOut, ui, true)
+
+    if (showPathsSection) {
+      writeOut(`${ui.railLine()}\n${ui.section('本地配置与数据目录')}\n`)
+      writeOut(
+        `${ui.kvRows(
+          [
+            { key: '配置文件', value: paths.configFile },
+            { key: '状态目录', value: paths.stateDir },
+            { key: '积压队列', value: paths.spoolDir },
+            { key: '失败归档', value: paths.deadLetterDir },
+            { key: '同步游标', value: paths.cursorDir },
+            { key: '实时通道', value: paths.relaySocketPath },
+            { key: '运行日志', value: paths.logFile },
+          ],
+          { sep: '' }
+        )}\n`
+      )
+    }
+
     writeOut(`${ui.railLine()}\n`)
 
     const hasKey = Boolean(config.deviceKey)
@@ -816,24 +1100,27 @@ async function runHubConfigFlow(options: {
         },
         {
           value: 'timeout',
-          label: `修改请求超时时间 (当前 ${config.timeoutMs}ms)`,
+          label: `修改请求超时时间 (当前${config.timeoutMs}ms)`,
         },
         {
           value: 'paths',
-          label: '查看本地配置与缓存目录路径',
+          label: showPathsSection ? '隐藏本地目录路径' : '查看本地配置与缓存目录路径',
         },
         {
           value: 'back',
-          label: '返回主菜单',
+          label: '返回主界面',
           dividerBefore: true,
         },
       ],
     })
 
-    if (subAction === 'back') return
+    if (subAction === 'back') {
+      if (!viewport.enabled) writeOut(`${ui.footer()}\n`)
+      return
+    }
 
     if (subAction === 'reauth') {
-      await runPrimaryAuthorizationWizard({
+      const ok = await runPrimaryAuthorizationWizard({
         defaultApiUrl: config.apiUrl,
         paths,
         env,
@@ -845,6 +1132,9 @@ async function runHubConfigFlow(options: {
         ...(openBrowser !== undefined ? { openBrowser } : {}),
         ...(hasCustomStdout ? { hasCustomStdout: true } : {}),
       })
+      if (ok) {
+        notice = { tone: 'success', text: '已完成设备授权并更新本机密钥。' }
+      }
       continue
     }
 
@@ -865,31 +1155,36 @@ async function runHubConfigFlow(options: {
         },
         paths
       )
-      writeOut(`${ui.statusLine('success', `已保存配置至 ${paths.configFile}`)}\n`)
+      const msg = `已保存配置至 ${paths.configFile}`
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
     if (subAction === 'toggle-disabled') {
       const nextDisabled = !config.disabled
       await updateStoredConfig({ disabled: nextDisabled }, paths)
-      writeOut(
-        `${ui.statusLine(
-          'success',
-          nextDisabled ? '已暂停数据上报。' : '已恢复数据上报。'
-        )}\n`
-      )
+      const msg = nextDisabled ? '已暂停数据上报。' : '已恢复数据上报。'
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
     if (subAction === 'toggle-debug') {
       const nextDebug = !config.debug
       await updateStoredConfig({ debug: nextDebug }, paths)
-      writeOut(
-        `${ui.statusLine(
-          'success',
-          nextDebug ? `已开启调试日志（${paths.logFile}）。` : '已关闭调试日志。'
-        )}\n`
-      )
+      const msg = nextDebug ? `已开启调试日志（${paths.logFile}）。` : '已关闭调试日志。'
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
@@ -901,69 +1196,17 @@ async function runHubConfigFlow(options: {
           Number.isFinite(Number(v)) && Number(v) >= 250 ? null : '请输入 >= 250 的整数毫秒值',
       })
       await updateStoredConfig({ timeoutMs: Math.round(Number(rawTimeout)) }, paths)
-      writeOut(`${ui.statusLine('success', '已更新请求超时时间。')}\n`)
+      const msg = '已更新请求超时时间。'
+      if (viewport.enabled) {
+        notice = { tone: 'success', text: msg }
+      } else {
+        writeOut(`${ui.statusLine('success', msg)}\n`)
+      }
       continue
     }
 
     if (subAction === 'paths') {
-      writeOut(`${ui.railLine()}\n${ui.section('本地配置与数据目录')}\n`)
-      writeOut(
-        `${ui.kvRows([
-          { key: '配置文件', value: paths.configFile },
-          { key: '状态目录', value: paths.stateDir },
-          { key: '待发队列', value: paths.spoolDir },
-          { key: '失败归档', value: paths.deadLetterDir },
-          { key: '同步游标', value: paths.cursorDir },
-          { key: '实时通道', value: paths.relaySocketPath },
-          { key: '运行日志', value: paths.logFile },
-        ])}\n`
-      )
-    }
-  }
-}
-
-async function runHubRelayFlow(options: {
-  paths: ReporterPaths
-  prompts: PromptAdapter
-  writeOut: (chunk: string) => void
-  ui: CliUi
-}): Promise<void> {
-  const { paths, prompts, writeOut, ui } = options
-
-  while (true) {
-    writeOut(`${ui.railLine()}\n`)
-    const ping = await renderRelayStatus({ paths, writeOut, ui, embedded: true })
-    writeOut(`${ui.railLine()}\n`)
-
-    const relayOptions: Array<{
-      value: 'stop' | 'refresh' | 'back'
-      label: string
-      hint?: string
-      dividerBefore?: boolean
-    }> = []
-    if (ping) {
-      relayOptions.push({
-        value: 'stop',
-        label: `停止后台实时进程 (pid=${ping.pid})`,
-        hint: '下次产生新对话时会自动重新启动',
-      })
-    }
-    relayOptions.push(
-      { value: 'refresh', label: '刷新运行状态' },
-      { value: 'back', label: '返回主菜单', dividerBefore: true }
-    )
-
-    const choice = await prompts.select<'stop' | 'refresh' | 'back'>({
-      message: '后台实时服务',
-      defaultValue: 'back',
-      options: relayOptions,
-    })
-
-    if (choice === 'back') return
-    if (choice === 'refresh') continue
-    if (choice === 'stop') {
-      writeOut(`${ui.railLine()}\n`)
-      await stopRelayService({ paths, writeOut, ui })
+      showPathsSection = !showPathsSection
     }
   }
 }
@@ -975,48 +1218,21 @@ async function runHubDoctorFlow(options: {
   prompts: PromptAdapter
   writeOut: (chunk: string) => void
   ui: CliUi
+  viewport: TerminalViewport
   fetchImpl: typeof fetch | undefined
 }): Promise<void> {
-  const { registry, paths, env, prompts, writeOut, ui, fetchImpl } = options
-
-  writeOut(`${ui.railLine()}\n`)
-  await renderDoctorReport({
-    registry,
-    paths,
-    env,
-    writeOut,
-    ui,
-    embedded: true,
-    ...(fetchImpl ? { fetchImpl } : {}),
-  })
+  const { registry, paths, env, prompts, writeOut, ui, viewport, fetchImpl } = options
+  let viewMode: 'doctor' | 'list' = 'doctor'
 
   while (true) {
-    writeOut(`${ui.railLine()}\n`)
-    const choice = await prompts.select<'list' | 'rerun' | 'back'>({
-      message: '自检与工具列表',
-      defaultValue: 'back',
-      options: [
-        {
-          value: 'list',
-          label: '查看支持的编码工具列表',
-        },
-        {
-          value: 'rerun',
-          label: '重新运行环境自检',
-        },
-        {
-          value: 'back',
-          label: '返回主菜单',
-          dividerBefore: true,
-        },
-      ],
-    })
+    renderSubPageHeader(
+      viewport,
+      ui,
+      writeOut,
+      viewMode === 'doctor' ? '环境自检与日志' : '支持的 Harness 列表'
+    )
 
-    if (choice === 'back') return
-    writeOut(`${ui.railLine()}\n`)
-    if (choice === 'list') {
-      renderHarnessList(registry, writeOut, ui, true)
-    } else if (choice === 'rerun') {
+    if (viewMode === 'doctor') {
       await renderDoctorReport({
         registry,
         paths,
@@ -1026,6 +1242,44 @@ async function runHubDoctorFlow(options: {
         embedded: true,
         ...(fetchImpl ? { fetchImpl } : {}),
       })
+    } else {
+      renderHarnessList(registry, writeOut, ui, true)
     }
+
+    writeOut(`${ui.railLine()}\n`)
+    const choice: 'list' | 'doctor' | 'back' = await prompts.select<'list' | 'doctor' | 'back'>({
+      message: '自检与工具列表',
+      defaultValue: 'back',
+      options: [
+        ...(viewMode === 'doctor'
+          ? [
+              {
+                value: 'list' as const,
+                label: '查看支持的 Harness 列表',
+              },
+              {
+                value: 'doctor' as const,
+                label: '重新运行环境自检',
+              },
+            ]
+          : [
+              {
+                value: 'doctor' as const,
+                label: '返回环境自检与日志视图',
+              },
+            ]),
+        {
+          value: 'back',
+          label: '返回主界面',
+          dividerBefore: true,
+        },
+      ],
+    })
+
+    if (choice === 'back') {
+      if (!viewport.enabled) writeOut(`${ui.footer()}\n`)
+      return
+    }
+    viewMode = choice
   }
 }

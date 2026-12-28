@@ -1,5 +1,5 @@
 export const CLI_VERSION = '0.2.0'
-export const DEFAULT_CARD_OUTER_WIDTH = 76
+export const DEFAULT_CARD_OUTER_WIDTH = 78
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -92,7 +92,7 @@ export function stripAnsi(text: string): string {
 
 export function charDisplayWidth(ch: string): number {
   const code = ch.codePointAt(0) ?? 0
-  if (code === 0) return 0
+  if (code < 0x20 || code === 0x7f) return 0
   return isFullwidthCodePoint(code) ? 2 : 1
 }
 
