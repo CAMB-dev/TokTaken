@@ -1,5 +1,4 @@
 import type { OrganizationRole } from '../scope/scope.js'
-import type { PublicLeaderboardStackedBucket } from './public_leaderboard.js'
 import type { TelemetryTimeRange } from './query.js'
 
 /**
@@ -98,40 +97,6 @@ export interface OrganizationLeaderboardDimensionEntry {
   topCompanion: string | null
 }
 
-export interface OrganizationLeaderboardStackedSeriesItem {
-  key: string
-  label: string
-  isOther?: boolean
-  totalTokens: number
-  estimatedCostUsd: number
-}
-
-export interface OrganizationLeaderboardStackedSegment {
-  key: string
-  totalTokens: number
-  estimatedCostUsd: number
-  turnCount: number
-  reasoningTokens: number
-}
-
-export interface OrganizationLeaderboardStackedPoint {
-  /** Start of the bucket as ISO-8601 UTC string */
-  bucketStart: string
-  /** Local bucket key: `YYYY-MM-DD HH:00` for '1h', `YYYY-MM-DD` for '1d' or '1w' */
-  label: string
-  totalTokens: number
-  estimatedCostUsd: number
-  turnCount: number
-  reasoningTokens: number
-  segments: OrganizationLeaderboardStackedSegment[]
-}
-
-export interface OrganizationLeaderboardStackedSeries {
-  bucket: PublicLeaderboardStackedBucket
-  series: OrganizationLeaderboardStackedSeriesItem[]
-  points: OrganizationLeaderboardStackedPoint[]
-}
-
 /**
  * Response payload for `GET /api/v1/analytics/leaderboard/organizations/:id`.
  * Internal to organization members only; never exposed publicly or shareable.
@@ -155,6 +120,4 @@ export interface OrganizationLeaderboardResponse {
   members: OrganizationLeaderboardMemberEntry[]
   modelRankings: OrganizationLeaderboardDimensionEntry[]
   harnessRankings: OrganizationLeaderboardDimensionEntry[]
-  modelTimeSeries: OrganizationLeaderboardStackedSeries
-  harnessTimeSeries: OrganizationLeaderboardStackedSeries
 }

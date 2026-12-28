@@ -170,8 +170,6 @@ const viewerEntry = computed(() => {
         :entries="leaderboard.entries"
         :model-rankings="leaderboard.modelRankings"
         :harness-rankings="leaderboard.harnessRankings"
-        :model-time-series="leaderboard.modelTimeSeries"
-        :harness-time-series="leaderboard.harnessTimeSeries"
         :current-user-slug="currentUserSlug"
         :is-fetching="isFetching"
       />

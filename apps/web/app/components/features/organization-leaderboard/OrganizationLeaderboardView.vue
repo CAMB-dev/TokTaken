@@ -132,8 +132,6 @@ const {
         :members="leaderboard.members"
         :model-rankings="leaderboard.modelRankings"
         :harness-rankings="leaderboard.harnessRankings"
-        :model-time-series="leaderboard.modelTimeSeries"
-        :harness-time-series="leaderboard.harnessTimeSeries"
         :current-user-id="user?.id ?? null"
         :is-fetching="isFetching"
       />

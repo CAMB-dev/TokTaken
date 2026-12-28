@@ -53,6 +53,10 @@ export interface TelemetryTimeSeriesQuery {
   groupBy?: TelemetryDimension[]
   /** When true, populates per-bucket `cacheWriteByTtl` breakdown from raw JSONB/MAP tiers (defaults to false). */
   includeCacheWriteByTtl?: boolean
+  /** When true, also aggregates reliable turn duration metrics (`totalTurnDurationMs`, `validTurnDurationCount`). Defaults to false. */
+  includeTurnDuration?: boolean
+  /** Optional per-turn duration cap (ms) applied when `includeTurnDuration` is enabled. */
+  maxTurnDurationMs?: number
 }
 
 export interface TelemetryTimeSeriesPoint {
@@ -73,6 +77,10 @@ export interface TelemetryTimeSeriesPoint {
   cacheSavingsUsd?: number
   avgLatencyMs: number | null
   avgTtftMs?: number | null
+  /** Sum of reliable (and optionally capped) turn durations (`duration_ms > 0`) in ms when `includeTurnDuration` is enabled */
+  totalTurnDurationMs?: number
+  /** Count of turns with reliable duration (`duration_ms > 0`) when `includeTurnDuration` is enabled */
+  validTurnDurationCount?: number
 }
 
 export interface TelemetrySummaryQuery {

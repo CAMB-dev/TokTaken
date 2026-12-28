@@ -157,6 +157,9 @@ router
           .get('trend/organizations/:id', [controllers.TelemetryAnalytics, 'organizationTrend'])
           .as('trend.organization')
         router
+          .get('trends/organizations/:id', [controllers.TelemetryAnalytics, 'organizationTrends'])
+          .as('trends.organization')
+        router
           .get('rankings/personal', [controllers.TelemetryAnalytics, 'personalRankings'])
           .as('rankings.personal')
         router

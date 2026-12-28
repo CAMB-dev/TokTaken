@@ -3,11 +3,16 @@ import type { ConsoleNavItem } from '~/lib/console-nav'
 import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useWorkspaceScope } from '~/composables/shared/useWorkspaceScope'
 import { CONSOLE_NAV_ITEMS } from '~/lib/console-nav'
-import { isScopeOrgRankingsRoute, isScopeOverviewRoute } from '~/lib/scope-routes'
+import {
+  isScopeOrgRankingsRoute,
+  isScopeOrgTrendsRoute,
+  isScopeOverviewRoute,
+} from '~/lib/scope-routes'
 
 const route = useRoute()
 const navRef = useTemplateRef<HTMLElement>('nav')
-const { isOrganizationScope, scopeOverviewPath, scopeOrgRankingsPath } = useWorkspaceScope()
+const { isOrganizationScope, scopeOverviewPath, scopeOrgTrendsPath, scopeOrgRankingsPath } =
+  useWorkspaceScope()
 
 const navItems = computed<ConsoleNavItem[]>(() =>
   CONSOLE_NAV_ITEMS.filter((item) => {
@@ -16,6 +21,7 @@ const navItems = computed<ConsoleNavItem[]>(() =>
     return true
   }).map((item) => {
     if (item.id === 'overview') return { ...item, to: scopeOverviewPath.value }
+    if (item.id === 'org-trends') return { ...item, to: scopeOrgTrendsPath.value ?? undefined }
     if (item.id === 'org-rankings') return { ...item, to: scopeOrgRankingsPath.value ?? undefined }
     return item
   })
@@ -28,6 +34,7 @@ function isRouteActive(path?: string): boolean {
 
 function isNavItemActive(item: ConsoleNavItem): boolean {
   if (item.id === 'overview') return isScopeOverviewRoute(route.path)
+  if (item.id === 'org-trends') return isScopeOrgTrendsRoute(route.path)
   if (item.id === 'org-rankings') return isScopeOrgRankingsRoute(route.path)
   return isRouteActive(item.to)
 }

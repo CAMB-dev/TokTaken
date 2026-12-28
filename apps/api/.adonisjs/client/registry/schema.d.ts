@@ -528,6 +528,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrend']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'analytics.trends.organization': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/analytics/trends/organizations/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/organization').organizationIdParamValidator)>|InferInput<(typeof import('#validators/analytics').overviewQueryValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrends']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrends']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/telemetry_analytics_controller').default['organizationTrends']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'analytics.rankings.personal': {
     methods: ["GET","HEAD"]
     pattern: '/api/v1/analytics/rankings/personal'

@@ -57,6 +57,14 @@ const BATCH_INSERT_CHUNK_SIZE = 200
 const DEFAULT_BREAKDOWN_LIMIT = 12
 const DEFAULT_RECENT_TURNS_LIMIT = 20
 
+const TURN_DIRECT_DIMENSION_SQL: Readonly<Partial<Record<TelemetryDimension, string>>> = {
+  ownerUserId: 't.owner_user_id::text',
+  deviceId: 't.device_id::text',
+  projectKey: "COALESCE(NULLIF(BTRIM(t.project_key), ''), 'unassigned')",
+  harness: 't.harness',
+  harnessId: 't.harness',
+}
+
 /**
  * PostgreSQL adapter for the pluggable telemetry store (standard PG 16/17 SQL,
  * zero TimescaleDB dependency, zero cross-plane JOINs to control-plane tables).
@@ -455,8 +463,9 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
     const groupByIndices = Array.from({ length: 1 + groupBy.length }, (_, idx) => String(idx + 1))
     const groupByClause = groupByIndices.join(', ')
     const orderByClause = groupByIndices.map((idx) => `${idx} ASC`).join(', ')
+    const shouldFetchTurnDuration = Boolean(query.includeTurnDuration)
 
-    const result = await connection.rawQuery(
+    const requestsPromise = connection.rawQuery(
       `
       SELECT
         ${bucketExpr} AS bucket_start${dimSelectClause},
@@ -480,6 +489,22 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       `,
       [...bucketBindings, ...requestWhere.bindings]
     )
+
+    const turnDurationPromise = shouldFetchTurnDuration
+      ? this.queryTimeSeriesTurnDurationsRaw(
+          connection,
+          query,
+          bucketSeconds,
+          tzOffsetSeconds,
+          groupBy,
+          requestWhere
+        )
+      : Promise.resolve(null)
+
+    const [result, turnDurationByPointKey] = await Promise.all([
+      requestsPromise,
+      turnDurationPromise,
+    ])
 
     const rows = (result.rows ?? []) as Array<Record<string, unknown>>
     const ttlByPointKey = new Map<string, Record<string, number>>()
@@ -522,7 +547,9 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
       for (const [idx, dim] of groupBy.entries()) {
         dimensions[dim] = String(row[`dim_${idx}`] ?? '')
       }
-      const cacheWriteByTtl = ttlByPointKey.get(buildTimeSeriesPointKey(row, groupBy.length))
+      const pointKey = buildTimeSeriesPointKey(row, groupBy.length)
+      const cacheWriteByTtl = ttlByPointKey.get(pointKey)
+      const turnDuration = turnDurationByPointKey?.get(pointKey)
 
       return {
         bucketStart: toIsoString(row.bucket_start),
@@ -542,8 +569,114 @@ export default class PostgresTelemetryStore extends TelemetryStoreContract {
         cacheSavingsUsd: nanoUsdToUsd(toSafeNumber(row.cache_savings_nano_usd)),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
         avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
+        ...(shouldFetchTurnDuration
+          ? {
+              totalTurnDurationMs: turnDuration?.totalTurnDurationMs ?? 0,
+              validTurnDurationCount: turnDuration?.validTurnDurationCount ?? 0,
+            }
+          : {}),
       }
     })
+  }
+
+  private async queryTimeSeriesTurnDurationsRaw(
+    connection: ReturnType<typeof db.connection>,
+    query: TelemetryTimeSeriesQuery,
+    bucketSeconds: number,
+    tzOffsetSeconds: number,
+    groupBy: readonly TelemetryDimension[],
+    requestWhere: ReturnType<typeof buildRequestWhereClause>
+  ): Promise<Map<string, { totalTurnDurationMs: number; validTurnDurationCount: number }>> {
+    const turnWhere = buildTurnWhereClause(query.timeRange, query.filters, this.safeRequestsTable)
+    const maxTurnDurationMs =
+      typeof query.maxTurnDurationMs === 'number' &&
+      Number.isFinite(query.maxTurnDurationMs) &&
+      query.maxTurnDurationMs > 0
+        ? Math.trunc(query.maxTurnDurationMs)
+        : null
+    const turnDurExpr = maxTurnDurationMs !== null ? 'LEAST(t.duration_ms, ?)' : 't.duration_ms'
+
+    const turnBucketExpr =
+      tzOffsetSeconds === 0
+        ? 'to_timestamp(floor(extract(epoch from t.occurred_at) / ?) * ?)'
+        : 'to_timestamp(floor((extract(epoch from t.occurred_at) + ?) / ?) * ? - ?)'
+    const bucketBindings =
+      tzOffsetSeconds === 0
+        ? [bucketSeconds, bucketSeconds]
+        : [tzOffsetSeconds, bucketSeconds, bucketSeconds, tzOffsetSeconds]
+
+    const groupByClause = Array.from({ length: 1 + groupBy.length }, (_, idx) =>
+      String(idx + 1)
+    ).join(', ')
+
+    const isDirectTurnGroupBy = groupBy.every((dim) => Boolean(TURN_DIRECT_DIMENSION_SQL[dim]))
+
+    const tdResult = isDirectTurnGroupBy
+      ? await connection.rawQuery(
+          `
+          SELECT
+            ${turnBucketExpr} AS bucket_start${
+              groupBy.length > 0
+                ? `,\n            ${groupBy
+                    .map((dim, idx) => `${TURN_DIRECT_DIMENSION_SQL[dim]!} AS dim_${idx}`)
+                    .join(',\n            ')}`
+                : ''
+            },
+            COALESCE(SUM(${turnDurExpr}) FILTER (WHERE t.duration_ms > 0), 0)::bigint AS total_turn_duration_ms,
+            COUNT(*) FILTER (WHERE t.duration_ms > 0)::bigint AS valid_turn_duration_count
+          FROM ${this.safeTurnsTable} t
+          WHERE ${turnWhere.sql}
+          GROUP BY ${groupByClause}
+          `,
+          [
+            ...bucketBindings,
+            ...(maxTurnDurationMs !== null ? [maxTurnDurationMs] : []),
+            ...turnWhere.bindings,
+          ]
+        )
+      : await connection.rawQuery(
+          `
+          WITH turn_dims AS (
+            SELECT DISTINCT
+              device_id,
+              session_id,
+              turn_id,
+              ${groupBy
+                .map((dim, idx) => `${getDimensionExpression(dim)} AS dim_${idx}`)
+                .join(',\n              ')}
+            FROM ${this.safeRequestsTable}
+            WHERE ${requestWhere.sql}
+          )
+          SELECT
+            ${turnBucketExpr} AS bucket_start,
+            ${groupBy.map((_, idx) => `td.dim_${idx} AS dim_${idx}`).join(',\n            ')},
+            COALESCE(SUM(${turnDurExpr}) FILTER (WHERE t.duration_ms > 0), 0)::bigint AS total_turn_duration_ms,
+            COUNT(*) FILTER (WHERE t.duration_ms > 0)::bigint AS valid_turn_duration_count
+          FROM turn_dims td
+          INNER JOIN ${this.safeTurnsTable} t
+            ON t.device_id = td.device_id
+           AND t.session_id = td.session_id
+           AND t.turn_id = td.turn_id
+          WHERE ${turnWhere.sql}
+          GROUP BY ${groupByClause}
+          `,
+          [
+            ...requestWhere.bindings,
+            ...bucketBindings,
+            ...(maxTurnDurationMs !== null ? [maxTurnDurationMs] : []),
+            ...turnWhere.bindings,
+          ]
+        )
+
+    const map = new Map<string, { totalTurnDurationMs: number; validTurnDurationCount: number }>()
+    for (const tdRow of (tdResult.rows ?? []) as Array<Record<string, unknown>>) {
+      const pointKey = buildTimeSeriesPointKey(tdRow, groupBy.length)
+      map.set(pointKey, {
+        totalTurnDurationMs: toSafeNumber(tdRow.total_turn_duration_ms),
+        validTurnDurationCount: toSafeNumber(tdRow.valid_turn_duration_count),
+      })
+    }
+    return map
   }
 
   async queryBreakdown(query: TelemetryBreakdownQuery): Promise<TelemetryBreakdownItem[]> {

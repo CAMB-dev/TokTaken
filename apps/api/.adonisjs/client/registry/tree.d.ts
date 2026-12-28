@@ -74,6 +74,9 @@ export interface ApiDefinition {
       personal: typeof routes['analytics.trend.personal']
       organization: typeof routes['analytics.trend.organization']
     }
+    trends: {
+      organization: typeof routes['analytics.trends.organization']
+    }
     rankings: {
       personal: typeof routes['analytics.rankings.personal']
       organization: typeof routes['analytics.rankings.organization']

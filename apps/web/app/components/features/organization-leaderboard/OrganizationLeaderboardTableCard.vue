@@ -3,11 +3,10 @@ import type {
   OrganizationLeaderboardDimensionEntry,
   OrganizationLeaderboardMemberEntry,
   OrganizationLeaderboardSortBy,
-  OrganizationLeaderboardStackedSeries,
   OrganizationLeaderboardSummary,
 } from '@toktaken/shared'
 import type { OrganizationLeaderboardTab } from '~/lib/organization-rankings-page'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick } from 'vue'
 import { ORGANIZATION_LEADERBOARD_SORT_OPTIONS } from '~/lib/organization-rankings-page'
 import { formatExactNumber } from '~/lib/telemetry-format'
 
@@ -19,17 +18,9 @@ const props = defineProps<{
   members: OrganizationLeaderboardMemberEntry[]
   modelRankings: OrganizationLeaderboardDimensionEntry[]
   harnessRankings: OrganizationLeaderboardDimensionEntry[]
-  modelTimeSeries: OrganizationLeaderboardStackedSeries
-  harnessTimeSeries: OrganizationLeaderboardStackedSeries
   currentUserId?: number | null
   isFetching?: boolean
 }>()
-
-const hoveredKey = ref<string | null>(null)
-
-watch(activeTab, () => {
-  hoveredKey.value = null
-})
 
 const tabs = computed<
   ReadonlyArray<{ key: OrganizationLeaderboardTab; label: string; countText: string }>
@@ -57,10 +48,6 @@ const activeDimension = computed<'model' | 'harness'>(() =>
 
 const activeDimensionEntries = computed(() =>
   activeTab.value === 'harnesses' ? props.harnessRankings : props.modelRankings
-)
-
-const activeStackedSeries = computed(() =>
-  activeTab.value === 'harnesses' ? props.harnessTimeSeries : props.modelTimeSeries
 )
 
 function onTabKeydown(event: KeyboardEvent, index: number) {
@@ -154,40 +141,31 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           : 'transition-opacity duration-150'
       "
     >
-      <template v-if="activeTab === 'members'">
-        <div class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)">
-          <OrganizationLeaderboardMemberTable
-            :entries="members"
-            :sort-by="sortBy"
-            :current-user-id="currentUserId"
-          />
-        </div>
-      </template>
+      <div
+        v-if="activeTab === 'members'"
+        class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)"
+      >
+        <OrganizationLeaderboardMemberTable
+          :entries="members"
+          :sort-by="sortBy"
+          :current-user-id="currentUserId"
+        />
+      </div>
 
-      <template v-else>
-        <ConsoleLeaderboardStackedBarChart
-          v-model:hovered-key="hoveredKey"
-          :data="activeStackedSeries"
+      <div
+        v-else-if="activeDimensionEntries.length > 0"
+        class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)"
+      >
+        <OrganizationLeaderboardDimensionTable
+          :entries="activeDimensionEntries"
           :dimension="activeDimension"
           :sort-by="sortBy"
         />
+      </div>
 
-        <div
-          v-if="activeDimensionEntries.length > 0"
-          class="overflow-x-auto rounded-b-(--md-sys-shape-corner-large)"
-        >
-          <OrganizationLeaderboardDimensionTable
-            v-model:hovered-key="hoveredKey"
-            :entries="activeDimensionEntries"
-            :series="activeStackedSeries.series"
-            :dimension="activeDimension"
-            :sort-by="sortBy"
-          />
-        </div>
-        <div v-else class="px-6 py-10 text-center">
-          <p class="ds-caption text-muted-foreground">当前周期暂无可展示的排行记录</p>
-        </div>
-      </template>
+      <div v-else class="px-6 py-10 text-center">
+        <p class="ds-caption text-muted-foreground">当前周期暂无可展示的排行记录</p>
+      </div>
     </div>
   </section>
 </template>

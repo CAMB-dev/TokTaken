@@ -6,31 +6,16 @@ import type {
   OrganizationLeaderboardRange,
   OrganizationLeaderboardResponse,
   OrganizationLeaderboardSortBy,
-  OrganizationLeaderboardStackedPoint,
-  OrganizationLeaderboardStackedSegment,
-  OrganizationLeaderboardStackedSeries,
-  OrganizationLeaderboardStackedSeriesItem,
   OrganizationLeaderboardSummary,
   OrganizationMemberSummary,
-  PublicLeaderboardStackedBucket,
   TelemetryBreakdownItem,
   TelemetryFilter,
-  TelemetryTimeSeriesPoint,
 } from '@toktaken/shared'
 import { OrganizationNotFoundException } from '#exceptions/organization_exception'
 import OrganizationRepository from '#repositories/organization_repository'
 import ModelPricingService, { type ModelUsageEntry } from '#services/model_pricing_service'
-import {
-  formatLocalTrendBucketLabel,
-  resolveOverviewTrendWindow,
-  type ResolvedOverviewTrendWindow,
-} from '#services/overview_trend_windows'
-import {
-  CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS,
-  STACKED_SERIES_OTHER_KEY,
-  STACKED_SERIES_OTHER_LABEL,
-  STACKED_SERIES_TOP_COUNT,
-} from '#services/public_leaderboard_service'
+import { resolveOverviewTrendWindow } from '#services/overview_trend_windows'
+import { CACHE_HIT_RATE_MIN_ELIGIBLE_TOKENS } from '#services/public_leaderboard_service'
 import { TelemetryStoreContract } from '#telemetry/contracts/telemetry_store_contract'
 
 const DEFAULT_LEADERBOARD_LIMIT = 100
@@ -38,8 +23,6 @@ const MAX_LEADERBOARD_LIMIT = 200
 const DIMENSION_BREAKDOWN_LIMIT = 200
 const HARNESS_BREAKDOWN_LIMIT = 100
 const MODEL_HARNESS_PAIR_LIMIT = 1_000
-const HOUR_MS = 60 * 60 * 1000
-const DAY_MS = 24 * HOUR_MS
 const RATE_PRECISION = 10_000
 const COST_PRECISION = 10_000
 
@@ -569,345 +552,6 @@ export function buildOrganizationLeaderboardDimensionRankings(options: {
   })
 }
 
-interface StackedBucketSlots {
-  bucket: PublicLeaderboardStackedBucket
-  slotStartsMs: number[]
-  resolveSlotIndex: (timestampMs: number) => number
-}
-
-function buildStackedBucketSlots(
-  range: OrganizationLeaderboardRange,
-  window: ResolvedOverviewTrendWindow
-): StackedBucketSlots {
-  if (range === 'today') {
-    const slotStartsMs = Array.from(
-      { length: 24 },
-      (_, idx) => window.currentStartMs + idx * HOUR_MS
-    )
-    return {
-      bucket: '1h',
-      slotStartsMs,
-      resolveSlotIndex: (tsMs) => {
-        const idx = Math.floor((tsMs - window.currentStartMs) / HOUR_MS)
-        return idx >= 0 && idx < 24 ? idx : -1
-      },
-    }
-  }
-
-  if (range === 'this_year') {
-    const dayCount = Math.max(1, window.currentBucketCount)
-    const offsetMs = window.tzOffsetMinutes * 60_000
-    const slotStartsMs: number[] = []
-    const weekStartToSlot = new Map<number, number>()
-    const dayIndexToSlot: number[] = Array.from({ length: dayCount }, () => -1)
-
-    for (let dayIdx = 0; dayIdx < dayCount; dayIdx += 1) {
-      const dayStartMs = window.currentStartMs + dayIdx * DAY_MS
-      const shifted = new Date(dayStartMs + offsetMs)
-      const mondayOffset = (shifted.getUTCDay() + 6) % 7
-      const weekStartMs = Math.max(window.currentStartMs, dayStartMs - mondayOffset * DAY_MS)
-      let slotIdx = weekStartToSlot.get(weekStartMs)
-      if (slotIdx === undefined) {
-        slotIdx = slotStartsMs.length
-        slotStartsMs.push(weekStartMs)
-        weekStartToSlot.set(weekStartMs, slotIdx)
-      }
-      dayIndexToSlot[dayIdx] = slotIdx
-    }
-
-    return {
-      bucket: '1w',
-      slotStartsMs,
-      resolveSlotIndex: (tsMs) => {
-        const dayIdx = Math.floor((tsMs - window.currentStartMs) / DAY_MS)
-        if (dayIdx < 0 || dayIdx >= dayIndexToSlot.length) return -1
-        return dayIndexToSlot[dayIdx] ?? -1
-      },
-    }
-  }
-
-  const dayCount = Math.max(1, window.currentBucketCount)
-  const slotStartsMs = Array.from(
-    { length: dayCount },
-    (_, idx) => window.currentStartMs + idx * DAY_MS
-  )
-  return {
-    bucket: '1d',
-    slotStartsMs,
-    resolveSlotIndex: (tsMs) => {
-      const idx = Math.floor((tsMs - window.currentStartMs) / DAY_MS)
-      return idx >= 0 && idx < dayCount ? idx : -1
-    },
-  }
-}
-
-interface RawSegmentAcc {
-  totalTokens: number
-  estimatedCostUsd: number
-  turnCount: number
-  reasoningTokens: number
-}
-
-/**
- * Pure aggregator converting grouped organization time-series points into zero-filled
- * stacked buckets (`1h` for today, `1d` for 7d/30d, `1w` Monday-aligned weeks for this_year)
- * with model-attributed USD cost per bucket and segment.
- */
-export function buildOrganizationLeaderboardStackedSeries(options: {
-  range: OrganizationLeaderboardRange
-  window: ResolvedOverviewTrendWindow
-  dimension: 'model' | 'harness'
-  points: readonly TelemetryTimeSeriesPoint[]
-  costAttributionPoints?: readonly TelemetryTimeSeriesPoint[]
-  modelPricingService: ModelPricingService
-  sortBy: OrganizationLeaderboardSortBy
-  labelByKey?: ReadonlyMap<string, string>
-  topCount?: number
-}): OrganizationLeaderboardStackedSeries {
-  const {
-    range,
-    window,
-    dimension,
-    points: rawPoints,
-    costAttributionPoints,
-    modelPricingService,
-    sortBy,
-    labelByKey,
-  } = options
-  const topCount = Math.max(1, options.topCount ?? STACKED_SERIES_TOP_COUNT)
-  const slots = buildStackedBucketSlots(range, window)
-
-  const perSlotMaps: Array<Map<string, RawSegmentAcc>> = slots.slotStartsMs.map(() => new Map())
-  const globalTotals = new Map<string, RawSegmentAcc>()
-
-  const hasExplicitHarnessCostAttribution = Boolean(
-    dimension === 'harness' && costAttributionPoints && costAttributionPoints.length > 0
-  )
-
-  for (const row of rawPoints) {
-    const dimKey = (row.dimensions[dimension] ?? '').trim()
-    if (!dimKey) continue
-
-    const tsMs = Date.parse(row.bucketStart)
-    if (!Number.isFinite(tsMs)) continue
-    const slotIdx = slots.resolveSlotIndex(tsMs)
-    if (slotIdx < 0) continue
-
-    const totalTokens = Math.max(0, row.totalTokens)
-    const turnCount = Math.max(0, row.turnCount ?? 0)
-    const outputTokens = Math.max(0, row.outputTokens)
-    const reasoningTokens = Math.min(outputTokens, Math.max(0, row.reasoningTokens))
-    const hasPointMaterializedCost = typeof row.cacheSavingsUsd === 'number' || row.totalCostUsd > 0
-    const estimatedCostUsd = hasExplicitHarnessCostAttribution
-      ? 0
-      : hasPointMaterializedCost
-        ? Math.max(0, row.totalCostUsd)
-        : dimension === 'model'
-          ? Math.max(
-              0,
-              modelPricingService.estimateUsageCost(dimKey, {
-                inputTokens: row.inputTokens,
-                outputTokens: row.outputTokens,
-                cacheReadTokens: row.cacheReadTokens,
-                cacheWriteTokens: row.cacheWriteTokens,
-                cacheWriteByTtl: row.cacheWriteByTtl,
-              }).estimatedCostUsd
-            )
-          : Math.max(0, row.totalCostUsd)
-
-    if (totalTokens <= 0 && turnCount <= 0 && reasoningTokens <= 0 && estimatedCostUsd <= 0) {
-      continue
-    }
-
-    const slotMap = perSlotMaps[slotIdx]!
-    const existing = slotMap.get(dimKey)
-    if (existing) {
-      existing.totalTokens += totalTokens
-      existing.estimatedCostUsd += estimatedCostUsd
-      existing.turnCount += turnCount
-      existing.reasoningTokens += reasoningTokens
-    } else {
-      slotMap.set(dimKey, { totalTokens, estimatedCostUsd, turnCount, reasoningTokens })
-    }
-
-    const global = globalTotals.get(dimKey)
-    if (global) {
-      global.totalTokens += totalTokens
-      global.estimatedCostUsd += estimatedCostUsd
-      global.turnCount += turnCount
-      global.reasoningTokens += reasoningTokens
-    } else {
-      globalTotals.set(dimKey, { totalTokens, estimatedCostUsd, turnCount, reasoningTokens })
-    }
-  }
-
-  if (dimension === 'harness' && costAttributionPoints && costAttributionPoints.length > 0) {
-    for (const row of costAttributionPoints) {
-      const harnessKey = (row.dimensions.harness ?? '').trim()
-      const modelKey = (row.dimensions.model ?? '').trim()
-      if (!harnessKey || !modelKey) continue
-
-      const tsMs = Date.parse(row.bucketStart)
-      if (!Number.isFinite(tsMs)) continue
-      const slotIdx = slots.resolveSlotIndex(tsMs)
-      if (slotIdx < 0) continue
-
-      const estimatedCostUsd = Math.max(
-        0,
-        modelPricingService.estimateUsageCost(modelKey, {
-          inputTokens: row.inputTokens,
-          outputTokens: row.outputTokens,
-          cacheReadTokens: row.cacheReadTokens,
-          cacheWriteTokens: row.cacheWriteTokens,
-          cacheWriteByTtl: row.cacheWriteByTtl,
-        }).estimatedCostUsd
-      )
-      if (estimatedCostUsd <= 0) continue
-
-      const slotMap = perSlotMaps[slotIdx]!
-      const existing = slotMap.get(harnessKey)
-      if (existing) {
-        existing.estimatedCostUsd += estimatedCostUsd
-      } else {
-        slotMap.set(harnessKey, {
-          totalTokens: 0,
-          estimatedCostUsd,
-          turnCount: 0,
-          reasoningTokens: 0,
-        })
-      }
-
-      const global = globalTotals.get(harnessKey)
-      if (global) {
-        global.estimatedCostUsd += estimatedCostUsd
-      } else {
-        globalTotals.set(harnessKey, {
-          totalTokens: 0,
-          estimatedCostUsd,
-          turnCount: 0,
-          reasoningTokens: 0,
-        })
-      }
-    }
-  }
-
-  const rankedKeys = Array.from(globalTotals.entries()).sort(([keyA, a], [keyB, b]) => {
-    if (sortBy === 'cost' && b.estimatedCostUsd !== a.estimatedCostUsd) {
-      return b.estimatedCostUsd - a.estimatedCostUsd
-    }
-    if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens
-    if (b.estimatedCostUsd !== a.estimatedCostUsd) return b.estimatedCostUsd - a.estimatedCostUsd
-    if (b.turnCount !== a.turnCount) return b.turnCount - a.turnCount
-    return keyA.localeCompare(keyB)
-  })
-
-  const topEntries = rankedKeys.slice(0, topCount)
-  const tailEntries = rankedKeys.slice(topCount)
-  const topKeySet = new Set(topEntries.map(([key]) => key))
-
-  const series: OrganizationLeaderboardStackedSeriesItem[] = topEntries.map(([key, acc]) => ({
-    key,
-    label: labelByKey?.get(key) || key,
-    totalTokens: acc.totalTokens,
-    estimatedCostUsd: roundUsd4(acc.estimatedCostUsd),
-  }))
-
-  let otherTotalTokens = 0
-  let otherEstimatedCostUsd = 0
-  let hasOtherActivity = false
-  for (const [, acc] of tailEntries) {
-    otherTotalTokens += acc.totalTokens
-    otherEstimatedCostUsd += acc.estimatedCostUsd
-    if (
-      acc.totalTokens > 0 ||
-      acc.estimatedCostUsd > 0 ||
-      acc.turnCount > 0 ||
-      acc.reasoningTokens > 0
-    ) {
-      hasOtherActivity = true
-    }
-  }
-
-  if (hasOtherActivity) {
-    series.push({
-      key: STACKED_SERIES_OTHER_KEY,
-      label: STACKED_SERIES_OTHER_LABEL,
-      isOther: true,
-      totalTokens: otherTotalTokens,
-      estimatedCostUsd: roundUsd4(otherEstimatedCostUsd),
-    })
-  }
-
-  const labelFormatBucket: '1h' | '1d' = slots.bucket === '1h' ? '1h' : '1d'
-  const points: OrganizationLeaderboardStackedPoint[] = slots.slotStartsMs.map(
-    (slotStartMs, idx) => {
-      const slotMap = perSlotMaps[idx]!
-      const otherAcc: RawSegmentAcc = {
-        totalTokens: 0,
-        estimatedCostUsd: 0,
-        turnCount: 0,
-        reasoningTokens: 0,
-      }
-
-      for (const [key, acc] of slotMap.entries()) {
-        if (!topKeySet.has(key)) {
-          otherAcc.totalTokens += acc.totalTokens
-          otherAcc.estimatedCostUsd += acc.estimatedCostUsd
-          otherAcc.turnCount += acc.turnCount
-          otherAcc.reasoningTokens += acc.reasoningTokens
-        }
-      }
-
-      const segments: OrganizationLeaderboardStackedSegment[] = []
-      let bucketTotalTokens = 0
-      let bucketEstimatedCostUsd = 0
-      let bucketTurnCount = 0
-      let bucketReasoningTokens = 0
-
-      for (const item of series) {
-        const acc = item.isOther ? otherAcc : slotMap.get(item.key)
-        if (
-          !acc ||
-          (acc.totalTokens <= 0 &&
-            acc.estimatedCostUsd <= 0 &&
-            acc.turnCount <= 0 &&
-            acc.reasoningTokens <= 0)
-        ) {
-          continue
-        }
-        const segCost = roundUsd4(acc.estimatedCostUsd)
-        segments.push({
-          key: item.key,
-          totalTokens: acc.totalTokens,
-          estimatedCostUsd: segCost,
-          turnCount: acc.turnCount,
-          reasoningTokens: acc.reasoningTokens,
-        })
-        bucketTotalTokens += acc.totalTokens
-        bucketEstimatedCostUsd += segCost
-        bucketTurnCount += acc.turnCount
-        bucketReasoningTokens += acc.reasoningTokens
-      }
-
-      return {
-        bucketStart: new Date(slotStartMs).toISOString(),
-        label: formatLocalTrendBucketLabel(slotStartMs, window.tzOffsetMinutes, labelFormatBucket),
-        totalTokens: bucketTotalTokens,
-        estimatedCostUsd: roundUsd4(bucketEstimatedCostUsd),
-        turnCount: bucketTurnCount,
-        reasoningTokens: bucketReasoningTokens,
-        segments,
-      }
-    }
-  )
-
-  return {
-    bucket: slots.bucket,
-    series,
-    points,
-  }
-}
-
 /**
  * Storage-agnostic service for internal Organization Leaderboard (`/org/:slug/rankings`).
  *
@@ -947,23 +591,6 @@ export default class OrganizationLeaderboardService {
     const members = await this.organizationRepository.listMembers(organizationId)
 
     if (members.length === 0) {
-      const emptyModelSeries = buildOrganizationLeaderboardStackedSeries({
-        range,
-        window,
-        dimension: 'model',
-        points: [],
-        modelPricingService: this.modelPricingService,
-        sortBy,
-      })
-      const emptyHarnessSeries = buildOrganizationLeaderboardStackedSeries({
-        range,
-        window,
-        dimension: 'harness',
-        points: [],
-        modelPricingService: this.modelPricingService,
-        sortBy,
-      })
-
       return {
         organization: {
           id: organization.id,
@@ -992,8 +619,6 @@ export default class OrganizationLeaderboardService {
         members: [],
         modelRankings: [],
         harnessRankings: [],
-        modelTimeSeries: emptyModelSeries,
-        harnessTimeSeries: emptyHarnessSeries,
       }
     }
 
@@ -1010,8 +635,6 @@ export default class OrganizationLeaderboardService {
       modelBreakdowns,
       harnessBreakdowns,
       modelHarnessBreakdowns,
-      modelTimeSeriesRows,
-      harnessTimeSeriesRows,
     ] = await Promise.all([
       this.telemetryStore.queryBreakdown({
         timeRange: window.timeRange,
@@ -1051,20 +674,6 @@ export default class OrganizationLeaderboardService {
         secondaryDimension: 'harness',
         filters,
         limit: MODEL_HARNESS_PAIR_LIMIT,
-      }),
-      this.telemetryStore.queryTimeSeries({
-        timeRange: window.timeRange,
-        bucket: window.bucket,
-        tzOffsetMinutes,
-        filters,
-        groupBy: ['model'],
-      }),
-      this.telemetryStore.queryTimeSeries({
-        timeRange: window.timeRange,
-        bucket: window.bucket,
-        tzOffsetMinutes,
-        filters,
-        groupBy: ['harness'],
       }),
     ])
 
@@ -1110,29 +719,6 @@ export default class OrganizationLeaderboardService {
       limit,
     })
 
-    const modelLabels = new Map(modelRankings.map((item) => [item.key, item.label]))
-    const harnessLabels = new Map(harnessRankings.map((item) => [item.key, item.label]))
-
-    const modelTimeSeries = buildOrganizationLeaderboardStackedSeries({
-      range,
-      window,
-      dimension: 'model',
-      points: modelTimeSeriesRows,
-      modelPricingService: this.modelPricingService,
-      sortBy,
-      labelByKey: modelLabels,
-    })
-
-    const harnessTimeSeries = buildOrganizationLeaderboardStackedSeries({
-      range,
-      window,
-      dimension: 'harness',
-      points: harnessTimeSeriesRows,
-      modelPricingService: this.modelPricingService,
-      sortBy,
-      labelByKey: harnessLabels,
-    })
-
     return {
       organization: {
         id: organization.id,
@@ -1152,8 +738,6 @@ export default class OrganizationLeaderboardService {
       members: memberEntries,
       modelRankings,
       harnessRankings,
-      modelTimeSeries,
-      harnessTimeSeries,
     }
   }
 }

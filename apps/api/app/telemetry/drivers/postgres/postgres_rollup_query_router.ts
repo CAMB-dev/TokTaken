@@ -299,8 +299,13 @@ export class PostgresRollupQueryRouter {
       return this.fallback.queryTimeSeriesRaw(query)
     }
 
+    const includeTurnDuration = Boolean(query.includeTurnDuration)
+    if (includeTurnDuration && !isStandardMaxTurnDuration(query.maxTurnDurationMs)) {
+      return this.fallback.queryTimeSeriesRaw(query)
+    }
+
     const turnClusterMode = resolveTimeSeriesTurnMode(groupBy, query.filters)
-    if (!turnClusterMode) {
+    if (!turnClusterMode || (includeTurnDuration && turnClusterMode.kind !== 'turn_rollup')) {
       return this.fallback.queryTimeSeriesRaw(query)
     }
 
@@ -338,8 +343,10 @@ export class PostgresRollupQueryRouter {
       return this.fallback.queryTimeSeriesRaw(query)
     }
 
+    const isCapped30m =
+      includeTurnDuration && normalizeStandardMaxTurnDuration(query.maxTurnDurationMs) !== null
     const bucketSeconds = BUCKET_INTERVAL_SECONDS[query.bucket]
-    const [reqRows, turnCountMap] = await Promise.all([
+    const [reqRows, turnStatsMap] = await Promise.all([
       this.executeTimeSeriesRequestCluster(
         connection,
         plan,
@@ -348,14 +355,16 @@ export class PostgresRollupQueryRouter {
         groupBy,
         query.filters
       ),
-      this.executeTimeSeriesTurnCountCluster(
+      this.executeTimeSeriesTurnStatsCluster(
         connection,
         plan,
         bucketSeconds,
         tzOffsetSeconds,
         groupBy,
         turnClusterMode,
-        query.filters
+        query.filters,
+        includeTurnDuration,
+        isCapped30m
       ),
     ])
 
@@ -366,13 +375,14 @@ export class PostgresRollupQueryRouter {
         dimensions[dim] = String(row[`dim_${idx}`] ?? '')
       }
       const pointKey = buildTimeSeriesPointKey(row, groupBy.length)
+      const turnStats = turnStatsMap.get(pointKey)
 
       return {
         bucketStart: toIsoString(row.bucket_start),
         dimensions,
         eventCount: requestCount,
         requestCount,
-        turnCount: turnCountMap.get(pointKey) ?? 0,
+        turnCount: turnStats?.turnCount ?? 0,
         errorCount: toSafeNumber(row.error_count),
         inputTokens: toSafeNumber(row.input_tokens),
         outputTokens: toSafeNumber(row.output_tokens),
@@ -384,6 +394,12 @@ export class PostgresRollupQueryRouter {
         cacheSavingsUsd: nanoUsdToUsd(toSafeNumber(row.cache_savings_nano_usd)),
         avgLatencyMs: toNullableRoundedNumber(row.avg_latency_ms),
         avgTtftMs: toNullableRoundedNumber(row.avg_ttft_ms),
+        ...(includeTurnDuration
+          ? {
+              totalTurnDurationMs: turnStats?.totalTurnDurationMs ?? 0,
+              validTurnDurationCount: turnStats?.validTurnDurationCount ?? 0,
+            }
+          : {}),
       }
     })
   }
@@ -1005,20 +1021,36 @@ export class PostgresRollupQueryRouter {
     return (res.rows ?? []) as Array<Record<string, unknown>>
   }
 
-  private async executeTimeSeriesTurnCountCluster(
+  private async executeTimeSeriesTurnStatsCluster(
     connection: QueryClientContract,
     plan: RollupWindowPlan,
     bucketSeconds: number,
     tzOffsetSeconds: number,
     groupBy: readonly TelemetryDimension[],
     turnMode: TimeSeriesTurnMode,
-    filters?: TelemetryFilter
-  ): Promise<Map<string, number>> {
+    filters: TelemetryFilter | undefined,
+    includeTurnDuration: boolean,
+    isCapped30m: boolean
+  ): Promise<
+    Map<
+      string,
+      {
+        turnCount: number
+        totalTurnDurationMs: number
+        validTurnDurationCount: number
+      }
+    >
+  > {
     const branches: string[] = []
     const bindings: SqlBindingValue[] = []
     const groupIndices = Array.from({ length: 1 + groupBy.length }, (_, idx) =>
       String(idx + 1)
     ).join(', ')
+
+    const rollupDurationCol = isCapped30m
+      ? 'capped_30m_turn_duration_sum_ms'
+      : 'raw_turn_duration_sum_ms'
+    const rawDurationExpr = isCapped30m ? 'LEAST(duration_ms, ?)' : 'duration_ms'
 
     if (turnMode.kind === 'turn_rollup') {
       const rollupDims = groupBy.map(
@@ -1026,6 +1058,9 @@ export class PostgresRollupQueryRouter {
       )
       const rollupDimClause =
         rollupDims.length > 0 ? `,\n          ${rollupDims.join(',\n          ')}` : ''
+      const rollupDurationClause = includeTurnDuration
+        ? `,\n            ${rollupDurationCol} AS turn_duration_sum_ms,\n            valid_turn_duration_count`
+        : ''
 
       for (const [spans, table] of [
         [plan.day1dSpans, POSTGRES_ROLLUP_TABLES.turnRollup1d],
@@ -1042,7 +1077,7 @@ export class PostgresRollupQueryRouter {
           `
           SELECT
             ${bucketClause.sql} AS bucket_start${rollupDimClause},
-            turn_count
+            turn_count${rollupDurationClause}
           FROM "${table}"
           WHERE ${whereClause.sql}
           `
@@ -1053,17 +1088,24 @@ export class PostgresRollupQueryRouter {
       if (plan.rawSpans.length > 0) {
         const bucketClause = buildBucketTimestampExpr('occurred_at', bucketSeconds, tzOffsetSeconds)
         const rawWhere = buildRawTurnsSpansWhereClause(plan.rawSpans, filters)
+        const rawDurationClause = includeTurnDuration
+          ? `,\n            COALESCE(SUM(${rawDurationExpr}) FILTER (WHERE duration_ms > 0), 0)::bigint AS turn_duration_sum_ms,\n            COUNT(*) FILTER (WHERE duration_ms > 0)::bigint AS valid_turn_duration_count`
+          : ''
         branches.push(
           `
           SELECT
             ${bucketClause.sql} AS bucket_start${rollupDimClause},
-            COUNT(*)::bigint AS turn_count
+            COUNT(*)::bigint AS turn_count${rawDurationClause}
           FROM ${this.safeTurnsTable}
           WHERE ${rawWhere.sql}
           GROUP BY ${groupIndices}
           `
         )
-        bindings.push(...bucketClause.bindings, ...rawWhere.bindings)
+        bindings.push(
+          ...bucketClause.bindings,
+          ...(includeTurnDuration && isCapped30m ? [CAPPED_TURN_DURATION_MS] : []),
+          ...rawWhere.bindings
+        )
       }
     } else {
       const spec = turnMode.spec
@@ -1139,6 +1181,9 @@ export class PostgresRollupQueryRouter {
     const outerDimCols = groupBy.map((_, idx) => `dim_${idx}`)
     const outerDimClause =
       outerDimCols.length > 0 ? `,\n        ${outerDimCols.join(',\n        ')}` : ''
+    const outerDurationClause = includeTurnDuration
+      ? `,\n        COALESCE(SUM(turn_duration_sum_ms), 0)::bigint AS total_turn_duration_ms,\n        COALESCE(SUM(valid_turn_duration_count), 0)::bigint AS valid_turn_duration_count`
+      : ''
 
     const res = await connection.rawQuery(
       `
@@ -1147,16 +1192,29 @@ export class PostgresRollupQueryRouter {
       )
       SELECT
         bucket_start${outerDimClause},
-        COALESCE(SUM(turn_count), 0)::bigint AS turn_count
+        COALESCE(SUM(turn_count), 0)::bigint AS turn_count${outerDurationClause}
       FROM stitched_turn_ts
       GROUP BY ${groupIndices}
       `,
       bindings
     )
 
-    const map = new Map<string, number>()
+    const map = new Map<
+      string,
+      {
+        turnCount: number
+        totalTurnDurationMs: number
+        validTurnDurationCount: number
+      }
+    >()
     for (const row of (res.rows ?? []) as Array<Record<string, unknown>>) {
-      map.set(buildTimeSeriesPointKey(row, groupBy.length), toSafeNumber(row.turn_count))
+      map.set(buildTimeSeriesPointKey(row, groupBy.length), {
+        turnCount: toSafeNumber(row.turn_count),
+        totalTurnDurationMs: includeTurnDuration ? toSafeNumber(row.total_turn_duration_ms) : 0,
+        validTurnDurationCount: includeTurnDuration
+          ? toSafeNumber(row.valid_turn_duration_count)
+          : 0,
+      })
     }
     return map
   }

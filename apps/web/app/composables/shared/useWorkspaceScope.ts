@@ -5,6 +5,7 @@ import { useAuthSessionQuery } from '~/composables/queries/useAuthSessionQuery'
 import { queryKeys } from '~/lib/query-keys'
 import {
   buildScopeOrgRankingsPath,
+  buildScopeOrgTrendsPath,
   buildScopeOverviewPath,
   parseScopeFromPath,
   readStoredScopeHeader,
@@ -119,6 +120,7 @@ export function useWorkspaceScope() {
   })
 
   const scopeOverviewPath = computed(() => buildScopeOverviewPath(activeScope.value))
+  const scopeOrgTrendsPath = computed(() => buildScopeOrgTrendsPath(activeScope.value))
   const scopeOrgRankingsPath = computed(() => buildScopeOrgRankingsPath(activeScope.value))
 
   function syncScopeCache(scope: AnalyticsScopeRef) {
@@ -165,6 +167,7 @@ export function useWorkspaceScope() {
     isOrganizationScope,
     activeScopeLabel,
     scopeOverviewPath,
+    scopeOrgTrendsPath,
     scopeOrgRankingsPath,
     routeOrganizationSlug,
     routeOrganizationScope,

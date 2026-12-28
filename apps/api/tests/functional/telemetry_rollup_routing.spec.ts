@@ -614,6 +614,49 @@ test.group(
           filters: orgFilters,
           groupBy: ['harness'],
         },
+        {
+          timeRange: subHourRange,
+          bucket: '1d',
+          tzOffsetMinutes: 0,
+          filters: orgFilters,
+          includeTurnDuration: true,
+        },
+        {
+          timeRange: subHourRange,
+          bucket: '1d',
+          tzOffsetMinutes: 480,
+          filters: orgFilters,
+          groupBy: ['ownerUserId'],
+          includeTurnDuration: true,
+          maxTurnDurationMs: 1_800_000,
+        },
+        {
+          timeRange: subHourRange,
+          bucket: '1d',
+          tzOffsetMinutes: 480,
+          filters: orgFilters,
+          groupBy: ['harness'],
+          includeTurnDuration: true,
+          maxTurnDurationMs: 1_800_000,
+        },
+        {
+          timeRange: subHourRange,
+          bucket: '1d',
+          tzOffsetMinutes: 480,
+          filters: orgFilters,
+          groupBy: ['model'],
+          includeTurnDuration: true,
+          maxTurnDurationMs: 1_800_000,
+        },
+        {
+          timeRange: subHourRange,
+          bucket: '1d',
+          tzOffsetMinutes: 480,
+          filters: orgFilters,
+          groupBy: ['ownerUserId'],
+          includeTurnDuration: true,
+          maxTurnDurationMs: 60_000,
+        },
       ]
 
       for (const q of timeSeriesCases) {
@@ -997,7 +1040,7 @@ test.group(
         assert.equal(orgLb.summary.totalTokens, 195_000)
         assert.isAbove(orgLb.summary.estimatedCostUsd, 1.0)
         assert.isAbove(
-          orgLb.harnessTimeSeries.series.reduce((sum, item) => sum + item.estimatedCostUsd, 0),
+          orgLb.harnessRankings.reduce((sum, item) => sum + item.estimatedCostUsd, 0),
           1.0
         )
       }

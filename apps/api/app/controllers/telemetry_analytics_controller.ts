@@ -1,6 +1,7 @@
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import OrganizationLeaderboardService from '#services/organization_leaderboard_service'
+import OrganizationTrendsService from '#services/organization_trends_service'
 import TelemetryAnalyticsService from '#services/telemetry_analytics_service'
 import {
   organizationAnalyticsQueryValidator,
@@ -16,7 +17,8 @@ import { organizationIdParamValidator } from '#validators/organization'
 export default class TelemetryAnalyticsController {
   constructor(
     private readonly telemetryAnalyticsService: TelemetryAnalyticsService,
-    private readonly organizationLeaderboardService: OrganizationLeaderboardService
+    private readonly organizationLeaderboardService: OrganizationLeaderboardService,
+    private readonly organizationTrendsService: OrganizationTrendsService
   ) {}
 
   async personalOverview({ auth, request, serialize }: HttpContext) {
@@ -115,6 +117,19 @@ export default class TelemetryAnalyticsController {
     })
 
     const result = await this.organizationLeaderboardService.getLeaderboard(user.id, id, query)
+    return serialize(result)
+  }
+
+  async organizationTrends({ auth, params, request, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { id } = await request.validateUsing(organizationIdParamValidator, {
+      data: { id: params.id },
+    })
+    const query = await request.validateUsing(overviewQueryValidator, {
+      data: request.qs(),
+    })
+
+    const result = await this.organizationTrendsService.getOrganizationTrends(user.id, id, query)
     return serialize(result)
   }
 

@@ -3,6 +3,8 @@ import type {
   OrganizationLeaderboardQueryParams,
   OrganizationLeaderboardResponse,
   OrganizationOverviewDashboardResponse,
+  OrganizationTrendsQueryParams,
+  OrganizationTrendsResponse,
   OverviewHeatmapQueryParams,
   OverviewHeatmapResponse,
   OverviewQueryParams,
@@ -156,6 +158,23 @@ export const analyticsService = {
 
     const response = await client<ApiSuccessResponse<OrganizationLeaderboardResponse>>(
       `/api/v1/analytics/leaderboard/organizations/${organizationId}`,
+      { query }
+    )
+    return response.data
+  },
+
+  async fetchOrganizationTrends(
+    organizationId: number,
+    params: OrganizationTrendsQueryParams
+  ): Promise<OrganizationTrendsResponse> {
+    const client = useApiClient()
+    const query: Record<string, string | number> = {}
+    if (params.tzOffsetMinutes !== undefined) {
+      query.tzOffsetMinutes = params.tzOffsetMinutes
+    }
+
+    const response = await client<ApiSuccessResponse<OrganizationTrendsResponse>>(
+      `/api/v1/analytics/trends/organizations/${organizationId}`,
       { query }
     )
     return response.data

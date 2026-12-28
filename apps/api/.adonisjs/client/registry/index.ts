@@ -248,6 +248,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"trend"],[0,"organizations"],[1,"id"]],
     types: placeholder as Registry['analytics.trend.organization']['types'],
   },
+  'analytics.trends.organization': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/analytics/trends/organizations/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"analytics"],[0,"trends"],[0,"organizations"],[1,"id"]],
+    types: placeholder as Registry['analytics.trends.organization']['types'],
+  },
   'analytics.rankings.personal': {
     methods: ["GET","HEAD"],
     pattern: '/api/v1/analytics/rankings/personal',

@@ -62,8 +62,6 @@ export interface PublicLeaderboardSummary {
   avgCacheHitRate: number
 }
 
-export type PublicLeaderboardStackedBucket = '1h' | '1d' | '1w'
-
 export interface PublicLeaderboardDimensionEntry {
   /** 1-based standard competition rank (`1, 2, 2, 4`) */
   rank: number
@@ -84,37 +82,6 @@ export interface PublicLeaderboardDimensionEntry {
   topCompanion: string | null
 }
 
-export interface PublicLeaderboardStackedSeriesItem {
-  key: string
-  label: string
-  isOther?: boolean
-  totalTokens: number
-}
-
-export interface PublicLeaderboardStackedSegment {
-  key: string
-  totalTokens: number
-  turnCount: number
-  reasoningTokens: number
-}
-
-export interface PublicLeaderboardStackedPoint {
-  /** Start of the bucket as ISO-8601 UTC string */
-  bucketStart: string
-  /** Local bucket key: `YYYY-MM-DD HH:00` for '1h', `YYYY-MM-DD` for '1d' or '1w' */
-  label: string
-  totalTokens: number
-  turnCount: number
-  reasoningTokens: number
-  segments: PublicLeaderboardStackedSegment[]
-}
-
-export interface PublicLeaderboardStackedSeries {
-  bucket: PublicLeaderboardStackedBucket
-  series: PublicLeaderboardStackedSeriesItem[]
-  points: PublicLeaderboardStackedPoint[]
-}
-
 /**
  * Response payload for `GET /api/v1/public/leaderboard`.
  */
@@ -128,6 +95,4 @@ export interface PublicLeaderboardResponse {
   entries: PublicLeaderboardEntry[]
   modelRankings: PublicLeaderboardDimensionEntry[]
   harnessRankings: PublicLeaderboardDimensionEntry[]
-  modelTimeSeries: PublicLeaderboardStackedSeries
-  harnessTimeSeries: PublicLeaderboardStackedSeries
 }

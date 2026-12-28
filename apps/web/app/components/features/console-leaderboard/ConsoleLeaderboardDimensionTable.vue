@@ -2,14 +2,8 @@
 import type {
   PublicLeaderboardDimensionEntry,
   PublicLeaderboardSortBy,
-  PublicLeaderboardStackedSeriesItem,
 } from '@toktaken/shared'
 import { computed } from 'vue'
-import {
-  buildSeriesVisualMap,
-  STACKED_OTHER_SWATCH_BG,
-  STACKED_SERIES_OTHER_KEY,
-} from '~/lib/leaderboard-stacked-chart'
 import {
   formatLeaderboardMetricValue,
   leaderboardRankBadgeClass,
@@ -18,17 +12,11 @@ import {
 } from '~/lib/public-leaderboard'
 import { formatCompactTokens, formatExactNumber, formatPercent } from '~/lib/telemetry-format'
 
-const hoveredKey = defineModel<string | null>('hoveredKey', { default: null })
-
 const props = defineProps<{
   entries: PublicLeaderboardDimensionEntry[]
-  series: PublicLeaderboardStackedSeriesItem[]
   dimension: 'model' | 'harness'
   sortBy: PublicLeaderboardSortBy
 }>()
-
-const visualMap = computed(() => buildSeriesVisualMap(props.series))
-const hasOtherSeries = computed(() => visualMap.value.has(STACKED_SERIES_OTHER_KEY))
 
 const maxMetricValue = computed(() =>
   props.entries.reduce((max, item) => Math.max(max, readLeaderboardMetricValue(item, props.sortBy)), 0)
@@ -40,28 +28,6 @@ function barWidthPercent(entry: PublicLeaderboardDimensionEntry): string {
   if (props.sortBy === 'cacheHitRate') return `${Math.max(4, Math.min(100, val * 100))}%`
   if (maxMetricValue.value <= 0) return '0%'
   return `${Math.max(4, Math.min(100, (val / maxMetricValue.value) * 100))}%`
-}
-
-function resolveSeriesKey(entryKey: string): string | null {
-  if (visualMap.value.has(entryKey)) return entryKey
-  return hasOtherSeries.value ? STACKED_SERIES_OTHER_KEY : null
-}
-
-function swatchStyle(entryKey: string): Record<string, string> {
-  const meta = visualMap.value.get(entryKey)
-  if (meta && !meta.isOther) return { background: meta.color }
-  if (hasOtherSeries.value) return { background: STACKED_OTHER_SWATCH_BG }
-  return { background: 'var(--md-sys-color-outline-variant)' }
-}
-
-function barColorStyle(entryKey: string): Record<string, string> {
-  const meta = visualMap.value.get(entryKey)
-  return { background: meta && !meta.isOther ? meta.color : 'var(--md-sys-color-primary)' }
-}
-
-function isRowHighlighted(entryKey: string): boolean {
-  if (!hoveredKey.value) return false
-  return resolveSeriesKey(entryKey) === hoveredKey.value
 }
 </script>
 
@@ -84,12 +50,7 @@ function isRowHighlighted(entryKey: string): boolean {
       <tr
         v-for="row in entries"
         :key="row.key"
-        :class="[
-          'transition-colors hover:bg-(--md-sys-color-surface-container-low)',
-          isRowHighlighted(row.key) ? 'bg-(--md-sys-color-secondary-container)/25' : '',
-        ]"
-        @pointerenter="hoveredKey = resolveSeriesKey(row.key)"
-        @pointerleave="hoveredKey = null"
+        class="transition-colors hover:bg-(--md-sys-color-surface-container-low)"
       >
         <td class="text-center">
           <span
@@ -103,13 +64,8 @@ function isRowHighlighted(entryKey: string): boolean {
         </td>
 
         <td>
-          <div class="flex min-w-0 items-center gap-2.5 py-1">
-            <span
-              class="size-2.5 shrink-0 rounded-full ring-1 ring-(--md-sys-color-outline-variant)/50"
-              :style="swatchStyle(row.key)"
-              aria-hidden="true"
-            />
-            <span class="ds-title-s max-w-[240px] truncate text-foreground" :title="row.label">
+          <div class="flex min-w-0 items-center py-1">
+            <span class="ds-title-s max-w-[260px] truncate text-foreground" :title="row.label">
               {{ row.label }}
             </span>
           </div>
@@ -118,13 +74,10 @@ function isRowHighlighted(entryKey: string): boolean {
         <td class="is-num">
           <div class="flex items-center justify-end gap-3">
             <div
-              class="hidden h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-(--md-sys-color-surface-container-highest) sm:block"
+              class="hidden h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-(--md-sys-color-primary-container)/70 sm:block"
               aria-hidden="true"
             >
-              <div
-                class="h-full rounded-full"
-                :style="{ width: barWidthPercent(row), ...barColorStyle(row.key) }"
-              />
+              <div class="h-full rounded-full bg-primary" :style="{ width: barWidthPercent(row) }" />
             </div>
             <div class="ds-num flex items-baseline gap-1.5">
               <span class="font-medium text-foreground">

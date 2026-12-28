@@ -1,16 +1,10 @@
 import { test } from '@japa/runner'
-import type {
-  OrganizationMemberSummary,
-  TelemetryBreakdownItem,
-  TelemetryTimeSeriesPoint,
-} from '@toktaken/shared'
+import type { OrganizationMemberSummary, TelemetryBreakdownItem } from '@toktaken/shared'
 import ModelPricingService from '#services/model_pricing_service'
 import {
   buildOrganizationLeaderboardDimensionRankings,
   buildOrganizationLeaderboardMembers,
-  buildOrganizationLeaderboardStackedSeries,
 } from '#services/organization_leaderboard_service'
-import { resolveOverviewTrendWindow } from '#services/overview_trend_windows'
 
 function makeBreakdown(overrides: Partial<TelemetryBreakdownItem> = {}): TelemetryBreakdownItem {
   return {
@@ -188,67 +182,5 @@ test.group('OrganizationLeaderboardService | pure aggregators', () => {
     assert.isAbove(rankings[0]?.estimatedCostUsd ?? 0, rankings[1]?.estimatedCostUsd ?? 0)
     assert.equal(rankings[1]?.key, 'antigravity-cli')
     assert.equal(rankings[1]?.memberCount, 1)
-  })
-
-  test('builds stacked time series with cost attribution for harnesses', ({ assert }) => {
-    const nowMs = Date.UTC(2026, 5, 10, 12, 0, 0)
-    const window = resolveOverviewTrendWindow('last_7d', 0, nowMs)
-    const dayBucketIso = new Date(window.currentStartMs).toISOString()
-
-    const harnessRows: TelemetryTimeSeriesPoint[] = [
-      {
-        bucketStart: dayBucketIso,
-        dimensions: { harness: 'claude-code' },
-        eventCount: 5,
-        requestCount: 5,
-        turnCount: 3,
-        errorCount: 0,
-        inputTokens: 100_000,
-        outputTokens: 50_000,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        reasoningTokens: 10_000,
-        totalTokens: 150_000,
-        totalCostUsd: 0,
-        avgLatencyMs: 500,
-      },
-    ]
-
-    const harnessModelRows: TelemetryTimeSeriesPoint[] = [
-      {
-        bucketStart: dayBucketIso,
-        dimensions: { harness: 'claude-code', model: 'claude-opus-4-6' },
-        eventCount: 5,
-        requestCount: 5,
-        turnCount: 3,
-        errorCount: 0,
-        inputTokens: 100_000,
-        outputTokens: 50_000,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        reasoningTokens: 10_000,
-        totalTokens: 150_000,
-        totalCostUsd: 0,
-        avgLatencyMs: 500,
-      },
-    ]
-
-    const stacked = buildOrganizationLeaderboardStackedSeries({
-      range: 'last_7d',
-      window,
-      dimension: 'harness',
-      points: harnessRows,
-      costAttributionPoints: harnessModelRows,
-      modelPricingService: pricing,
-      sortBy: 'cost',
-    })
-
-    assert.equal(stacked.bucket, '1d')
-    assert.lengthOf(stacked.series, 1)
-    assert.equal(stacked.series[0]?.key, 'claude-code')
-    assert.isAbove(stacked.series[0]?.estimatedCostUsd ?? 0, 0)
-    assert.equal(stacked.points[0]?.turnCount, 3)
-    assert.isAbove(stacked.points[0]?.estimatedCostUsd ?? 0, 0)
-    assert.equal(stacked.points[0]?.segments[0]?.key, 'claude-code')
   })
 })

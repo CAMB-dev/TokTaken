@@ -71,6 +71,13 @@ export function buildScopeOverviewPath(scope: AnalyticsScopeRef | null): string 
   return '/'
 }
 
+export function buildScopeOrgTrendsPath(scope: AnalyticsScopeRef | null): string | null {
+  if (scope?.type === 'organization') {
+    return `/org/${encodeURIComponent(scope.slug)}/trends`
+  }
+  return null
+}
+
 export function buildScopeOrgRankingsPath(scope: AnalyticsScopeRef | null): string | null {
   if (scope?.type === 'organization') {
     return `/org/${encodeURIComponent(scope.slug)}/rankings`
@@ -84,6 +91,11 @@ export function isScopeOverviewRoute(path: string): boolean {
   return Boolean(orgMatch?.[1] && !orgMatch[2])
 }
 
+export function isScopeOrgTrendsRoute(path: string): boolean {
+  const orgMatch = ORG_PATH_PATTERN.exec(path)
+  return Boolean(orgMatch?.[1] && (orgMatch[2] === 'trends' || orgMatch[2]?.startsWith('trends/')))
+}
+
 export function isScopeOrgRankingsRoute(path: string): boolean {
   const orgMatch = ORG_PATH_PATTERN.exec(path)
   return Boolean(orgMatch?.[1] && (orgMatch[2] === 'rankings' || orgMatch[2]?.startsWith('rankings/')))
@@ -94,6 +106,16 @@ export function resolveScopeSwitchTarget(
   currentQuery: LocationQuery,
   targetScope: AnalyticsScopeRef
 ): { path: string; query?: LocationQueryRaw } {
+  if (isScopeOrgTrendsRoute(currentPath) && targetScope.type === 'organization') {
+    const orgTrendsPath = buildScopeOrgTrendsPath(targetScope)
+    if (orgTrendsPath) {
+      return {
+        path: orgTrendsPath,
+        query: { ...currentQuery },
+      }
+    }
+  }
+
   if (isScopeOrgRankingsRoute(currentPath) && targetScope.type === 'organization') {
     const orgRankingsPath = buildScopeOrgRankingsPath(targetScope)
     if (orgRankingsPath) {

@@ -202,9 +202,10 @@ TokTaken's time-series telemetry plane starts on **PostgreSQL (with TimescaleDB 
 pnpm install          # Install all workspace dependencies
 pnpm db:up            # Start local PostgreSQL (TimescaleDB PG17) via Docker Compose
 pnpm db:migrate       # Run AdonisJS control-plane migrations
-pnpm dev              # Run all apps in watch mode via Turborepo
+pnpm dev              # Run all apps and packages in watch mode via Turborepo
+pnpm dev:web          # Run frontend (@toktaken/web :3000) + backend (@toktaken/api :3333) only
 pnpm dev:api          # Run AdonisJS API only (default :3333)
-pnpm dev:web          # Run Nuxt SPA only (default :3000)
+pnpm dev:spa          # Run Nuxt SPA only (default :3000)
 pnpm typecheck        # Type-check all packages and apps
 pnpm lint             # Lint all apps
 pnpm test             # Run unit tests across workspace
