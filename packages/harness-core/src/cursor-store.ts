@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   CursorStoreLike,
@@ -8,7 +8,19 @@ import type {
   SessionCursor,
 } from './types.js'
 
-const MAX_SESSIONS_PER_HARNESS = 500
+export const DEFAULT_MAX_SESSIONS_PER_HARNESS = 50_000
+
+export interface FileCursorStoreOptions {
+  /** Maximum session cursors retained per harness (<= 0 or Infinity disables pruning). Default: 50,000. */
+  maxSessionsPerHarness?: number
+}
+
+interface CachedCursorState {
+  ino: number
+  size: number
+  mtimeMs: number
+  state: HarnessCursorState
+}
 
 /**
  * Persists per-harness, per-session reporting watermarks so incremental hooks and
@@ -16,19 +28,24 @@ const MAX_SESSIONS_PER_HARNESS = 500
  */
 export class FileCursorStore implements CursorStoreLike {
   private readonly cursorDir: string
+  private readonly maxSessionsPerHarness: number
+  private readonly readCache = new Map<string, CachedCursorState>()
 
-  constructor(cursorDir: string) {
+  constructor(cursorDir: string, options: FileCursorStoreOptions = {}) {
     this.cursorDir = cursorDir
+    this.maxSessionsPerHarness =
+      options.maxSessionsPerHarness ?? DEFAULT_MAX_SESSIONS_PER_HARNESS
   }
 
   async getSession(harness: HarnessId, sessionId: string): Promise<SessionCursor | null> {
-    const state = await this.readState(harness)
+    const state = await this.readStateCached(harness)
     return state.sessions[sessionId] ?? null
   }
 
   async setSessions(harness: HarnessId, cursors: readonly SessionCursor[]): Promise<void> {
     if (cursors.length === 0) return
-    const state = await this.readState(harness)
+    // Always read fresh from disk before read-modify-write so concurrent hook processes never lose updates.
+    const state = await this.readStateFromDisk(harness)
     for (const cursor of cursors) {
       const existing = state.sessions[cursor.sessionId]
       if (!existing || cursor.lastStepIndex >= existing.lastStepIndex) {
@@ -44,7 +61,34 @@ export class FileCursorStore implements CursorStoreLike {
     return path.join(this.cursorDir, `${safeName}.json`)
   }
 
-  private async readState(harness: HarnessId): Promise<HarnessCursorState> {
+  private async readStateCached(harness: HarnessId): Promise<HarnessCursorState> {
+    const target = this.filePathFor(harness)
+    try {
+      const info = await stat(target)
+      const cached = this.readCache.get(target)
+      if (
+        cached &&
+        cached.ino === info.ino &&
+        cached.size === info.size &&
+        cached.mtimeMs === info.mtimeMs
+      ) {
+        return cached.state
+      }
+      const state = await this.readStateFromDisk(harness)
+      this.readCache.set(target, {
+        ino: info.ino,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        state,
+      })
+      return state
+    } catch {
+      this.readCache.delete(target)
+      return { version: 1, sessions: {} }
+    }
+  }
+
+  private async readStateFromDisk(harness: HarnessId): Promise<HarnessCursorState> {
     try {
       const raw = await readFile(this.filePathFor(harness), 'utf8')
       const parsed = JSON.parse(raw) as Partial<HarnessCursorState>
@@ -63,12 +107,24 @@ export class FileCursorStore implements CursorStoreLike {
     const temp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
     await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     await rename(temp, target)
+    try {
+      const info = await stat(target)
+      this.readCache.set(target, {
+        ino: info.ino,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        state: { version: 1, sessions: { ...state.sessions } },
+      })
+    } catch {
+      this.readCache.delete(target)
+    }
   }
 
   private pruneOldSessions(state: HarnessCursorState): void {
+    if (!Number.isFinite(this.maxSessionsPerHarness) || this.maxSessionsPerHarness <= 0) return
     const entries = Object.entries(state.sessions)
-    if (entries.length <= MAX_SESSIONS_PER_HARNESS) return
+    if (entries.length <= this.maxSessionsPerHarness) return
     entries.sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt))
-    state.sessions = Object.fromEntries(entries.slice(0, MAX_SESSIONS_PER_HARNESS))
+    state.sessions = Object.fromEntries(entries.slice(0, this.maxSessionsPerHarness))
   }
 }

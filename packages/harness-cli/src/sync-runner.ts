@@ -4,7 +4,6 @@ import {
   FileCursorStore,
   loadReporterConfig,
   TelemetryReporter,
-  type FlushProgress,
   type FlushSummary,
   type HarnessAdapter,
   type ReporterPaths,
@@ -14,6 +13,13 @@ import {
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import { SyncProgressRenderer } from './progress.js'
 import { CLI_VERSION, createCliUi, type CliUi } from './ui.js'
+
+/**
+ * Maximum number of turns staged into the local spool before immediately flushing.
+ * Keeps disk spool usage bounded even during 10,000+ turn historical backfills
+ * and allows progressive cursor commits as each chunk succeeds.
+ */
+export const DEFAULT_SYNC_CHUNK_SIZE = 200
 
 export interface RunHistoricalSyncOptions {
   adapters: readonly HarnessAdapter[]
@@ -28,6 +34,8 @@ export interface RunHistoricalSyncOptions {
   targetUpstreams?: readonly string[]
   includeReported?: boolean
   dryRun?: boolean
+  /** Override turns-per-chunk staged and flushed at once (default: 200). */
+  chunkSize?: number
   /** Set true when already rendered inside an outer card (e.g. Hub or Setup Wizard). */
   embedded?: boolean
   /** Enable live in-place TTY progress bar updates (`\r\x1b[2K`). */
@@ -51,6 +59,12 @@ export interface HistoricalSyncResult {
   exitCode: number
 }
 
+interface HarnessSyncBatch {
+  harnessId: string
+  turns: TelemetryTurnIngestInput[]
+  cursorUpdates: SessionCursor[]
+}
+
 export function isSyncCapableAdapter(adapter: HarnessAdapter): boolean {
   return typeof adapter.collectTurns === 'function'
 }
@@ -72,8 +86,7 @@ export function formatFlushSummary(
   summary: FlushSummary,
   ui: CliUi = createCliUi({ useColor: false })
 ): string {
-  const tone =
-    summary.deferred > 0 && summary.sent === 0 && summary.duplicates === 0 ? 'warn' : 'success'
+  const tone = summary.deferred > 0 ? 'warn' : 'success'
   const headline = `${prefix}: sent=${summary.sent}, duplicates=${summary.duplicates}, deferred=${summary.deferred}, dropped=${summary.dropped}, remaining=${summary.remaining}`
   const lines = [ui.statusLine(tone, headline)]
   if (summary.upstreams && summary.upstreams.length > 1) {
@@ -91,7 +104,8 @@ export function formatFlushSummary(
 
 /**
  * Scans local transcripts/databases across one or multiple Harnesses and flushes
- * discovered historical turns to configured TokTaken upstreams.
+ * discovered historical turns to configured TokTaken upstreams in bounded chunks,
+ * advancing session cursors only after each chunk's turns are cleanly delivered.
  */
 export async function runHistoricalSync(
   options: RunHistoricalSyncOptions
@@ -117,8 +131,7 @@ export async function runHistoricalSync(
   const logger = createReporterLogger({ logFile: paths.logFile, debug: config.debug })
   const cursorStore = new FileCursorStore(paths.cursorDir)
 
-  const allTurns: TelemetryTurnIngestInput[] = []
-  const cursorUpdatesByHarness: Array<{ harnessId: string; updates: SessionCursor[] }> = []
+  const harnessBatches: HarnessSyncBatch[] = []
   const adapterStats: AdapterSyncStats[] = []
 
   try {
@@ -185,17 +198,17 @@ export async function runHistoricalSync(
         }
       }
 
-      allTurns.push(...collected.turns)
-      if (collected.cursorUpdates.length > 0) {
-        cursorUpdatesByHarness.push({
+      if (collected.turns.length > 0 || collected.cursorUpdates.length > 0) {
+        harnessBatches.push({
           harnessId: adapter.id,
-          updates: collected.cursorUpdates,
+          turns: collected.turns,
+          cursorUpdates: collected.cursorUpdates,
         })
       }
     }
 
     const totalSessions = adapterStats.reduce((sum, item) => sum + item.scannedSessions, 0)
-    const totalTurns = allTurns.length
+    const totalTurns = adapterStats.reduce((sum, item) => sum + item.turnsFound, 0)
     const totalRequests = adapterStats.reduce((sum, item) => sum + item.requestsFound, 0)
 
     if (options.dryRun) {
@@ -226,7 +239,7 @@ export async function runHistoricalSync(
       }
     }
 
-    if (allTurns.length === 0) {
+    if (totalTurns === 0) {
       if (!embedded) {
         writeOut(
           `${ui.railLine()}\n${ui.statusLine('info', '扫描完成，没有需要上报的新增会话记录。')}\n${ui.railLine()}\n${ui.footer()}\n`
@@ -256,36 +269,34 @@ export async function runHistoricalSync(
       options.targetUpstreams && options.targetUpstreams.length > 0
         ? options.targetUpstreams
         : undefined
+    const chunkSize = Math.max(1, Math.floor(options.chunkSize ?? DEFAULT_SYNC_CHUNK_SIZE))
 
     writeOut(`${ui.railLine()}\n`)
-    await reporter.enqueueTurns(allTurns, {
-      ...(targetUpstreams ? { targetUpstreams } : {}),
-      onProgress: (step) => {
-        if (step.total > 0) {
-          progress.update({
-            label: '写入队列',
-            completed: step.completed,
-            total: step.total,
-            labelWidth: 10,
-          })
-        }
-      },
+    const { summary, abortedEarly } = await flushBatchesInChunks({
+      batches: harnessBatches,
+      totalTurns,
+      chunkSize,
+      reporter,
+      spool,
+      cursorStore,
+      targetUpstreams,
+      disabled: config.disabled,
+      progress,
     })
-    progress.clear()
-
-    // Only advance shared harness cursors when syncing all enabled upstreams, so
-    // selective `--upstream staging` backfills don't skip turns for sibling upstreams.
-    if (!targetUpstreams && !config.disabled) {
-      for (const item of cursorUpdatesByHarness) {
-        await cursorStore.setSessions(item.harnessId, item.updates)
-      }
+    writeOut(formatFlushSummary('Flush result', summary, ui))
+    if (abortedEarly) {
+      writeOut(
+        `${ui.statusLine(
+          'warn',
+          '同步因上游连接或鉴权失败提前中断；已完成会话已保存进度，恢复后重新运行 `toktaken sync` 即可续传剩余数据。'
+        )}\n`
+      )
     }
 
-    const summary = await flushTargetUpstreams(reporter, targetUpstreams, progress)
-    writeOut(formatFlushSummary('Flush result', summary, ui))
-
     const exitCode =
-      summary.deferred > 0 && summary.sent === 0 && summary.duplicates === 0 ? 1 : 0
+      abortedEarly || (summary.deferred > 0 && summary.sent === 0 && summary.duplicates === 0)
+        ? 1
+        : 0
 
     if (!embedded) {
       writeOut(`${ui.railLine()}\n${ui.footer()}\n`)
@@ -304,81 +315,257 @@ export async function runHistoricalSync(
   }
 }
 
-async function flushTargetUpstreams(
-  reporter: TelemetryReporter,
-  targetUpstreams: readonly string[] | undefined,
-  progress: SyncProgressRenderer
-): Promise<FlushSummary> {
-  const runSingleFlush = async (
-    label: string,
-    upstreamName?: string
-  ): Promise<FlushSummary> => {
-    let lastProgress: FlushProgress | null = null
-    const result = await reporter.flush({
-      ...(upstreamName ? { upstream: upstreamName } : {}),
-      onProgress: (step) => {
-        lastProgress = step
-        progress.update({
-          label,
-          completed: step.completed,
-          total: step.total,
-          labelWidth: 10,
-        })
-      },
-    })
-    if (lastProgress) {
-      const snap = lastProgress as FlushProgress
-      const remainingCount = upstreamName
-        ? (result.upstreams?.find((item) => item.name === upstreamName)?.remaining ??
-          result.remaining)
-        : result.remaining
-      const finalizedCompleted = Math.max(0, snap.total - remainingCount)
-      progress.finish({
-        label,
-        completed: finalizedCompleted,
-        total: snap.total,
-        labelWidth: 10,
-        incomplete: remainingCount > 0,
-      })
-    } else {
-      progress.clear()
-    }
-    return result
+/**
+ * Maps each SessionCursor update to the turn index within its harness batch whose
+ * successful delivery guarantees all turns belonging to that session have been flushed.
+ */
+function indexCursorCommitPoints(batch: HarnessSyncBatch): Map<number, SessionCursor[]> {
+  const lastTurnIndexBySession = new Map<string, number>()
+  for (const [idx, turn] of batch.turns.entries()) {
+    lastTurnIndexBySession.set(turn.sessionId, idx)
   }
 
-  if (!targetUpstreams || targetUpstreams.length === 0) {
-    return runSingleFlush('上传进度')
+  const byCommitIndex = new Map<number, SessionCursor[]>()
+  const fallbackIndex = Math.max(0, batch.turns.length - 1)
+
+  for (const cursor of batch.cursorUpdates) {
+    let commitIndex = lastTurnIndexBySession.get(cursor.sessionId)
+    if (commitIndex === undefined) {
+      const subagentSep = cursor.sessionId.indexOf(':subagent:')
+      if (subagentSep > 0) {
+        commitIndex = lastTurnIndexBySession.get(cursor.sessionId.slice(0, subagentSep))
+      }
+    }
+    const resolvedIndex = commitIndex ?? fallbackIndex
+    const bucket = byCommitIndex.get(resolvedIndex)
+    if (bucket) {
+      bucket.push(cursor)
+    } else {
+      byCommitIndex.set(resolvedIndex, [cursor])
+    }
   }
-  if (targetUpstreams.length === 1) {
-    return runSingleFlush(`上传 ${targetUpstreams[0]!}`, targetUpstreams[0]!)
+
+  return byCommitIndex
+}
+
+async function flushBatchesInChunks(params: {
+  batches: readonly HarnessSyncBatch[]
+  totalTurns: number
+  chunkSize: number
+  reporter: TelemetryReporter
+  spool: DiskSpoolStore
+  cursorStore: FileCursorStore
+  targetUpstreams: readonly string[] | undefined
+  disabled: boolean
+  progress: SyncProgressRenderer
+}): Promise<{ summary: FlushSummary; abortedEarly: boolean }> {
+  const {
+    batches,
+    totalTurns,
+    chunkSize,
+    reporter,
+    spool,
+    cursorStore,
+    targetUpstreams,
+    disabled,
+    progress,
+  } = params
+
+  const resolvedTargets = reporter.getTargetUpstreams(targetUpstreams)
+  const initialTargetNames = resolvedTargets.map((u) => u.name)
+  const progressLabel =
+    targetUpstreams && targetUpstreams.length === 1 ? `上传 ${targetUpstreams[0]!}` : '上传进度'
+
+  if (disabled || initialTargetNames.length === 0) {
+    const summary = await reporter.flush(
+      initialTargetNames.length > 0 ? { upstreams: initialTargetNames } : {}
+    )
+    return { summary, abortedEarly: false }
   }
+
+  // Only advance shared harness cursors when syncing all enabled upstreams and
+  // every upstream has remained healthy so selective or interrupted syncs never skip turns.
+  const canAdvanceCursors = !targetUpstreams && !disabled
+  const abortedUpstreams = new Set<string>()
+  const aggregatedByUpstream = new Map<string, UpstreamFlushSummary>(
+    resolvedTargets.map((u) => [
+      u.name,
+      {
+        name: u.name,
+        apiUrl: u.apiUrl,
+        sent: 0,
+        duplicates: 0,
+        deferred: 0,
+        dropped: 0,
+        remaining: 0,
+      },
+    ])
+  )
+
+  let anyDeferredInRun = false
+  let abortedEarly = false
+  let completedBeforeChunk = 0
+  let displayTotal = totalTurns
+
+  progress.update({
+    label: progressLabel,
+    completed: 0,
+    total: displayTotal,
+    labelWidth: 10,
+  })
+
+  outer: for (const batch of batches) {
+    if (batch.turns.length === 0) {
+      if (canAdvanceCursors && !anyDeferredInRun && batch.cursorUpdates.length > 0) {
+        await cursorStore.setSessions(batch.harnessId, batch.cursorUpdates)
+      }
+      continue
+    }
+
+    const cursorsByCommitIndex = indexCursorCommitPoints(batch)
+    let nextCursorIndexToCommit = 0
+
+    for (let offset = 0; offset < batch.turns.length; offset += chunkSize) {
+      const activeTargetNames = initialTargetNames.filter((name) => !abortedUpstreams.has(name))
+      if (activeTargetNames.length === 0) {
+        abortedEarly = true
+        break outer
+      }
+
+      const endIdx = Math.min(offset + chunkSize, batch.turns.length)
+      const chunkTurns = batch.turns.slice(offset, endIdx)
+
+      const queued = await reporter.enqueueTurns(chunkTurns, {
+        ...(targetUpstreams ? { targetUpstreams } : {}),
+      })
+      const skippedInChunk = Math.max(0, chunkTurns.length - queued)
+
+      let chunkMaxDue = queued
+      let chunkExtraAdjusted = false
+      const chunkSummary = await reporter.flush({
+        upstreams: activeTargetNames,
+        onProgress: (step) => {
+          if (!chunkExtraAdjusted) {
+            chunkExtraAdjusted = true
+            chunkMaxDue = Math.max(queued, step.total)
+            const extraDue = Math.max(0, step.total - queued)
+            if (extraDue > 0) {
+              displayTotal += extraDue
+            }
+          }
+          const currentCompleted = Math.min(
+            displayTotal,
+            completedBeforeChunk + skippedInChunk + step.completed
+          )
+          progress.update({
+            label: progressLabel,
+            completed: currentCompleted,
+            total: displayTotal,
+            labelWidth: 10,
+          })
+        },
+      })
+
+      let chunkAnyDeferred = false
+      for (const u of chunkSummary.upstreams ?? []) {
+        const agg = aggregatedByUpstream.get(u.name)
+        if (agg) {
+          agg.sent += u.sent
+          agg.duplicates += u.duplicates
+          agg.deferred += u.deferred
+          agg.dropped += u.dropped
+          agg.remaining = u.remaining
+        }
+        if (u.deferred > 0) {
+          chunkAnyDeferred = true
+          anyDeferredInRun = true
+          abortedUpstreams.add(u.name)
+        }
+      }
+
+      const remainingActiveUpstreams = initialTargetNames.filter(
+        (name) => !abortedUpstreams.has(name)
+      )
+
+      if (remainingActiveUpstreams.length > 0) {
+        completedBeforeChunk = Math.min(
+          displayTotal,
+          completedBeforeChunk + skippedInChunk + chunkMaxDue
+        )
+      } else {
+        const maxFinishedInChunk = Math.max(
+          0,
+          ...(chunkSummary.upstreams ?? []).map((u) => u.sent + u.duplicates + u.dropped)
+        )
+        completedBeforeChunk = Math.min(
+          displayTotal,
+          completedBeforeChunk + skippedInChunk + Math.min(chunkMaxDue, maxFinishedInChunk)
+        )
+      }
+
+      // Commit cursors for all sessions whose final turn was in this cleanly delivered chunk.
+      if (canAdvanceCursors && !anyDeferredInRun && !chunkAnyDeferred) {
+        const readyCursors: SessionCursor[] = []
+        for (let idx = nextCursorIndexToCommit; idx < endIdx; idx += 1) {
+          const atIdx = cursorsByCommitIndex.get(idx)
+          if (atIdx) readyCursors.push(...atIdx)
+        }
+        nextCursorIndexToCommit = endIdx
+        if (readyCursors.length > 0) {
+          await cursorStore.setSessions(batch.harnessId, readyCursors)
+        }
+      }
+
+      if (remainingActiveUpstreams.length === 0) {
+        abortedEarly = true
+        break outer
+      }
+    }
+  }
+
+  const finalRemainingTotal = await spool.count()
+  const finalPendingByUpstream = await spool.countPendingByUpstream(initialTargetNames)
 
   let sent = 0
   let duplicates = 0
   let deferred = 0
   let dropped = 0
-  let remaining = 0
-  const upstreams: UpstreamFlushSummary[] = []
+  const upstreamSummaries: UpstreamFlushSummary[] = []
 
-  for (const upstreamName of targetUpstreams) {
-    const partial = await runSingleFlush(`上传 ${upstreamName}`, upstreamName)
-    sent += partial.sent
-    duplicates += partial.duplicates
-    deferred += partial.deferred
-    dropped += partial.dropped
-    remaining = partial.remaining
-    if (partial.upstreams) {
-      upstreams.push(...partial.upstreams)
-    }
+  for (const name of initialTargetNames) {
+    const agg = aggregatedByUpstream.get(name)!
+    agg.remaining = finalPendingByUpstream[name] ?? 0
+    sent += agg.sent
+    duplicates += agg.duplicates
+    deferred += agg.deferred
+    dropped += agg.dropped
+    upstreamSummaries.push(agg)
   }
 
+  const targetMaxRemaining = upstreamSummaries.reduce((max, u) => Math.max(max, u.remaining), 0)
+  const hasIncompleteDelivery = anyDeferredInRun || targetMaxRemaining > 0
+  const finalCompleted = hasIncompleteDelivery
+    ? Math.min(completedBeforeChunk, Math.max(0, displayTotal - targetMaxRemaining))
+    : displayTotal
+
+  progress.finish({
+    label: progressLabel,
+    completed: finalCompleted,
+    total: displayTotal,
+    labelWidth: 10,
+    incomplete: hasIncompleteDelivery,
+  })
+
   return {
-    sent,
-    duplicates,
-    deferred,
-    dropped,
-    remaining,
-    upstreams,
+    summary: {
+      sent,
+      duplicates,
+      deferred,
+      dropped,
+      remaining: finalRemainingTotal,
+      upstreams: upstreamSummaries,
+    },
+    abortedEarly,
   }
 }
 

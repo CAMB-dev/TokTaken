@@ -7,7 +7,11 @@ import type {
   RealtimeFileCursor,
 } from './types.js'
 
-const MAX_REALTIME_CURSORS_PER_HARNESS = 500
+export const DEFAULT_MAX_REALTIME_CURSORS_PER_HARNESS = 5_000
+
+export interface FileRealtimeCursorStoreOptions {
+  maxCursorsPerHarness?: number
+}
 
 export interface RealtimeCursorState {
   version: 1
@@ -28,9 +32,12 @@ export interface IncrementalJsonlReadResult {
  */
 export class FileRealtimeCursorStore implements RealtimeCursorStoreLike {
   private readonly realtimeCursorDir: string
+  private readonly maxCursorsPerHarness: number
 
-  constructor(realtimeCursorDir: string) {
+  constructor(realtimeCursorDir: string, options: FileRealtimeCursorStoreOptions = {}) {
     this.realtimeCursorDir = realtimeCursorDir
+    this.maxCursorsPerHarness =
+      options.maxCursorsPerHarness ?? DEFAULT_MAX_REALTIME_CURSORS_PER_HARNESS
   }
 
   async get(harness: HarnessId, key: string): Promise<RealtimeFileCursor | null> {
@@ -82,10 +89,11 @@ export class FileRealtimeCursorStore implements RealtimeCursorStoreLike {
   }
 
   private pruneOldCursors(state: RealtimeCursorState): void {
+    if (!Number.isFinite(this.maxCursorsPerHarness) || this.maxCursorsPerHarness <= 0) return
     const entries = Object.entries(state.cursors)
-    if (entries.length <= MAX_REALTIME_CURSORS_PER_HARNESS) return
+    if (entries.length <= this.maxCursorsPerHarness) return
     entries.sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt))
-    state.cursors = Object.fromEntries(entries.slice(0, MAX_REALTIME_CURSORS_PER_HARNESS))
+    state.cursors = Object.fromEntries(entries.slice(0, this.maxCursorsPerHarness))
   }
 }
 

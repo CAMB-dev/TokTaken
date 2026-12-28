@@ -55,6 +55,8 @@ export interface FlushOptions {
   maxItems?: number
   /** Optionally flush only a single named upstream. */
   upstream?: string
+  /** Optionally flush a specific subset of named upstreams in parallel. */
+  upstreams?: readonly string[]
   /** Optional progress callback invoked before and after each upload batch. */
   onProgress?: (progress: FlushProgress) => void
 }
@@ -106,6 +108,40 @@ export class TelemetryReporter {
     return this.allUpstreams.filter((u) => u.enabled)
   }
 
+  /**
+   * Resolves and validates explicit target upstream names (or returns all enabled
+   * upstreams when omitted). Throws if any requested upstream is invalid, unknown,
+   * or disabled.
+   */
+  getTargetUpstreams(explicit?: readonly string[]): ResolvedUpstreamConfig[] {
+    if (!explicit || explicit.length === 0) {
+      return this.getEnabledUpstreams()
+    }
+    const seen = new Set<string>()
+    const resolved: ResolvedUpstreamConfig[] = []
+    for (const raw of explicit) {
+      const name = normalizeUpstreamName(raw)
+      if (!name) {
+        throw new Error(`Invalid upstream name "${raw}".`)
+      }
+      const found = this.allUpstreams.find((u) => u.name === name)
+      if (!found) {
+        const known = this.allUpstreams.map((u) => u.name).join(', ')
+        throw new Error(`Unknown upstream "${name}". Configured upstreams: ${known || '(none)'}`)
+      }
+      if (!found.enabled) {
+        throw new Error(
+          `Upstream "${name}" is disabled. Run \`toktaken upstream enable ${name}\` first.`
+        )
+      }
+      if (!seen.has(found.name)) {
+        seen.add(found.name)
+        resolved.push(found)
+      }
+    }
+    return resolved
+  }
+
   async enqueueTurns(
     turns: readonly TelemetryTurnIngestInput[],
     options: EnqueueTurnsOptions = {}
@@ -122,23 +158,38 @@ export class TelemetryReporter {
     const total = turns.length
     options.onProgress?.({ completed: 0, total, remaining: total })
 
-    let queued = 0
-    for (const [idx, turn] of turns.entries()) {
+    const sanitizedTurns: TelemetryTurnIngestInput[] = []
+    for (const turn of turns) {
       if (turn.requests && turn.requests.length > 0) {
         const sanitized = sanitizeTurnPayload(turn)
         if (sanitized.requests.length > 0) {
-          await this.spool.enqueue(sanitized, { targetUpstreams: targets })
-          queued += 1
+          sanitizedTurns.push(sanitized)
         }
       }
-      const completed = idx + 1
-      options.onProgress?.({
-        completed,
-        total,
-        remaining: Math.max(0, total - completed),
-      })
     }
-    return queued
+
+    if (sanitizedTurns.length === 0) {
+      options.onProgress?.({ completed: total, total, remaining: 0 })
+      return 0
+    }
+
+    const skippedCount = total - sanitizedTurns.length
+    await this.spool.enqueueBatch(sanitizedTurns, {
+      targetUpstreams: targets,
+      ...(options.onProgress
+        ? {
+            onProgress: (step) => {
+              const completed = Math.min(total, step.completed + skippedCount)
+              options.onProgress?.({
+                completed,
+                total,
+                remaining: Math.max(0, total - completed),
+              })
+            },
+          }
+        : {}),
+    })
+    return sanitizedTurns.length
   }
 
   async reportTurnSync(turn: TelemetryTurnIngestInput): Promise<ReportTurnResult> {
@@ -244,7 +295,7 @@ export class TelemetryReporter {
   }
 
   async flush(options: FlushOptions = {}): Promise<FlushSummary> {
-    const targetUpstreams = this.resolveFlushUpstreams(options.upstream)
+    const targetUpstreams = this.resolveFlushUpstreams(options)
     const entries = await this.spool.list()
 
     if (entries.length === 0 || this.config.disabled || targetUpstreams.length === 0) {
@@ -765,51 +816,17 @@ export class TelemetryReporter {
   }
 
   private resolveTargetUpstreamNames(explicit?: readonly string[]): string[] {
-    if (!explicit || explicit.length === 0) {
-      return this.getEnabledUpstreams().map((u) => u.name)
-    }
-    const out: string[] = []
-    for (const raw of explicit) {
-      const name = normalizeUpstreamName(raw)
-      if (!name) {
-        throw new Error(`Invalid upstream name "${raw}".`)
-      }
-      const found = this.allUpstreams.find((u) => u.name === name)
-      if (!found) {
-        const known = this.allUpstreams.map((u) => u.name).join(', ')
-        throw new Error(`Unknown upstream "${name}". Configured upstreams: ${known || '(none)'}`)
-      }
-      if (!found.enabled) {
-        throw new Error(
-          `Upstream "${name}" is disabled. Run \`toktaken upstream enable ${name}\` first.`
-        )
-      }
-      if (!out.includes(name)) {
-        out.push(name)
-      }
-    }
-    return out
+    return this.getTargetUpstreams(explicit).map((u) => u.name)
   }
 
-  private resolveFlushUpstreams(explicit?: string): ResolvedUpstreamConfig[] {
-    if (!explicit) {
-      return this.getEnabledUpstreams()
-    }
-    const name = normalizeUpstreamName(explicit)
-    if (!name) {
-      throw new Error(`Invalid upstream name "${explicit}".`)
-    }
-    const found = this.allUpstreams.find((u) => u.name === name)
-    if (!found) {
-      const known = this.allUpstreams.map((u) => u.name).join(', ')
-      throw new Error(`Unknown upstream "${name}". Configured upstreams: ${known || '(none)'}`)
-    }
-    if (!found.enabled) {
-      throw new Error(
-        `Upstream "${name}" is disabled. Run \`toktaken upstream enable ${name}\` first.`
-      )
-    }
-    return [found]
+  private resolveFlushUpstreams(options: FlushOptions): ResolvedUpstreamConfig[] {
+    const explicitList =
+      options.upstreams && options.upstreams.length > 0
+        ? options.upstreams
+        : options.upstream
+          ? [options.upstream]
+          : undefined
+    return this.getTargetUpstreams(explicitList)
   }
 }
 

@@ -6,6 +6,8 @@ import { describe, it } from 'node:test'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
   createReporterLogger,
+  DEFAULT_MAX_SESSIONS_PER_HARNESS,
+  DEFAULT_MAX_SPOOL_FILES,
   DiskSpoolStore,
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
@@ -832,6 +834,84 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
           { completed: 55, total: 55, remaining: 0 },
         ]
       )
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('retains >500 sessions per harness in FileCursorStore without eviction and refreshes across instances', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cursor-scale-test-'))
+    try {
+      assert.ok(DEFAULT_MAX_SESSIONS_PER_HARNESS >= 50_000)
+      const cursorDir = path.join(tmpDir, 'cursors')
+      const storeA = new FileCursorStore(cursorDir)
+      const storeB = new FileCursorStore(cursorDir)
+
+      // Seed 750 sessions (exceeding the legacy 500 cap that caused codex/opencode re-scan loops).
+      const batch = Array.from({ length: 750 }, (_, idx) => ({
+        sessionId: `sess-${String(idx).padStart(4, '0')}`,
+        lastStepIndex: idx + 1,
+        updatedAt: new Date(Date.UTC(2026, 11, 1, 0, 0, idx)).toISOString(),
+      }))
+      await storeA.setSessions('codex', batch)
+
+      // Every session from oldest to newest must still be present.
+      assert.equal((await storeA.getSession('codex', 'sess-0000'))?.lastStepIndex, 1)
+      assert.equal((await storeA.getSession('codex', 'sess-0500'))?.lastStepIndex, 501)
+      assert.equal((await storeA.getSession('codex', 'sess-0749'))?.lastStepIndex, 750)
+
+      // External process write via storeB must be visible immediately through storeA's stat-validated cache.
+      await storeB.setSessions('codex', [
+        {
+          sessionId: 'sess-0750',
+          lastStepIndex: 99,
+          updatedAt: new Date(Date.UTC(2026, 11, 2)).toISOString(),
+        },
+      ])
+      assert.equal((await storeA.getSession('codex', 'sess-0750'))?.lastStepIndex, 99)
+
+      // Explicit custom cap still prunes oldest entries deterministically.
+      const cappedStore = new FileCursorStore(path.join(tmpDir, 'capped-cursors'), {
+        maxSessionsPerHarness: 3,
+      })
+      await cappedStore.setSessions('pi', [
+        { sessionId: 'old-1', lastStepIndex: 1, updatedAt: '2026-12-01T00:00:00.000Z' },
+        { sessionId: 'old-2', lastStepIndex: 1, updatedAt: '2026-12-02T00:00:00.000Z' },
+        { sessionId: 'new-3', lastStepIndex: 1, updatedAt: '2026-12-03T00:00:00.000Z' },
+        { sessionId: 'new-4', lastStepIndex: 1, updatedAt: '2026-12-04T00:00:00.000Z' },
+      ])
+      assert.equal(await cappedStore.getSession('pi', 'old-1'), null)
+      assert.equal((await cappedStore.getSession('pi', 'new-4'))?.lastStepIndex, 1)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('retains >1000 turns via DiskSpoolStore.enqueueBatch without eviction and deduplicates within batch', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-spool-scale-test-'))
+    try {
+      assert.ok(DEFAULT_MAX_SPOOL_FILES >= 50_000)
+      const spool = new DiskSpoolStore({
+        spoolDir: path.join(tmpDir, 'spool'),
+        deadLetterDir: path.join(tmpDir, 'dead-letter'),
+      })
+
+      const turns = Array.from({ length: 1_200 }, (_, idx) =>
+        sampleTurn({
+          sessionId: `sess-${Math.floor(idx / 2)}`,
+          turnId: `sess-${Math.floor(idx / 2)}:t:${idx}`,
+        })
+      )
+      // Include a duplicate inside the same batch to verify intra-batch deduplication.
+      const withDup = [...turns, turns[0]!, turns[1_199]!]
+      await spool.enqueueBatch(withDup, { targetUpstreams: ['default'] })
+      assert.equal(await spool.count(), 1_200)
+
+      // Re-enqueueing a subset for an additional upstream merges delivery targets without duplicating files.
+      await spool.enqueueBatch([turns[0]!], { targetUpstreams: ['staging'] })
+      assert.equal(await spool.count(), 1_200)
+      const pending = await spool.countPendingByUpstream(['default', 'staging'])
+      assert.deepEqual(pending, { default: 1_200, staging: 1 })
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }

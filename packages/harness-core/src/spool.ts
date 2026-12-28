@@ -4,11 +4,14 @@ import path from 'node:path'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import type { SpoolEntry, SpoolTargetDelivery } from './types.js'
 
-const MAX_SPOOL_FILES = 1_000
+export const DEFAULT_MAX_SPOOL_FILES = 50_000
+
+const SPOOL_HASH_RE = /-([0-9a-f]{16})\.json$/
 
 export interface SpoolStoreOptions {
   spoolDir: string
   deadLetterDir: string
+  /** Maximum spooled turn files retained on disk (<= 0 or Infinity disables cap). Default: 50,000. */
   maxEntries?: number
 }
 
@@ -17,6 +20,11 @@ export interface SpoolEnqueueOptions {
   targetUpstreams?: readonly string[]
   /** Optional pre-seeded per-upstream delivery states (e.g. partial sync delivery). */
   deliveries?: Record<string, SpoolTargetDelivery>
+}
+
+export interface SpoolEnqueueBatchOptions extends SpoolEnqueueOptions {
+  /** Optional progress callback invoked as items are written to the spool. */
+  onProgress?: (progress: { completed: number; total: number; remaining: number }) => void
 }
 
 /**
@@ -33,65 +41,101 @@ export class DiskSpoolStore {
   constructor(options: SpoolStoreOptions) {
     this.spoolDir = options.spoolDir
     this.deadLetterDir = options.deadLetterDir
-    this.maxEntries = options.maxEntries ?? MAX_SPOOL_FILES
+    this.maxEntries = options.maxEntries ?? DEFAULT_MAX_SPOOL_FILES
   }
 
   async enqueue(
     payload: TelemetryTurnIngestInput,
     options: SpoolEnqueueOptions = {}
   ): Promise<SpoolEntry> {
+    const [entry] = await this.enqueueBatch([payload], options)
+    return entry!
+  }
+
+  /**
+   * Enqueues a batch of turns with a single directory scan and single cap check
+   * instead of O(N^2) per-item readdir scans, deduplicating identical turns both
+   * against existing spool files and within the batch itself.
+   */
+  async enqueueBatch(
+    payloads: readonly TelemetryTurnIngestInput[],
+    options: SpoolEnqueueBatchOptions = {}
+  ): Promise<SpoolEntry[]> {
+    const total = payloads.length
+    if (total === 0) {
+      return []
+    }
+
     await mkdir(this.spoolDir, { recursive: true, mode: 0o700 })
 
-    const now = new Date()
-    const hash = crypto
-      .createHash('sha256')
-      .update(`${payload.harness}:${payload.sessionId}:${payload.turnId}`)
-      .digest('hex')
-      .slice(0, 16)
-    const id = `${now.getTime().toString().padStart(14, '0')}-${hash}`
-
     const initialDeliveries = buildInitialDeliveries(options)
-
-    // Avoid duplicating an identical turn already waiting in the spool, while merging
-    // any newly targeted upstreams into its delivery map.
     const existingFiles = await this.listFiles()
-    const existingSameTurn = existingFiles.find((file) => file.endsWith(`-${hash}.json`))
-    if (existingSameTurn) {
-      const existing = await this.readEntryFile(existingSameTurn)
-      if (existing) {
-        if (initialDeliveries && existing.deliveries) {
-          let mergedChanged = false
-          const mergedDeliveries: Record<string, SpoolTargetDelivery> = {
-            ...existing.deliveries,
-          }
-          for (const [name, state] of Object.entries(initialDeliveries)) {
-            if (!mergedDeliveries[name]) {
-              mergedDeliveries[name] = state
-              mergedChanged = true
-            }
-          }
-          if (mergedChanged) {
-            const updated: SpoolEntry = { ...existing, deliveries: mergedDeliveries }
-            await this.writeAtomic(path.join(this.spoolDir, `${existing.id}.json`), updated)
-            return updated
-          }
-        }
-        return existing
+    const existingByHash = new Map<string, string>()
+    for (const file of existingFiles) {
+      const match = SPOOL_HASH_RE.exec(file)
+      if (match?.[1]) {
+        existingByHash.set(match[1], file)
       }
     }
 
-    const entry: SpoolEntry = {
-      id,
-      harness: payload.harness,
-      createdAt: now.toISOString(),
-      attempts: 0,
-      ...(initialDeliveries ? { deliveries: initialDeliveries } : {}),
-      payload,
+    const results: SpoolEntry[] = []
+    let wroteNewFiles = false
+
+    for (const [idx, payload] of payloads.entries()) {
+      const hash = computeTurnHash(payload)
+      const existingFilename = existingByHash.get(hash)
+
+      if (existingFilename) {
+        const existing = await this.readEntryFile(existingFilename)
+        if (existing) {
+          if (initialDeliveries && existing.deliveries) {
+            let mergedChanged = false
+            const mergedDeliveries: Record<string, SpoolTargetDelivery> = {
+              ...existing.deliveries,
+            }
+            for (const [name, state] of Object.entries(initialDeliveries)) {
+              if (!mergedDeliveries[name]) {
+                mergedDeliveries[name] = state
+                mergedChanged = true
+              }
+            }
+            if (mergedChanged) {
+              const updated: SpoolEntry = { ...existing, deliveries: mergedDeliveries }
+              await this.writeAtomic(path.join(this.spoolDir, `${existing.id}.json`), updated)
+              results.push(updated)
+              emitBatchProgress(options.onProgress, idx + 1, total)
+              continue
+            }
+          }
+          results.push(existing)
+          emitBatchProgress(options.onProgress, idx + 1, total)
+          continue
+        }
+      }
+
+      const now = new Date()
+      const id = `${now.getTime().toString().padStart(14, '0')}-${hash}`
+      const filename = `${id}.json`
+      const entry: SpoolEntry = {
+        id,
+        harness: payload.harness,
+        createdAt: now.toISOString(),
+        attempts: 0,
+        ...(initialDeliveries ? { deliveries: cloneDeliveries(initialDeliveries) } : {}),
+        payload,
+      }
+
+      await this.writeAtomic(path.join(this.spoolDir, filename), entry)
+      existingByHash.set(hash, filename)
+      wroteNewFiles = true
+      results.push(entry)
+      emitBatchProgress(options.onProgress, idx + 1, total)
     }
 
-    await this.writeAtomic(path.join(this.spoolDir, `${id}.json`), entry)
-    await this.enforceCap()
-    return entry
+    if (wroteNewFiles) {
+      await this.enforceCap()
+    }
+    return results
   }
 
   async list(): Promise<SpoolEntry[]> {
@@ -220,6 +264,7 @@ export class DiskSpoolStore {
   }
 
   private async enforceCap(): Promise<void> {
+    if (!Number.isFinite(this.maxEntries) || this.maxEntries <= 0) return
     const files = await this.listFiles()
     if (files.length <= this.maxEntries) return
     const excess = files.slice(0, files.length - this.maxEntries)
@@ -227,6 +272,36 @@ export class DiskSpoolStore {
       await unlink(path.join(this.spoolDir, file)).catch(() => undefined)
     }
   }
+}
+
+function computeTurnHash(payload: TelemetryTurnIngestInput): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${payload.harness}:${payload.sessionId}:${payload.turnId}`)
+    .digest('hex')
+    .slice(0, 16)
+}
+
+function cloneDeliveries(
+  deliveries: Record<string, SpoolTargetDelivery>
+): Record<string, SpoolTargetDelivery> {
+  const copy: Record<string, SpoolTargetDelivery> = {}
+  for (const [name, state] of Object.entries(deliveries)) {
+    copy[name] = { ...state }
+  }
+  return copy
+}
+
+function emitBatchProgress(
+  onProgress: SpoolEnqueueBatchOptions['onProgress'],
+  completed: number,
+  total: number
+): void {
+  onProgress?.({
+    completed,
+    total,
+    remaining: Math.max(0, total - completed),
+  })
 }
 
 export function isPendingForUpstream(entry: SpoolEntry, upstreamName: string): boolean {

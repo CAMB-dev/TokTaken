@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { DiskSpoolStore, RelayServer, resolveReporterPaths } from '@toktaken/harness-core'
-import type { TelemetryRealtimeIngestInput } from '@toktaken/shared'
+import {
+  createReporterLogger,
+  DiskSpoolStore,
+  FileCursorStore,
+  loadReporterConfig,
+  RelayServer,
+  resolveReporterPaths,
+  TelemetryReporter,
+  type HarnessAdapter,
+  type SessionCursor,
+} from '@toktaken/harness-core'
+import type { TelemetryRealtimeIngestInput, TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
   CLI_VERSION,
   computeProgressSnapshot,
   createCliUi,
   createDefaultHarnessRegistry,
+  DEFAULT_SYNC_CHUNK_SIZE,
   displayWidth,
   formatProgressBarRow,
   runCli,
@@ -951,9 +962,383 @@ describe('toktaken CLI', () => {
       assert.match(liveOut, /\r\x1b\[2K/)
       assert.match(liveOut, /扫描 antigravity-cli/)
       assert.match(liveOut, /扫描 claude-code/)
-      assert.match(liveOut, /写入队列/)
       assert.match(liveOut, /上传进度/)
       assert.match(liveOut, /100% · 2\/2 · 剩余 0/)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('syncs >1000 turns across >500 sessions in bounded chunks with zero spool drops and zero cursor eviction', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-sync-large-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await runCli({
+        argv: [
+          'config',
+          'set',
+          '--api-url',
+          'https://large.example.com',
+          '--device-key',
+          'tt_dev_large_sync_key_123456',
+        ],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+
+      // 625 sessions x 2 turns = 1,250 turns (exceeds legacy 1,000 spool cap AND legacy 500 cursor cap).
+      const sessionCount = 625
+      const turnsPerSession = 2
+      const syntheticAdapter = createSyntheticSyncAdapter('codex', sessionCount, turnsPerSession)
+
+      const receivedTurnIds = new Set<string>()
+      let peakSpoolFiles = 0
+      const mockFetch: typeof fetch = async (input, init) => {
+        const spoolFiles = await readdir(paths.spoolDir).catch(() => [])
+        const jsonCount = spoolFiles.filter((name) => name.endsWith('.json')).length
+        if (jsonCount > peakSpoolFiles) {
+          peakSpoolFiles = jsonCount
+        }
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        const body = JSON.parse(String(init?.body)) as
+          | { turns: TelemetryTurnIngestInput[] }
+          | TelemetryTurnIngestInput
+        if (url.endsWith('/api/v1/ingest/turns/batch') && 'turns' in body) {
+          for (const turn of body.turns) receivedTurnIds.add(turn.turnId)
+          return new Response(
+            JSON.stringify({
+              data: {
+                totalTurns: body.turns.length,
+                acceptedTurns: body.turns.length,
+                duplicateTurns: 0,
+                acceptedRequests: body.turns.length,
+                driver: 'postgres',
+                results: body.turns.map((turn) => ({
+                  turnId: turn.turnId,
+                  sessionId: turn.sessionId,
+                  deviceId: 'dev_large',
+                  acceptedRequests: turn.requests.length,
+                  duplicate: false,
+                })),
+              },
+            }),
+            { status: 201 }
+          )
+        }
+        const single = body as TelemetryTurnIngestInput
+        receivedTurnIds.add(single.turnId)
+        return new Response(
+          JSON.stringify({
+            data: {
+              turnId: single.turnId,
+              sessionId: single.sessionId,
+              deviceId: 'dev_large',
+              acceptedRequests: single.requests.length,
+              duplicate: false,
+              driver: 'postgres',
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      let out1 = ''
+      const run1 = await runHistoricalSync({
+        adapters: [syntheticAdapter],
+        paths,
+        env,
+        fetchImpl: mockFetch,
+        writeOut: (chunk) => {
+          out1 += chunk
+        },
+      })
+
+      assert.equal(run1.exitCode, 0)
+      assert.equal(run1.totalTurns, 1_250)
+      assert.equal(run1.flushSummary?.sent, 1_250)
+      assert.equal(run1.flushSummary?.remaining, 0)
+      assert.equal(receivedTurnIds.size, 1_250)
+      assert.ok(
+        peakSpoolFiles <= DEFAULT_SYNC_CHUNK_SIZE,
+        `Expected peak spool files (${peakSpoolFiles}) <= chunk size (${DEFAULT_SYNC_CHUNK_SIZE})`
+      )
+      assert.match(out1, /100% · 1,250\/1,250 · 剩余 0/)
+
+      // Verify all 625 session cursors persisted and a second incremental sync finds 0 new turns.
+      const cursorStore = new FileCursorStore(paths.cursorDir)
+      assert.equal((await cursorStore.getSession('codex', 'codex-sess-0000'))?.lastStepIndex, 2)
+      assert.equal((await cursorStore.getSession('codex', 'codex-sess-0312'))?.lastStepIndex, 2)
+      assert.equal((await cursorStore.getSession('codex', 'codex-sess-0624'))?.lastStepIndex, 2)
+
+      const run2 = await runHistoricalSync({
+        adapters: [syntheticAdapter],
+        paths,
+        env,
+        fetchImpl: mockFetch,
+        writeOut: () => {},
+      })
+      assert.equal(run2.exitCode, 0)
+      assert.equal(run2.totalTurns, 0)
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('commits cursors only for delivered chunks on mid-sync outage and resumes cleanly without losing turns', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-sync-resume-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await runCli({
+        argv: [
+          'config',
+          'set',
+          '--api-url',
+          'https://resume.example.com',
+          '--device-key',
+          'tt_dev_resume_key_123456',
+        ],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+
+      // 5 sessions x 2 turns = 10 turns; chunkSize = 4 -> chunk1=[s0,s1], chunk2=[s2,s3], chunk3=[s4].
+      const adapter = createSyntheticSyncAdapter('pi', 5, 2)
+      const deliveredTurnIds: string[] = []
+      let failRequests = false
+      let batchCalls = 0
+
+      const mockFetch: typeof fetch = async (_input, init) => {
+        batchCalls += 1
+        if (failRequests || batchCalls === 2) {
+          return new Response(
+            JSON.stringify({ error: { code: 'E_UPSTREAM_DOWN', message: 'outage' } }),
+            { status: 503 }
+          )
+        }
+        const body = JSON.parse(String(init?.body)) as { turns: TelemetryTurnIngestInput[] }
+        for (const turn of body.turns) deliveredTurnIds.push(turn.turnId)
+        return new Response(
+          JSON.stringify({
+            data: {
+              totalTurns: body.turns.length,
+              acceptedTurns: body.turns.length,
+              duplicateTurns: 0,
+              acceptedRequests: body.turns.length,
+              driver: 'postgres',
+              results: body.turns.map((turn) => ({
+                turnId: turn.turnId,
+                sessionId: turn.sessionId,
+                deviceId: 'dev_resume',
+                acceptedRequests: turn.requests.length,
+                duplicate: false,
+              })),
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      let failedOut = ''
+      const interrupted = await runHistoricalSync({
+        adapters: [adapter],
+        paths,
+        env,
+        chunkSize: 4,
+        fetchImpl: mockFetch,
+        writeOut: (chunk) => {
+          failedOut += chunk
+        },
+      })
+
+      assert.equal(interrupted.exitCode, 1)
+      assert.equal(interrupted.flushSummary?.sent, 4)
+      assert.equal(interrupted.flushSummary?.deferred, 4)
+      assert.equal(interrupted.flushSummary?.remaining, 4) // chunk 3 was NOT dumped into spool
+      assert.match(failedOut, /40% · 4\/10 · 剩余 6/)
+      assert.match(failedOut, /提前中断/)
+
+      // Chunk 1 sessions (s0, s1) committed; chunks 2 & 3 sessions (s2, s3, s4) NOT committed.
+      const cursorStore = new FileCursorStore(paths.cursorDir)
+      assert.ok(await cursorStore.getSession('pi', 'pi-sess-0000'))
+      assert.ok(await cursorStore.getSession('pi', 'pi-sess-0001'))
+      assert.equal(await cursorStore.getSession('pi', 'pi-sess-0002'), null)
+      assert.equal(await cursorStore.getSession('pi', 'pi-sess-0003'), null)
+      assert.equal(await cursorStore.getSession('pi', 'pi-sess-0004'), null)
+
+      // Network recovers -> incremental sync skips s0/s1, deduplicates s2/s3 against spool, sends s2..s4 once.
+      failRequests = false
+      const resumed = await runHistoricalSync({
+        adapters: [adapter],
+        paths,
+        env,
+        chunkSize: 4,
+        fetchImpl: mockFetch,
+        writeOut: () => {},
+      })
+
+      assert.equal(resumed.exitCode, 0)
+      assert.equal(resumed.totalTurns, 6)
+      assert.equal(resumed.flushSummary?.sent, 6)
+      assert.equal(resumed.flushSummary?.remaining, 0)
+      assert.equal(deliveredTurnIds.length, 10)
+      assert.equal(new Set(deliveredTurnIds).size, 10)
+      assert.ok(await cursorStore.getSession('pi', 'pi-sess-0004'))
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps healthy upstream draining across chunks without retrying dead sibling upstream per chunk', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-cli-sync-partial-upstream-'))
+    try {
+      const env = {
+        TOKTAKEN_CONFIG_DIR: path.join(tmpDir, 'config'),
+        TOKTAKEN_STATE_DIR: path.join(tmpDir, 'state'),
+      }
+      const paths = resolveReporterPaths({ env })
+      const registry = createDefaultHarnessRegistry({ homeDir: tmpDir })
+
+      await runCli({
+        argv: [
+          'config',
+          'set',
+          '--api-url',
+          'https://prod.example.com',
+          '--device-key',
+          'tt_dev_prod_key_123456',
+        ],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+      await runCli({
+        argv: [
+          'upstream',
+          'add',
+          'staging',
+          '--api-url',
+          'https://staging.example.com',
+          '--device-key',
+          'tt_dev_staging_key_123456',
+        ],
+        registry,
+        paths,
+        env,
+        stdout: () => {},
+      })
+
+      // 6 sessions x 2 turns = 12 turns across 3 chunks of 4 turns.
+      const adapter = createSyntheticSyncAdapter('opencode', 6, 2)
+      let stagingDown = true
+      let stagingAttemptCalls = 0
+      const prodDelivered: string[] = []
+      const stagingDelivered: string[] = []
+
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        const body = JSON.parse(String(init?.body)) as { turns: TelemetryTurnIngestInput[] }
+        if (url.startsWith('https://staging.example.com')) {
+          stagingAttemptCalls += 1
+          if (stagingDown) {
+            return new Response(
+              JSON.stringify({ error: { code: 'E_UPSTREAM_DOWN', message: 'maintenance' } }),
+              { status: 503 }
+            )
+          }
+          for (const turn of body.turns) stagingDelivered.push(turn.turnId)
+        } else {
+          for (const turn of body.turns) prodDelivered.push(turn.turnId)
+        }
+
+        return new Response(
+          JSON.stringify({
+            data: {
+              totalTurns: body.turns.length,
+              acceptedTurns: body.turns.length,
+              duplicateTurns: 0,
+              acceptedRequests: body.turns.length,
+              driver: 'postgres',
+              results: body.turns.map((turn) => ({
+                turnId: turn.turnId,
+                sessionId: turn.sessionId,
+                deviceId: 'dev_multi_chunk',
+                acceptedRequests: turn.requests.length,
+                duplicate: false,
+              })),
+            },
+          }),
+          { status: 201 }
+        )
+      }
+
+      const syncResult = await runHistoricalSync({
+        adapters: [adapter],
+        paths,
+        env,
+        chunkSize: 4,
+        fetchImpl: mockFetch,
+        writeOut: () => {},
+      })
+
+      assert.equal(syncResult.exitCode, 0)
+      assert.equal(prodDelivered.length, 12)
+      assert.equal(stagingAttemptCalls, 1) // tripped on chunk 1, NOT retried on chunks 2 & 3!
+      assert.equal(syncResult.flushSummary?.dropped, 0)
+      const prodSummary = syncResult.flushSummary?.upstreams?.find((u) => u.name === 'default')
+      const stagingSummary = syncResult.flushSummary?.upstreams?.find((u) => u.name === 'staging')
+      assert.equal(prodSummary?.sent, 12)
+      assert.equal(prodSummary?.remaining, 0)
+      assert.equal(stagingSummary?.remaining, 12)
+
+      // Cursors were NOT advanced because staging still has undelivered turns.
+      const cursorStore = new FileCursorStore(paths.cursorDir)
+      assert.equal(await cursorStore.getSession('opencode', 'opencode-sess-0000'), null)
+
+      // Once staging recovers, a plain spool flush drains all 12 turns to staging without re-sending to prod.
+      stagingDown = false
+      const config = await loadReporterConfig({ paths, env })
+      const spool = new DiskSpoolStore({
+        spoolDir: paths.spoolDir,
+        deadLetterDir: paths.deadLetterDir,
+      })
+      const reporter = new TelemetryReporter({
+        config,
+        spool,
+        logger: createReporterLogger({ logFile: paths.logFile }),
+        fetchImpl: mockFetch,
+      })
+      const recovery = await reporter.flush()
+      assert.equal(recovery.sent, 12)
+      assert.equal(recovery.remaining, 0)
+      assert.equal(prodDelivered.length, 12)
+      assert.equal(stagingDelivered.length, 12)
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
@@ -1232,3 +1617,100 @@ describe('toktaken CLI', () => {
     }
   })
 })
+
+function createSyntheticSyncAdapter(
+  harnessId: string,
+  sessionCount: number,
+  turnsPerSession: number
+): HarnessAdapter {
+  return {
+    id: harnessId,
+    displayName: harnessId,
+    description: `Synthetic ${harnessId} adapter`,
+    supportedEvents: [],
+    async getStatus() {
+      return {
+        harness: harnessId,
+        displayName: harnessId,
+        detected: true,
+        installed: true,
+        details: [],
+      }
+    },
+    async install() {
+      return { harness: harnessId, installed: true, targetPath: '/tmp', details: [] }
+    },
+    async uninstall() {
+      return { harness: harnessId, removed: true, targetPath: '/tmp', details: [] }
+    },
+    async handleHook() {
+      return { turns: [], stdoutJson: {} }
+    },
+    async collectTurns(options, deps) {
+      const turns: TelemetryTurnIngestInput[] = []
+      const cursorUpdates: SessionCursor[] = []
+      options.onProgress?.({ completed: 0, total: sessionCount, turnsFound: 0 })
+
+      for (let s = 0; s < sessionCount; s += 1) {
+        const sessionId = `${harnessId}-sess-${String(s).padStart(4, '0')}`
+        const cursor = options.includeReported
+          ? null
+          : await deps.cursorStore.getSession(harnessId, sessionId)
+        const afterStep = cursor?.lastStepIndex ?? 0
+
+        let lastTurnId: string | undefined
+        for (let t = 1; t <= turnsPerSession; t += 1) {
+          if (t <= afterStep) continue
+          const ts = new Date(Date.UTC(2026, 11, 20, 0, s, t)).toISOString()
+          const turnId = `${sessionId}:t:${t}`
+          lastTurnId = turnId
+          turns.push({
+            sessionId,
+            turnId,
+            harness: harnessId,
+            status: 'completed',
+            startedAt: ts,
+            endedAt: ts,
+            durationMs: 1_000,
+            requests: [
+              {
+                requestId: `${turnId}:req:0`,
+                sequence: 0,
+                model: 'gpt-5-codex',
+                provider: 'openai',
+                type: 'main',
+                status: 'ok',
+                durationMs: 1_000,
+                usage: {
+                  inputTokens: 100,
+                  outputTokens: 25,
+                },
+              },
+            ],
+          })
+        }
+
+        if (lastTurnId) {
+          cursorUpdates.push({
+            sessionId,
+            lastStepIndex: turnsPerSession,
+            lastTurnId,
+            updatedAt: new Date(Date.UTC(2026, 11, 20, 1, s, 0)).toISOString(),
+          })
+        }
+
+        options.onProgress?.({
+          completed: s + 1,
+          total: sessionCount,
+          turnsFound: turns.length,
+        })
+      }
+
+      return {
+        turns,
+        scannedSessions: sessionCount,
+        cursorUpdates,
+      }
+    },
+  }
+}
