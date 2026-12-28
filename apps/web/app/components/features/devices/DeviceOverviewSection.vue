@@ -6,6 +6,7 @@ import type {
 import type { DeviceConfirmAction } from '~/components/features/devices/DeviceConfirmActionDialog.vue'
 import type { DeviceStatusFilter } from '~/lib/device-utils'
 import { computed, ref } from 'vue'
+import { useCliVersionQuery } from '~/composables/queries/useCliVersionQuery'
 import { useDevicesQuery } from '~/composables/queries/useDevicesQuery'
 import { DEVICE_STATUS_FILTERS, formatDeviceError } from '~/lib/device-utils'
 
@@ -14,6 +15,7 @@ const PERSONAL_SCOPE_LABEL = '个人视图'
 
 const { devices, revokedCount, isInitialLoading, isLoadFailed, error, refetch } =
   useDevicesQuery(null)
+const { latestCliVersion } = useCliVersionQuery()
 
 const statusFilter = ref<DeviceStatusFilter>('all')
 
@@ -101,6 +103,7 @@ function handleRotated(result: RotateDeviceKeyResponse) {
           :scope-label="PERSONAL_SCOPE_LABEL"
           :can-manage="true"
           :is-loading="isInitialLoading"
+          :latest-cli-version="latestCliVersion"
           @create="openCreate"
           @edit="openEdit"
           @rotate-key="(target) => openConfirm(target, 'rotate')"

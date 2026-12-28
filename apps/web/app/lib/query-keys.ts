@@ -53,6 +53,7 @@ export const queryKeys = {
   devices: {
     all: ['devices'] as const,
     list: (scopeKey?: string) => [...queryKeys.devices.all, 'list', scopeKey ?? 'default'] as const,
+    cliVersion: () => [...queryKeys.devices.all, 'cli-version'] as const,
   },
   deviceAuth: {
     all: ['device-auth'] as const,

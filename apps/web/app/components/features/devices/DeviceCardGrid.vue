@@ -8,6 +8,7 @@ const props = defineProps<{
   scopeLabel: string
   canManage: boolean
   isLoading: boolean
+  latestCliVersion?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -57,6 +58,7 @@ const showCreateLast = computed(() => props.canManage && !showCreateFirst.value)
       :key="device.id"
       :device="device"
       :can-manage="canManage"
+      :latest-cli-version="latestCliVersion"
       @edit="emit('edit', $event)"
       @rotate-key="emit('rotateKey', $event)"
       @revoke="emit('revoke', $event)"

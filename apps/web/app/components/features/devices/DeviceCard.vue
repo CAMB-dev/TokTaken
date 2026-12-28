@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import type { DeviceSummary } from '@toktaken/shared'
+import { compareSemverVersions } from '@toktaken/shared'
 import { computed } from 'vue'
-import { formatDeviceLastSeen, getDeviceKindOption } from '~/lib/device-utils'
+import {
+  formatDeviceClientVersion,
+  formatDeviceLastSeen,
+  getDeviceKindOption,
+} from '~/lib/device-utils'
 
 const props = defineProps<{
   device: DeviceSummary
   canManage: boolean
   busy?: boolean
+  latestCliVersion?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -22,6 +28,21 @@ const kindOption = computed(() => getDeviceKindOption(props.device.kind))
 const lastSeenLabel = computed(() => {
   const formatted = formatDeviceLastSeen(props.device.lastSeenAt)
   return props.device.lastSeenAt ? `最近上报 ${formatted}` : formatted
+})
+
+const clientVersionLabel = computed(() => formatDeviceClientVersion(props.device.clientVersion))
+
+const hasCliUpdate = computed(() => {
+  if (!isActive.value || !props.device.clientVersion || !props.latestCliVersion) return false
+  return compareSemverVersions(props.device.clientVersion, props.latestCliVersion) === -1
+})
+
+const clientVersionTitle = computed(() => {
+  if (!props.device.clientVersion) return '该设备尚未上报 Harness CLI 版本'
+  if (hasCliUpdate.value && props.latestCliVersion) {
+    return `Harness CLI v${props.device.clientVersion} · 最新版本 v${props.latestCliVersion}`
+  }
+  return `Harness CLI v${props.device.clientVersion}`
 })
 </script>
 
@@ -57,6 +78,23 @@ const lastSeenLabel = computed(() => {
         <p class="ds-caption ds-num flex items-center gap-1.5 text-muted-foreground">
           <GoogleIcon name="key" :size="16" class="shrink-0 text-(--md-sys-color-outline)" />
           <span class="truncate">{{ device.keyPrefix }}…</span>
+        </p>
+        <p class="ds-caption ds-num flex items-center gap-1.5 text-muted-foreground">
+          <GoogleIcon name="terminal" :size="16" class="shrink-0 text-(--md-sys-color-outline)" />
+          <span
+            class="truncate"
+            :class="!device.clientVersion && 'text-(--md-sys-color-outline)'"
+            :title="clientVersionTitle"
+          >
+            {{ clientVersionLabel }}
+          </span>
+          <span
+            v-if="hasCliUpdate"
+            class="inline-flex shrink-0 items-center rounded-full bg-(--ds-warning-container) px-1.5 py-0.5 text-[11px] font-medium leading-none text-(--ds-on-warning-container)"
+            :title="clientVersionTitle"
+          >
+            可更新
+          </span>
         </p>
         <p
           v-if="device.description"

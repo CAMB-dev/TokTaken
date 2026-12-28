@@ -1,5 +1,6 @@
 import type {
   ApiSuccessResponse,
+  CliVersionInfoResponse,
   CreateDeviceRequest,
   CreateDeviceResponse,
   DeviceListResponse,
@@ -8,6 +9,7 @@ import type {
   RotateDeviceKeyResponse,
   UpdateDeviceRequest,
 } from '@toktaken/shared'
+import { CLI_VERSION_ENDPOINT_PATH } from '@toktaken/shared'
 import { useApiClient } from '~/lib/api-client'
 
 export interface ListDevicesParams {
@@ -84,5 +86,13 @@ export const deviceService = {
     await client(`/api/v1/devices/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
+  },
+
+  async getCliVersion(): Promise<CliVersionInfoResponse> {
+    const client = useApiClient()
+    const response = await client<ApiSuccessResponse<CliVersionInfoResponse>>(
+      CLI_VERSION_ENDPOINT_PATH
+    )
+    return response.data
   },
 }

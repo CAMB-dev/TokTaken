@@ -49,6 +49,12 @@ export function formatDeviceLastSeen(value?: string | null): string {
   return formatZhDateTime(value) ?? '尚无上报'
 }
 
+export function formatDeviceClientVersion(version?: string | null): string {
+  const trimmed = version?.trim()
+  if (!trimmed) return 'CLI 版本未上报'
+  return trimmed.startsWith('v') ? `CLI ${trimmed}` : `CLI v${trimmed}`
+}
+
 export function buildDeviceEnvSnippet(deviceKey: string, apiBaseUrl: string): string {
   const normalizedBase = apiBaseUrl.replace(/\/+$/, '')
   return [
