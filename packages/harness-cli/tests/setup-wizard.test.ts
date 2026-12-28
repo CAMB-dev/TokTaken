@@ -674,8 +674,8 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
       })
 
       assert.equal(exitCode, 0)
-      assert.match(stdout, /遥测控制台/)
-      assert.match(stdout, /当前运行概览/)
+      assert.match(stdout, /TokTaken CLI/)
+      assert.match(stdout, /运行状态/)
       assert.match(stdout, /Flush result: sent=2/)
       assert.match(stdout, /已退出 TokTaken 控制台/)
 

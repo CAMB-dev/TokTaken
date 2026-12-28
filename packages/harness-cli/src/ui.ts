@@ -1,5 +1,5 @@
 export const CLI_VERSION = '0.2.0'
-export const DEFAULT_CARD_OUTER_WIDTH = 88
+export const DEFAULT_CARD_OUTER_WIDTH = 76
 
 const ANSI = {
   reset: '\x1b[0m',

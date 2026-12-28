@@ -343,7 +343,7 @@ export async function runHarnessConfigurationStep(
       const status = statusMap.get(adapter.id)
       const installed = Boolean(status?.installed)
       const detected = Boolean(status?.detected)
-      const badge = installed ? '● 已安装' : detected ? '• 已检测到' : '○ 未检测到'
+      const badge = installed ? '● 已启用' : detected ? '• 本机可用' : '○ 本机未安装'
       return {
         value: adapter.id,
         label: `${adapter.displayName} (${adapter.id})`,
@@ -462,7 +462,7 @@ export async function runHarnessConfigurationStep(
           return {
             value: adapter.id,
             label: `${adapter.displayName} (${adapter.id})`,
-            hint: isEnabledNow ? '● 已启用' : '• 已检测到',
+            hint: isEnabledNow ? '● 已启用' : '• 本机可用',
             checked: isEnabledNow,
           }
         }),
@@ -492,7 +492,7 @@ export async function runHarnessConfigurationStep(
 
   if (!options.suppressFooterHint) {
     writeOut(
-      `${ui.railLine()}\n${ui.footer('运行 `toktaken` 打开遥测控制台，或运行 `toktaken status` 查看上报状态')}\n`
+      `${ui.railLine()}\n${ui.footer('运行 `toktaken` 打开控制台，或运行 `toktaken status` 查看上报状态')}\n`
     )
   }
 }
