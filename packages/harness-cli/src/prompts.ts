@@ -645,6 +645,7 @@ async function readSingleLine(
   prompt: string
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
+    const wasRaw = Boolean(input.isRaw)
     const rl = createInterface({
       input,
       output,
@@ -653,19 +654,30 @@ async function readSingleLine(
 
     let settled = false
 
+    const restoreRawAndPause = () => {
+      if (typeof input.setRawMode === 'function') {
+        try {
+          input.setRawMode(wasRaw)
+        } catch {
+          // Ignore raw mode restore errors.
+        }
+      }
+      input.pause()
+    }
+
     const onSigInt = () => {
       if (settled) return
       settled = true
       rl.close()
       output.write('\n')
-      input.pause()
+      restoreRawAndPause()
       reject(new PromptCancelledError())
     }
 
     const onClose = () => {
       if (settled) return
       settled = true
-      input.pause()
+      restoreRawAndPause()
       reject(new PromptCancelledError())
     }
 
@@ -678,7 +690,7 @@ async function readSingleLine(
       rl.removeListener('SIGINT', onSigInt)
       rl.removeListener('close', onClose)
       rl.close()
-      input.pause()
+      restoreRawAndPause()
       resolve(answer)
     })
   })

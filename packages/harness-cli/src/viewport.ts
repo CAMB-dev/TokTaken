@@ -12,10 +12,20 @@ const ALT_SCREEN_LEAVE = '\x1b[?1049l'
 const CLEAR_HOME = '\x1b[2J\x1b[H'
 const SHOW_CURSOR = '\x1b[?25h'
 const HIDE_CURSOR = '\x1b[?25l'
-const OSC_11_QUERY = '\x1b]11;?\x07'
-const OSC_11_REPLY_RE = /\x1b\]11;rgb:([0-9a-fA-F]{2,4})\/([0-9a-fA-F]{2,4})\/([0-9a-fA-F]{2,4})(?:\x07|\x1b\\)/
+// Query OSC 11 (background RGB) followed immediately by DA1 (`\x1b[c`).
+// All VT100/xterm terminals process escape sequences strictly FIFO and reply to DA1 (`\x1b[?...c`),
+// acting as an exact end-of-reply fence across local PTYs, Electron/WebSocket xterm.js, tmux, and SSH
+// so late OSC 11 bytes never leak into cooked TTY ECHO mode.
+const OSC_11_AND_DA1_QUERY = '\x1b]11;?\x07\x1b[c'
+const OSC_11_REPLY_RE =
+  /\x1b\]11;rgb:([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)/
+const DA1_REPLY_RE = /\x1b\[\?[0-9;]*c/
 
 let cachedThemeProbed = false
+
+export function resetThemeProbeCache(): void {
+  cachedThemeProbed = false
+}
 
 export interface TerminalViewportOptions {
   enabled: boolean
@@ -60,18 +70,29 @@ export async function probeTerminalSurfaceTheme(options: {
     return
   }
 
-  const timeoutMs = options.timeoutMs ?? 35
+  const timeoutMs = options.timeoutMs ?? 800
 
   await new Promise<void>((resolve) => {
     const wasRaw = Boolean(input.isRaw)
     let buffer = ''
     let finished = false
 
+    const applyOscIfPresent = () => {
+      const match = OSC_11_REPLY_RE.exec(buffer)
+      if (match?.[1] && match[2] && match[3]) {
+        const r = parseOscChannel(match[1])
+        const g = parseOscChannel(match[2])
+        const b = parseOscChannel(match[3])
+        setActiveSurfacePalette(buildSurfacePaletteFromBgRgb(r, g, b))
+      }
+    }
+
     const finish = () => {
       if (finished) return
       finished = true
       clearTimeout(timer)
       input.removeListener('data', onData)
+      applyOscIfPresent()
       try {
         setRawMode(wasRaw)
       } catch {
@@ -83,12 +104,9 @@ export async function probeTerminalSurfaceTheme(options: {
 
     const onData = (chunk: Buffer | string) => {
       buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
-      const match = OSC_11_REPLY_RE.exec(buffer)
-      if (match?.[1] && match[2] && match[3]) {
-        const r = parseOscChannel(match[1])
-        const g = parseOscChannel(match[2])
-        const b = parseOscChannel(match[3])
-        setActiveSurfacePalette(buildSurfacePaletteFromBgRgb(r, g, b))
+      // Wait until the trailing DA1 sentinel (`\x1b[?...c`) arrives so 100% of both
+      // the OSC 11 reply and DA1 reply are consumed while raw mode (no-echo) is active.
+      if (DA1_REPLY_RE.test(buffer)) {
         finish()
       }
     }
@@ -99,7 +117,7 @@ export async function probeTerminalSurfaceTheme(options: {
       setRawMode(true)
       input.resume()
       input.on('data', onData)
-      output.write(OSC_11_QUERY)
+      output.write(OSC_11_AND_DA1_QUERY)
     } catch {
       finish()
     }
@@ -126,10 +144,16 @@ export function createTerminalViewport(options: TerminalViewportOptions): Termin
   const output: TerminalOutputStream = options.output ?? process.stdout
 
   let active = false
+  let initialRaw = false
 
   const onProcessExit = () => {
     if (!active) return
     active = false
+    try {
+      input.setRawMode?.(initialRaw)
+    } catch {
+      // Ignore raw mode teardown errors.
+    }
     try {
       output.write(`${SHOW_CURSOR}${ALT_SCREEN_LEAVE}`)
     } catch {
@@ -146,6 +170,15 @@ export function createTerminalViewport(options: TerminalViewportOptions): Termin
         return
       }
       await probeTerminalSurfaceTheme({ input, output, env })
+      initialRaw = Boolean(input.isRaw)
+      if (input.isTTY && typeof input.setRawMode === 'function') {
+        try {
+          input.setRawMode(true)
+          input.pause()
+        } catch {
+          // Ignore raw mode errors on non-standard streams.
+        }
+      }
       active = true
       process.on('exit', onProcessExit)
       writeOut(`${ALT_SCREEN_ENTER}${CLEAR_HOME}`)
@@ -160,6 +193,14 @@ export function createTerminalViewport(options: TerminalViewportOptions): Termin
       if (!enabled || !active) return
       active = false
       process.off('exit', onProcessExit)
+      if (input.isTTY && typeof input.setRawMode === 'function') {
+        try {
+          input.setRawMode(initialRaw)
+          input.pause()
+        } catch {
+          // Ignore raw mode restore errors.
+        }
+      }
       writeOut(`${SHOW_CURSOR}${ALT_SCREEN_LEAVE}`)
     },
 

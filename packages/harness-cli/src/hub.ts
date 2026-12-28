@@ -91,8 +91,8 @@ export async function runInteractiveHub(options: InteractiveHubOptions): Promise
 
   try {
     while (true) {
-      viewport.clear()
       const snapshot = await collectOverviewSnapshot({ registry, paths, env })
+      viewport.clear()
       const { config, pendingSpool, statuses, relayPing } = snapshot
 
       const installedStatuses = statuses.filter((s) => s.installed)
@@ -569,9 +569,6 @@ async function runHubWebSocketFlow(options: {
   let notice: FlashNotice | null = null
 
   while (true) {
-    renderSubPageHeader(viewport, ui, writeOut, 'WebSocket 详情', notice)
-    notice = null
-
     const config = await loadReporterConfig({ paths, env })
     const spool = new DiskSpoolStore({
       spoolDir: paths.spoolDir,
@@ -596,6 +593,9 @@ async function runHubWebSocketFlow(options: {
       spool.countPendingByUpstream(upstreamNames),
       relayClient.ping(),
     ])
+
+    renderSubPageHeader(viewport, ui, writeOut, 'WebSocket 详情', notice)
+    notice = null
 
     const wsUpstreamsMap = new Map(
       (relayPing?.upstreams ?? []).map((item) => [item.name, item])

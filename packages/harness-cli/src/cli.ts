@@ -76,8 +76,15 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   })
 
   const [command, ...rest] = options.argv
+  const skipThemeProbe =
+    command === 'hook' ||
+    command === '--version' ||
+    command === '-v' ||
+    rest.includes('--json') ||
+    (command === 'config' && rest[0] === 'path') ||
+    (command === 'relay' && rest[0] === 'serve')
 
-  if (prompts.isInteractive && !hasCustomStdout && command !== 'hook') {
+  if (ui.useColor && prompts.isInteractive && !hasCustomStdout && !skipThemeProbe) {
     await probeTerminalSurfaceTheme({ env })
   }
 

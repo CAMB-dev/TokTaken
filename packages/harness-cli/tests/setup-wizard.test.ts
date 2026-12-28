@@ -16,7 +16,10 @@ import {
   createCliUi,
   createDefaultHarnessRegistry,
   displayWidth,
+  getActiveSurfacePalette,
+  probeTerminalSurfaceTheme,
   PromptCancelledError,
+  resetThemeProbeCache,
   runCli,
   runConfirmPrompt,
   runMultiSelectPrompt,
@@ -1036,5 +1039,63 @@ describe('toktaken interactive OAuth setup wizard, historical sync & Main Contro
     assert.match(sectionLines[1]!, /\x1b\[48;2;\d+;\d+;\d+m/)
     assert.match(sectionLines[2]!, /\x1b\[48;2;\d+;\d+;\d+m/)
     assert.doesNotMatch(sectionLines[3]!, /\x1b\[48;2;/)
+  })
+
+  it('probeTerminalSurfaceTheme fences OSC 11 with DA1 so delayed SSH/xterm.js replies never leak into stdin', async () => {
+    // 1. Simulate a 90ms SSH / WebSocket xterm.js round-trip replying in 2 chunks (OSC 11 then DA1)
+    resetThemeProbeCache()
+    const input1 = new PassThrough() as PassThrough & TerminalInputStream
+    const output1 = new PassThrough() as PassThrough & TerminalOutputStream
+    input1.isTTY = true
+    output1.isTTY = true
+    input1.isRaw = false
+    input1.setRawMode = (mode) => {
+      input1.isRaw = mode
+    }
+
+    output1.on('data', (chunk) => {
+      const text = chunk.toString('utf8')
+      if (text.includes('\x1b]11;?')) {
+        // Reply after 90ms (> old 35ms timeout!) in two separate packets
+        setTimeout(() => {
+          input1.write('\x1b]11;rgb:1414/1616/1b1b\x07')
+        }, 75)
+        setTimeout(() => {
+          input1.write('\x1b[?62;4c')
+        }, 90)
+      }
+    })
+
+    await probeTerminalSurfaceTheme({ input: input1, output: output1, env: {} })
+    assert.equal(getActiveSurfacePalette().mode, 'dark')
+    assert.equal(input1.isRaw, false)
+    // Nothing remains unread in input1 buffer!
+    assert.equal(input1.read(), null)
+
+    // 2. Simulate a terminal that ignores OSC 11 and only replies to DA1 (`\x1b[?1;2c`)
+    resetThemeProbeCache()
+    const input2 = new PassThrough() as PassThrough & TerminalInputStream
+    const output2 = new PassThrough() as PassThrough & TerminalOutputStream
+    input2.isTTY = true
+    output2.isTTY = true
+    input2.isRaw = false
+    input2.setRawMode = (mode) => {
+      input2.isRaw = mode
+    }
+    output2.on('data', (chunk) => {
+      if (chunk.toString('utf8').includes('\x1b[c')) {
+        setTimeout(() => {
+          input2.write('\x1b[?1;2c')
+        }, 10)
+      }
+    })
+
+    const t0 = Date.now()
+    await probeTerminalSurfaceTheme({ input: input2, output: output2, env: {}, timeoutMs: 800 })
+    const elapsed = Date.now() - t0
+    // Should resolve right when DA1 arrives (~10ms), not wait for the 800ms timeout
+    assert.ok(elapsed < 300, `Expected DA1 fence to resolve early, took ${elapsed}ms`)
+    assert.equal(getActiveSurfacePalette().mode, 'light')
+    assert.equal(input2.read(), null)
   })
 })
