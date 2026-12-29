@@ -1068,115 +1068,66 @@ html.ds,
   will-change: transform;
 }
 
+/* 谐波正弦平滑轨迹：cubic-bezier(0.37, 0, 0.63, 1) 逼近纯正弦，无中点顿挫与机械感 */
 @keyframes ds-hero-ambient-x {
   0% {
-    transform: translate3d(calc(var(--ambient-dx, 6px) * -1), 0, 0);
+    transform: translate3d(calc(var(--ambient-dx, 10px) * -1), 0, 0);
   }
   100% {
-    transform: translate3d(var(--ambient-dx, 6px), 0, 0);
+    transform: translate3d(var(--ambient-dx, 10px), 0, 0);
   }
 }
 
 @keyframes ds-hero-ambient-y {
   0% {
-    transform: translate3d(0, calc(var(--ambient-dy, 6px) * -1), 0);
+    transform: translate3d(0, calc(var(--ambient-dy, 10px) * -1), 0);
   }
   100% {
-    transform: translate3d(0, var(--ambient-dy, 6px), 0);
+    transform: translate3d(0, var(--ambient-dy, 10px), 0);
   }
 }
 
 .ds-hero-ambient-x {
-  animation: ds-hero-ambient-x var(--ambient-tx, 14s) ease-in-out var(--ambient-delay-x, 0s)
-    infinite alternate;
+  animation: ds-hero-ambient-x var(--ambient-tx, 11s) cubic-bezier(0.37, 0, 0.63, 1)
+    var(--ambient-delay-x, 0s) infinite alternate;
   will-change: transform;
 }
 
 .ds-hero-ambient-y {
-  animation: ds-hero-ambient-y var(--ambient-ty, 16s) ease-in-out var(--ambient-delay-y, 0s)
-    infinite alternate;
+  animation: ds-hero-ambient-y var(--ambient-ty, 11s) cubic-bezier(0.37, 0, 0.63, 1)
+    var(--ambient-delay-y, 0s) infinite alternate;
   will-change: transform;
 }
 
-/* 圆环轨迹：外层匀速公转 + 内层等速反向自转保持零净转角 */
-@keyframes ds-hero-ambient-orbit-arm {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes ds-hero-ambient-orbit-body {
-  from {
-    transform: translate3d(var(--ambient-r, 20px), 0, 0) rotate(0deg);
-  }
-  to {
-    transform: translate3d(var(--ambient-r, 20px), 0, 0) rotate(-360deg);
-  }
-}
-
-.ds-hero-ambient-orbit-arm {
-  animation: ds-hero-ambient-orbit-arm var(--ambient-t, 20s) linear var(--ambient-delay, 0s)
-    infinite;
-  animation-direction: var(--ambient-dir, normal);
-  will-change: transform;
-}
-
-.ds-hero-ambient-orbit-body {
-  animation: ds-hero-ambient-orbit-body var(--ambient-t, 20s) linear var(--ambient-delay, 0s)
-    infinite;
-  animation-direction: var(--ambient-dir, normal);
-  will-change: transform;
-}
-
-/* 贴近直线的浅弧轨迹：沿倾斜轴往复滑移 + 中点轻拱（抵消轴倾角保持零净转角） */
+/* 贴近直线的平滑抛物浅弧（2:1 谐波锁定：y = 2B(x/L)² - B，中点连续无折点） */
 .ds-hero-ambient-arc-axis {
   transform: rotate(var(--ambient-arc-angle, 0deg));
 }
 
-@keyframes ds-hero-ambient-arc-u {
+@keyframes ds-hero-ambient-arc-y {
   0% {
-    transform: translate3d(calc(var(--ambient-arc-len, 32px) * -1), 0, 0);
-  }
-  100% {
-    transform: translate3d(var(--ambient-arc-len, 32px), 0, 0);
-  }
-}
-
-@keyframes ds-hero-ambient-arc-v {
-  0% {
-    transform: translate3d(0, 0, 0) rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
-  }
-  50% {
-    transform: translate3d(0, calc(var(--ambient-arc-bow, 8px) * -1), 0)
+    transform: translate3d(0, var(--ambient-arc-bow, 3px), 0)
       rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
   }
   100% {
-    transform: translate3d(0, 0, 0) rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
+    transform: translate3d(0, calc(var(--ambient-arc-bow, 3px) * -1), 0)
+      rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
   }
 }
 
-.ds-hero-ambient-arc-u {
-  animation: ds-hero-ambient-arc-u var(--ambient-t, 14s) ease-in-out var(--ambient-delay, 0s)
-    infinite alternate;
+.ds-hero-ambient-arc-y {
+  animation: ds-hero-ambient-arc-y var(--ambient-ty, 5.5s) cubic-bezier(0.37, 0, 0.63, 1)
+    var(--ambient-delay-y, 0s) infinite alternate;
   will-change: transform;
 }
 
-.ds-hero-ambient-arc-v {
-  animation: ds-hero-ambient-arc-v var(--ambient-t, 14s) ease-in-out var(--ambient-delay, 0s)
-    infinite alternate;
-  will-change: transform;
-}
-
-/* 独立自转层：轻柔往复微摆（rock）与持续循环 360° 旋转（spin，不回退） */
+/* 独立自转层：轻柔正弦呼吸微摆（rock）与极慢单向持续 360° 循环自转（spin，不回退） */
 @keyframes ds-hero-ambient-rock {
   0% {
-    transform: rotate(var(--ambient-rot-a, -10deg));
+    transform: rotate(var(--ambient-rot-a, -6deg));
   }
   100% {
-    transform: rotate(var(--ambient-rot-b, 10deg));
+    transform: rotate(var(--ambient-rot-b, 6deg));
   }
 }
 
@@ -1190,13 +1141,13 @@ html.ds,
 }
 
 .ds-hero-ambient-rock {
-  animation: ds-hero-ambient-rock var(--ambient-rock-t, 12s) ease-in-out var(--ambient-rot-delay, 0s)
-    infinite alternate;
+  animation: ds-hero-ambient-rock var(--ambient-rock-t, 12s) cubic-bezier(0.37, 0, 0.63, 1)
+    var(--ambient-rot-delay, 0s) infinite alternate;
   will-change: transform;
 }
 
 .ds-hero-ambient-spin {
-  animation: ds-hero-ambient-spin var(--ambient-spin-t, 28s) linear var(--ambient-rot-delay, 0s)
+  animation: ds-hero-ambient-spin var(--ambient-spin-t, 44s) linear var(--ambient-rot-delay, 0s)
     infinite;
   animation-direction: var(--ambient-spin-dir, normal);
   will-change: transform;
@@ -1235,23 +1186,17 @@ html.ds,
   .ds-hero-float--right,
   .ds-hero-ambient-x,
   .ds-hero-ambient-y,
-  .ds-hero-ambient-orbit-arm,
-  .ds-hero-ambient-orbit-body,
+  .ds-hero-ambient-arc-y,
   .ds-hero-ambient-rock,
-  .ds-hero-ambient-spin,
-  .ds-hero-ambient-arc-u,
-  .ds-hero-ambient-arc-v {
+  .ds-hero-ambient-spin {
     animation: none;
   }
   .ds-hero-ambient-scroll,
   .ds-hero-ambient-x,
-  .ds-hero-ambient-y,
-  .ds-hero-ambient-orbit-arm,
-  .ds-hero-ambient-orbit-body,
-  .ds-hero-ambient-arc-u {
+  .ds-hero-ambient-y {
     transform: none;
   }
-  .ds-hero-ambient-arc-v {
+  .ds-hero-ambient-arc-y {
     transform: rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
   }
   .ds-hero-ambient-rock,

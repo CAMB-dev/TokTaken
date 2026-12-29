@@ -20,27 +20,32 @@ export type PublicHeroBackdropVariant = 'profile' | 'leaderboard'
 
 export type PublicHeroBackdropMotion =
   | {
+      /** Smooth circular/elliptical ring via 90°-phase-locked harmonic sine waves */
       kind: 'orbit'
-      /** Circular ring radius (px) */
-      radius: number
-      /** Full circular revolution period (s) */
-      periodSec: number
+      radiusX: number
+      radiusY: number
+      /** Half-cycle period (s); full circular loop takes 2 * halfPeriodSec */
+      halfPeriodSec: number
+      /** Negative phase start (s) */
       delaySec: number
-      direction: 'normal' | 'reverse'
+      direction: 'cw' | 'ccw'
     }
   | {
+      /** Smooth kink-free shallow parabolic arc via 2:1 harmonic sine waves (x = -L cos ωt, y = -B cos 2ωt) */
       kind: 'arc'
       /** Heading angle of the shallow arc axis (deg) */
       angleDeg: number
-      /** Half-length of chord travel along axis (px) */
+      /** Half-chord travel along axis (px) */
       chordHalf: number
-      /** Shallow bow sagitta perpendicular to chord (px, positive or negative) */
-      bow: number
+      /** Half-bow perpendicular to chord (px, total bow height = 2 * bowHalf) */
+      bowHalf: number
       /** One-way glide duration (s) */
       periodSec: number
+      /** Negative phase start (s) */
       delaySec: number
     }
   | {
+      /** Gentle buoyant harmonic drift */
       kind: 'curve'
       driftX: number
       driftY: number
@@ -53,14 +58,14 @@ export type PublicHeroBackdropMotion =
 export type PublicHeroBackdropRotation =
   | {
       mode: 'rock'
-      /** Gentle rocking half-amplitude (deg) around baseRotateDeg */
+      /** Gentle breathing tilt half-amplitude (deg) around baseRotateDeg */
       rockDeg: number
       periodSec: number
       delaySec: number
     }
   | {
       mode: 'spin'
-      /** Continuous 360° full-revolution period (s), never reverses */
+      /** Slow continuous 360° full-revolution period (s), never reverses */
       periodSec: number
       delaySec: number
       direction: 'normal' | 'reverse'
@@ -80,11 +85,11 @@ export interface PublicHeroBackdropAccent {
   opacity: number
   motion: PublicHeroBackdropMotion
   rotation: PublicHeroBackdropRotation
-  /** Extra horizontal displacement (px) per 1px of window scrollY */
+  /** Subtle extra horizontal drift (px) per 1px of window scrollY */
   scrollFactorX: number
-  /** Extra vertical displacement (px) per 1px of window scrollY (negative = moves up faster) */
+  /** Layered extra upward displacement (px) per 1px of window scrollY */
   scrollFactorY: number
-  /** Extra rotation (deg) per 1px of window scrollY */
+  /** Subtle extra rotation (deg) per 1px of window scrollY */
   scrollRotateDeg: number
 }
 
@@ -104,20 +109,20 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     motion: {
       kind: 'arc',
       angleDeg: -22,
-      chordHalf: 36,
-      bow: 8,
-      periodSec: 14.5,
-      delaySec: -3.2,
+      chordHalf: 16,
+      bowHalf: 3.5,
+      periodSec: 10.5,
+      delaySec: -2.4,
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 14,
-      periodSec: 11.8,
-      delaySec: -2.4,
+      rockDeg: 7,
+      periodSec: 11.4,
+      delaySec: -3.1,
     },
-    scrollFactorX: -0.11,
-    scrollFactorY: -0.82,
-    scrollRotateDeg: -0.14,
+    scrollFactorX: -0.02,
+    scrollFactorY: -0.44,
+    scrollRotateDeg: -0.04,
   },
   {
     id: 'p-blue-faceted-inner-l',
@@ -131,20 +136,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.86,
     motion: {
       kind: 'orbit',
-      radius: 22,
-      periodSec: 21,
-      delaySec: -5.4,
-      direction: 'normal',
+      radiusX: 11,
+      radiusY: 11,
+      halfPeriodSec: 9.5,
+      delaySec: -2.6,
+      direction: 'cw',
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 12,
-      periodSec: 12.6,
-      delaySec: -4.1,
+      rockDeg: 6,
+      periodSec: 12.2,
+      delaySec: -4.8,
     },
-    scrollFactorX: -0.08,
-    scrollFactorY: -0.68,
-    scrollRotateDeg: -0.12,
+    scrollFactorX: -0.015,
+    scrollFactorY: -0.36,
+    scrollRotateDeg: -0.03,
   },
   {
     id: 'p-green-double',
@@ -160,20 +166,20 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     motion: {
       kind: 'arc',
       angleDeg: 28,
-      chordHalf: 34,
-      bow: -7,
-      periodSec: 16.2,
-      delaySec: -7.8,
+      chordHalf: 15,
+      bowHalf: -3,
+      periodSec: 11.8,
+      delaySec: -5.4,
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 15,
-      periodSec: 13.4,
-      delaySec: -5.2,
+      rockDeg: 7,
+      periodSec: 12.8,
+      delaySec: -6.2,
     },
-    scrollFactorX: -0.09,
-    scrollFactorY: -0.6,
-    scrollRotateDeg: 0.13,
+    scrollFactorX: -0.015,
+    scrollFactorY: -0.32,
+    scrollRotateDeg: 0.035,
   },
   {
     id: 'p-coral-tri-inner-l',
@@ -188,22 +194,22 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.85,
     motion: {
       kind: 'curve',
-      driftX: 22,
-      driftY: 20,
-      periodXSec: 13.4,
-      periodYSec: 16.8,
-      delayXSec: -4.1,
-      delayYSec: -8.9,
+      driftX: 12,
+      driftY: 10,
+      periodXSec: 11.2,
+      periodYSec: 14.4,
+      delayXSec: -3.2,
+      delayYSec: -7.1,
     },
     rotation: {
       mode: 'spin',
-      periodSec: 28,
-      delaySec: -7.5,
+      periodSec: 44,
+      delaySec: -11,
       direction: 'reverse',
     },
-    scrollFactorX: 0.08,
-    scrollFactorY: -0.54,
-    scrollRotateDeg: -0.17,
+    scrollFactorX: 0.015,
+    scrollFactorY: -0.3,
+    scrollRotateDeg: -0.05,
   },
   {
     id: 'p-dot-grid-mid-l',
@@ -217,20 +223,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.48,
     motion: {
       kind: 'orbit',
-      radius: 18,
-      periodSec: 25.5,
-      delaySec: -10.2,
-      direction: 'reverse',
+      radiusX: 8,
+      radiusY: 8,
+      halfPeriodSec: 11.5,
+      delaySec: -4.2,
+      direction: 'ccw',
     },
     rotation: {
-      mode: 'spin',
-      periodSec: 38,
-      delaySec: -12,
-      direction: 'normal',
+      mode: 'rock',
+      rockDeg: 2.5,
+      periodSec: 14,
+      delaySec: -5,
     },
-    scrollFactorX: -0.06,
-    scrollFactorY: -0.36,
-    scrollRotateDeg: 0.05,
+    scrollFactorX: -0.01,
+    scrollFactorY: -0.22,
+    scrollRotateDeg: 0.015,
   },
   {
     id: 'p-purple-sparkle-low-l',
@@ -244,21 +251,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.82,
     motion: {
       kind: 'arc',
-      angleDeg: -36,
-      chordHalf: 32,
-      bow: 7,
-      periodSec: 13.8,
-      delaySec: -6.4,
+      angleDeg: -34,
+      chordHalf: 14,
+      bowHalf: 3,
+      periodSec: 10.2,
+      delaySec: -4.6,
     },
     rotation: {
       mode: 'spin',
-      periodSec: 24,
-      delaySec: -5.5,
+      periodSec: 38,
+      delaySec: -8.5,
       direction: 'normal',
     },
-    scrollFactorX: -0.12,
-    scrollFactorY: -0.84,
-    scrollRotateDeg: -0.18,
+    scrollFactorX: -0.02,
+    scrollFactorY: -0.46,
+    scrollRotateDeg: -0.05,
   },
 
   /* ── Right 6 Shapes (Asymmetric staggered rhythm across Hero + 100svh gutter) ── */
@@ -275,21 +282,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.85,
     motion: {
       kind: 'arc',
-      angleDeg: 16,
-      chordHalf: 30,
-      bow: -6,
-      periodSec: 15.4,
-      delaySec: -4.8,
+      angleDeg: 18,
+      chordHalf: 14,
+      bowHalf: -3,
+      periodSec: 11.4,
+      delaySec: -3.6,
     },
     rotation: {
       mode: 'spin',
-      periodSec: 34,
-      delaySec: -11,
+      periodSec: 48,
+      delaySec: -16,
       direction: 'normal',
     },
-    scrollFactorX: -0.07,
-    scrollFactorY: -0.5,
-    scrollRotateDeg: 0.15,
+    scrollFactorX: -0.015,
+    scrollFactorY: -0.28,
+    scrollRotateDeg: 0.045,
   },
   {
     id: 'p-blue-faceted-top-r',
@@ -304,20 +311,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.88,
     motion: {
       kind: 'orbit',
-      radius: 24,
-      periodSec: 22.5,
-      delaySec: -11.4,
-      direction: 'reverse',
+      radiusX: 12,
+      radiusY: 10,
+      halfPeriodSec: 10.5,
+      delaySec: -5.8,
+      direction: 'ccw',
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 11,
-      periodSec: 13.2,
-      delaySec: -3.6,
+      rockDeg: 6,
+      periodSec: 12.6,
+      delaySec: -3.2,
     },
-    scrollFactorX: 0.12,
-    scrollFactorY: -0.86,
-    scrollRotateDeg: 0.13,
+    scrollFactorX: 0.02,
+    scrollFactorY: -0.48,
+    scrollRotateDeg: 0.04,
   },
   {
     id: 'p-yellow-squircle-inner-r',
@@ -332,20 +340,21 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.86,
     motion: {
       kind: 'orbit',
-      radius: 20,
-      periodSec: 19.2,
-      delaySec: -7.1,
-      direction: 'normal',
+      radiusX: 10,
+      radiusY: 10,
+      halfPeriodSec: 9.2,
+      delaySec: -3.9,
+      direction: 'cw',
     },
     rotation: {
-      mode: 'spin',
-      periodSec: 32,
-      delaySec: -9.2,
-      direction: 'normal',
+      mode: 'rock',
+      rockDeg: 8,
+      periodSec: 11.2,
+      delaySec: -5.5,
     },
-    scrollFactorX: 0.09,
-    scrollFactorY: -0.66,
-    scrollRotateDeg: 0.16,
+    scrollFactorX: 0.015,
+    scrollFactorY: -0.36,
+    scrollRotateDeg: 0.04,
   },
   {
     id: 'p-purple-sparkle-top-r',
@@ -360,22 +369,22 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.84,
     motion: {
       kind: 'curve',
-      driftX: 21,
-      driftY: 22,
-      periodXSec: 14.8,
-      periodYSec: 12.2,
-      delayXSec: -6.8,
-      delayYSec: -3.9,
+      driftX: 11,
+      driftY: 12,
+      periodXSec: 12.8,
+      periodYSec: 10.4,
+      delayXSec: -5.6,
+      delayYSec: -3.2,
     },
     rotation: {
       mode: 'spin',
-      periodSec: 30,
-      delaySec: -14,
+      periodSec: 42,
+      delaySec: -19,
       direction: 'reverse',
     },
-    scrollFactorX: 0.1,
-    scrollFactorY: -0.72,
-    scrollRotateDeg: 0.17,
+    scrollFactorX: 0.02,
+    scrollFactorY: -0.4,
+    scrollRotateDeg: 0.05,
   },
   {
     id: 'p-neutral-pill-mid-r',
@@ -390,20 +399,20 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     motion: {
       kind: 'arc',
       angleDeg: -32,
-      chordHalf: 36,
-      bow: 8,
-      periodSec: 16.6,
-      delaySec: -9.4,
+      chordHalf: 17,
+      bowHalf: 3.5,
+      periodSec: 12.4,
+      delaySec: -6.8,
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 10,
-      periodSec: 14.5,
-      delaySec: -6.1,
+      rockDeg: 5,
+      periodSec: 13.6,
+      delaySec: -4.9,
     },
-    scrollFactorX: 0.08,
-    scrollFactorY: -0.44,
-    scrollRotateDeg: -0.1,
+    scrollFactorX: 0.015,
+    scrollFactorY: -0.26,
+    scrollRotateDeg: -0.03,
   },
   {
     id: 'p-green-double-low-r',
@@ -417,22 +426,22 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     opacity: 0.84,
     motion: {
       kind: 'curve',
-      driftX: 20,
-      driftY: 18,
-      periodXSec: 15.6,
-      periodYSec: 12.8,
-      delayXSec: -4.4,
-      delayYSec: -10.8,
+      driftX: 11,
+      driftY: 10,
+      periodXSec: 13.2,
+      periodYSec: 10.8,
+      delayXSec: -4.1,
+      delayYSec: -8.6,
     },
     rotation: {
       mode: 'rock',
-      rockDeg: 16,
-      periodSec: 12.4,
-      delaySec: -7.2,
+      rockDeg: 7,
+      periodSec: 11.8,
+      delaySec: -6.4,
     },
-    scrollFactorX: 0.11,
-    scrollFactorY: -0.78,
-    scrollRotateDeg: -0.15,
+    scrollFactorX: 0.02,
+    scrollFactorY: -0.42,
+    scrollRotateDeg: -0.04,
   },
 ]
 
@@ -455,7 +464,9 @@ export function getPublicHeroBackdropAccents(
   return variant === 'leaderboard' ? LEADERBOARD_ACCENTS : PROFILE_ACCENTS
 }
 
-export function buildBackdropScrollStyle(item: PublicHeroBackdropAccent): Record<string, string | number> {
+export function buildBackdropScrollStyle(
+  item: PublicHeroBackdropAccent
+): Record<string, string | number> {
   return {
     opacity: item.opacity,
     '--ambient-scroll-x': `${item.scrollFactorX}px`,
@@ -466,30 +477,35 @@ export function buildBackdropScrollStyle(item: PublicHeroBackdropAccent): Record
 
 export function buildBackdropMotionStyles(item: PublicHeroBackdropAccent) {
   if (item.motion.kind === 'orbit') {
-    const shared = {
-      '--ambient-t': `${item.motion.periodSec}s`,
-      '--ambient-delay': `${item.motion.delaySec}s`,
-      '--ambient-dir': item.motion.direction,
-    }
+    const halfPeriod = item.motion.halfPeriodSec
+    const phaseShift = item.motion.direction === 'cw' ? -1.5 * halfPeriod : -0.5 * halfPeriod
     return {
-      outer: shared,
-      inner: { ...shared, '--ambient-r': `${item.motion.radius}px` },
       axis: undefined,
+      outer: {
+        '--ambient-dx': `${item.motion.radiusX}px`,
+        '--ambient-tx': `${halfPeriod}s`,
+        '--ambient-delay-x': `${item.motion.delaySec}s`,
+      },
+      inner: {
+        '--ambient-dy': `${item.motion.radiusY}px`,
+        '--ambient-ty': `${halfPeriod}s`,
+        '--ambient-delay-y': `${(item.motion.delaySec + phaseShift).toFixed(2)}s`,
+      },
     }
   }
   if (item.motion.kind === 'arc') {
     return {
       axis: { '--ambient-arc-angle': `${item.motion.angleDeg}deg` },
       outer: {
-        '--ambient-arc-len': `${item.motion.chordHalf}px`,
-        '--ambient-t': `${item.motion.periodSec}s`,
-        '--ambient-delay': `${item.motion.delaySec}s`,
+        '--ambient-dx': `${item.motion.chordHalf}px`,
+        '--ambient-tx': `${item.motion.periodSec}s`,
+        '--ambient-delay-x': `${item.motion.delaySec}s`,
       },
       inner: {
         '--ambient-arc-angle': `${item.motion.angleDeg}deg`,
-        '--ambient-arc-bow': `${item.motion.bow}px`,
-        '--ambient-t': `${item.motion.periodSec}s`,
-        '--ambient-delay': `${item.motion.delaySec}s`,
+        '--ambient-arc-bow': `${item.motion.bowHalf}px`,
+        '--ambient-ty': `${(item.motion.periodSec / 2).toFixed(2)}s`,
+        '--ambient-delay-y': `${item.motion.delaySec}s`,
       },
     }
   }
@@ -508,7 +524,9 @@ export function buildBackdropMotionStyles(item: PublicHeroBackdropAccent) {
   }
 }
 
-export function buildBackdropRotationStyle(item: PublicHeroBackdropAccent): Record<string, string> {
+export function buildBackdropRotationStyle(
+  item: PublicHeroBackdropAccent
+): Record<string, string> {
   if (item.rotation.mode === 'spin') {
     return {
       '--ambient-rot-base': `${item.baseRotateDeg}deg`,

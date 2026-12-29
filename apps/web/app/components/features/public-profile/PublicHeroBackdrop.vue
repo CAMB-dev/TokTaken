@@ -42,32 +42,14 @@ const accentViews = computed(() =>
         :style="scrollStyle"
       >
         <span class="block scale-85 sm:scale-100">
-          <!-- Circular ring orbit -->
+          <!-- Tilted kink-free shallow parabolic arc (2:1 harmonic sine waves) -->
           <span
-            v-if="item.motion.kind === 'orbit'"
-            class="ds-hero-ambient-orbit-arm block"
-            :style="motionStyles.outer"
-          >
-            <span class="ds-hero-ambient-orbit-body block" :style="motionStyles.inner">
-              <span class="block" :class="rotationClass" :style="rotationStyle">
-                <PublicHeroBackdropShape
-                  :shape="item.shape"
-                  :tone="item.tone"
-                  :width="item.width"
-                  :height="item.height"
-                />
-              </span>
-            </span>
-          </span>
-
-          <!-- Nearly-straight shallow arc -->
-          <span
-            v-else-if="item.motion.kind === 'arc'"
+            v-if="item.motion.kind === 'arc'"
             class="ds-hero-ambient-arc-axis block"
             :style="motionStyles.axis"
           >
-            <span class="ds-hero-ambient-arc-u block" :style="motionStyles.outer">
-              <span class="ds-hero-ambient-arc-v block" :style="motionStyles.inner">
+            <span class="ds-hero-ambient-x block" :style="motionStyles.outer">
+              <span class="ds-hero-ambient-arc-y block" :style="motionStyles.inner">
                 <span class="block" :class="rotationClass" :style="rotationStyle">
                   <PublicHeroBackdropShape
                     :shape="item.shape"
@@ -80,7 +62,7 @@ const accentViews = computed(() =>
             </span>
           </span>
 
-          <!-- Organic Lissajous curve -->
+          <!-- Smooth circular/elliptical orbit (90° phase-locked sine) or gentle curve -->
           <span v-else class="ds-hero-ambient-x block" :style="motionStyles.outer">
             <span class="ds-hero-ambient-y block" :style="motionStyles.inner">
               <span class="block" :class="rotationClass" :style="rotationStyle">
