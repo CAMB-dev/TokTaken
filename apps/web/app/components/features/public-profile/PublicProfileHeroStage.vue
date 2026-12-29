@@ -50,7 +50,7 @@ const motifs = computed<
     statValue: formatCompactTokens(props.summary.totalTokens),
     statLabel: 'Token',
     title: `周期累计 ${formatCompactTokens(props.summary.totalTokens)} Token`,
-    slotClass: '[--hero-target-x:-132px] sm:[--hero-target-x:-168px]',
+    slotClass: '[--hero-target-x:-154px] sm:[--hero-target-x:-208px]',
     hoverTwistDeg: -5,
   },
   {
@@ -59,7 +59,7 @@ const motifs = computed<
     statValue: `${formatExactNumber(props.heatmapSummary.activeDays)} 天`,
     statLabel: '过去一年活跃',
     title: `过去一年活跃 ${props.heatmapSummary.activeDays} 天`,
-    slotClass: '[--hero-target-x:-78px] sm:[--hero-target-x:-98px]',
+    slotClass: '[--hero-target-x:-88px] sm:[--hero-target-x:-118px]',
     hoverTwistDeg: -4,
   },
   {
@@ -68,7 +68,7 @@ const motifs = computed<
     statValue: props.summary.outputTokens > 0 ? formatPercent(props.summary.reasoningShare) : '—',
     statLabel: '思考占比',
     title: `思考 Token 占比 ${formatPercent(props.summary.reasoningShare)}`,
-    slotClass: '[--hero-target-x:78px] sm:[--hero-target-x:98px]',
+    slotClass: '[--hero-target-x:88px] sm:[--hero-target-x:118px]',
     hoverTwistDeg: 4,
   },
   {
@@ -77,7 +77,7 @@ const motifs = computed<
     statValue: `${props.summary.activeModelCount} 模型 · ${props.summary.activeHarnessCount} 工具`,
     statLabel: '',
     title: `${props.summary.activeModelCount} 个模型 · ${props.summary.activeHarnessCount} 个工具`,
-    slotClass: '[--hero-target-x:132px] sm:[--hero-target-x:168px]',
+    slotClass: '[--hero-target-x:154px] sm:[--hero-target-x:208px]',
     hoverTwistDeg: 5,
   },
 ])
