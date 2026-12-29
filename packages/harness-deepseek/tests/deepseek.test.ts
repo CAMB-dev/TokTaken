@@ -139,6 +139,33 @@ test('count failed attempts and retries once across cursor commits', { skip }, a
   assert.deepEqual((await f.scan()).turns, [])
 })
 
+test('distinguish failed attempts from cancellations within a turn', { skip }, async (t) => {
+  const attempt = (kind: 'error' | 'aborted') => ({
+    stream: [
+      { type: 'chunk', time: 1700000000000, chunk: { type: 'usage', usage: message.usage } },
+      { type: 'chunk', time: 1700000000001, chunk: { type: 'finish', reason: { kind } } },
+    ],
+  })
+  const f = await fixture(t, [
+    ['turn/start'],
+    ['request/context', message.message.source],
+    ['assistant/attempt', attempt('error')],
+    ['llm/retry-started'],
+    ['assistant/attempt', attempt('aborted')],
+    ['turn/end', { reason: { kind: 'aborted' } }],
+    ['turn/start'],
+    ['assistant/message', { ...message, interrupted: true }],
+    ['turn/end', { reason: { kind: 'aborted' } }],
+  ])
+  const { turns, cursorUpdates } = await f.scan()
+  assert.deepEqual(turns.map((turn) => turn.status), ['cancelled', 'cancelled'])
+  const requests = turns.flatMap((turn) => turn.requests)
+  assert.deepEqual(requests.map((req) => req.status), ['error', 'cancelled', 'cancelled'])
+  assert.deepEqual(requests.map((req) => req.usage.cacheReadTokens), [10, 10, 10])
+  await f.store.setSessions('deepseek-harness', cursorUpdates)
+  assert.deepEqual((await f.scan()).turns, [])
+})
+
 test('measure both edges of compressed streams and retain reasoning as output', { skip }, async (t) => {
   const time = 1700000000000
   const start = { type: 'text-chunks', time0: time, dt: [3, 7] }

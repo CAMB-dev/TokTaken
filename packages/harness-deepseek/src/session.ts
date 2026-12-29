@@ -52,7 +52,7 @@ interface StreamEntry {
   time?: number
   time0?: number
   dt?: number[]
-  chunk?: { type: string; usage?: Usage }
+  chunk?: { type: string; usage?: Usage; reason?: { kind?: string } }
 }
 interface Event {
   type: string
@@ -60,6 +60,7 @@ interface Event {
   time: number
   data: Route & {
     inherited?: boolean
+    interrupted?: boolean
     reason?: { kind?: string }
     usage?: Usage
     stream?: StreamEntry[]
@@ -78,6 +79,13 @@ interface Turn {
 }
 const identifier = (s: unknown, max: number) =>
   typeof s === 'string' && s.length <= max && /^[\w.:+/@-]+$/.test(s) ? s : undefined
+
+function requestStatus(e: Event): TelemetryRequestInput['status'] {
+  if (e.type === 'assistant/message' && e.data.interrupted) return 'cancelled'
+  if (e.type !== 'assistant/attempt') return
+  const finish = e.data.stream?.findLast((entry) => entry.chunk?.type === 'finish')
+  return finish?.chunk?.reason?.kind === 'aborted' ? 'cancelled' : 'error'
+}
 
 function request(
   e: Event,
@@ -118,6 +126,7 @@ function request(
   const end = streamEnd ?? e.time
   const start = compact ? (compactStart ?? end)
     : streamEnd == null ? end : (first?.time ?? first?.time0 ?? end)
+  const status = requestStatus(e)
   return {
     seq: e.seq,
     end,
@@ -128,7 +137,7 @@ function request(
       startedAt: iso(start),
       durationMs: Math.max(0, end - start),
       usage: reasoningTokens === undefined ? usage : { ...usage, reasoningTokens },
-      ...(e.type === 'assistant/attempt' ? { status: 'error' } : {}),
+      ...(status ? { status } : {}),
     },
   }
 }
