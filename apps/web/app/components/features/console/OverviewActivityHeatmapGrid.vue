@@ -84,8 +84,8 @@ function monthColumnStyle(col: number) {
 
 <template>
   <div ref="container" class="relative mt-4" @mouseleave="activeTooltip = null">
-    <div class="overflow-x-auto pb-1">
-      <div class="min-w-[720px] select-none">
+    <div class="-mx-1.5 overflow-x-auto">
+      <div class="min-w-[720px] select-none px-1.5 py-1">
         <div
           class="mb-1.5 grid items-end gap-x-[3px] @min-[1600px]/page:gap-x-[4px]"
           :style="gridTemplateStyle"
