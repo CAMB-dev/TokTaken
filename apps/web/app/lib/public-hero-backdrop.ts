@@ -97,8 +97,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'left-[3.5%] top-[86px] sm:left-[4%] sm:top-[92px] min-[1400px]:left-[4.5%] 2xl:left-[5.5%]',
     visibilityClass: 'block',
-    width: 88,
-    height: 42,
+    width: 60,
+    height: 29,
     baseRotateDeg: -30,
     opacity: 0.9,
     motion: {
@@ -125,8 +125,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     tone: 'blue',
     positionClass: 'left-[25%] top-[102px] xl:left-[28%] min-[1400px]:left-[30%] 2xl:left-[32.5%]',
     visibilityClass: 'hidden lg:block',
-    width: 78,
-    height: 37,
+    width: 54,
+    height: 26,
     baseRotateDeg: -18,
     opacity: 0.86,
     motion: {
@@ -153,8 +153,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'left-[8.5%] top-[238px] xl:left-[11%] min-[1400px]:left-[12.5%] 2xl:left-[14.5%]',
     visibilityClass: 'hidden sm:block',
-    width: 80,
-    height: 38,
+    width: 56,
+    height: 27,
     baseRotateDeg: 34,
     opacity: 0.86,
     motion: {
@@ -182,8 +182,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'left-[4%] top-[292px] sm:left-[22.5%] sm:top-[286px] xl:left-[26%] min-[1400px]:left-[28.5%] 2xl:left-[31%]',
     visibilityClass: 'block',
-    width: 46,
-    height: 46,
+    width: 32,
+    height: 32,
     baseRotateDeg: -16,
     opacity: 0.85,
     motion: {
@@ -211,8 +211,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     tone: 'neutral',
     positionClass: 'left-[3%] top-[53%] min-[1400px]:left-[5.2%] 2xl:left-[7.8%]',
     visibilityClass: 'hidden xl:block',
-    width: 70,
-    height: 70,
+    width: 48,
+    height: 48,
     baseRotateDeg: 0,
     opacity: 0.48,
     motion: {
@@ -238,8 +238,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     tone: 'purple',
     positionClass: 'left-[3.5%] top-[78%] min-[1400px]:left-[6.2%] 2xl:left-[8.8%]',
     visibilityClass: 'hidden xl:block',
-    width: 54,
-    height: 54,
+    width: 38,
+    height: 38,
     baseRotateDeg: -8,
     opacity: 0.82,
     motion: {
@@ -269,8 +269,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'right-[27.5%] top-[86px] xl:right-[30.5%] min-[1400px]:right-[32.5%] 2xl:right-[34.5%]',
     visibilityClass: 'hidden lg:block',
-    width: 44,
-    height: 44,
+    width: 30,
+    height: 30,
     baseRotateDeg: 20,
     opacity: 0.85,
     motion: {
@@ -298,8 +298,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'right-[3.5%] top-[102px] sm:right-[4%] sm:top-[128px] min-[1400px]:right-[4.5%] 2xl:right-[5.5%]',
     visibilityClass: 'block',
-    width: 92,
-    height: 44,
+    width: 62,
+    height: 30,
     baseRotateDeg: -12,
     opacity: 0.88,
     motion: {
@@ -326,8 +326,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'right-[25%] top-[236px] xl:right-[28%] min-[1400px]:right-[30%] 2xl:right-[32%]',
     visibilityClass: 'hidden lg:block',
-    width: 46,
-    height: 46,
+    width: 32,
+    height: 32,
     baseRotateDeg: 22,
     opacity: 0.86,
     motion: {
@@ -354,8 +354,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     positionClass:
       'right-[4%] top-[288px] sm:right-[8%] sm:top-[282px] xl:right-[10.5%] min-[1400px]:right-[12%] 2xl:right-[14%]',
     visibilityClass: 'block',
-    width: 52,
-    height: 52,
+    width: 36,
+    height: 36,
     baseRotateDeg: 10,
     opacity: 0.84,
     motion: {
@@ -383,8 +383,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     tone: 'neutral',
     positionClass: 'right-[3.2%] top-[56%] min-[1400px]:right-[5.8%] 2xl:right-[8.5%]',
     visibilityClass: 'hidden xl:block',
-    width: 62,
-    height: 27,
+    width: 44,
+    height: 19,
     baseRotateDeg: -32,
     opacity: 0.5,
     motion: {
@@ -411,8 +411,8 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     tone: 'green',
     positionClass: 'right-[2.6%] top-[80%] min-[1400px]:right-[5%] 2xl:right-[7.6%]',
     visibilityClass: 'hidden xl:block',
-    width: 82,
-    height: 39,
+    width: 56,
+    height: 27,
     baseRotateDeg: -24,
     opacity: 0.84,
     motion: {

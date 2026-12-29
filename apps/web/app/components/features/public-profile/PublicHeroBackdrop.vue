@@ -41,7 +41,7 @@ const accentViews = computed(() =>
         :class="[item.positionClass, item.visibilityClass]"
         :style="scrollStyle"
       >
-        <span class="block scale-75 sm:scale-100">
+        <span class="block scale-85 sm:scale-100">
           <!-- Circular ring orbit -->
           <span
             v-if="item.motion.kind === 'orbit'"

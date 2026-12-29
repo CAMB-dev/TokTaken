@@ -41,7 +41,7 @@ const triangleGeometry = computed(() => {
 const dotGridGeometry = computed(() => {
   const pad = props.width * 0.14
   const step = (props.width - pad * 2) / 2
-  const r = props.width * 0.062
+  const r = props.width * 0.068
   return { pad, step, r }
 })
 </script>
