@@ -1079,24 +1079,126 @@ html.ds,
 
 @keyframes ds-hero-ambient-y {
   0% {
-    transform: translate3d(0, calc(var(--ambient-dy, 6px) * -1), 0)
-      rotate(var(--ambient-rot-a, -8deg));
+    transform: translate3d(0, calc(var(--ambient-dy, 6px) * -1), 0);
   }
   100% {
-    transform: translate3d(0, var(--ambient-dy, 6px), 0)
-      rotate(var(--ambient-rot-b, 8deg));
+    transform: translate3d(0, var(--ambient-dy, 6px), 0);
   }
 }
 
 .ds-hero-ambient-x {
-  animation: ds-hero-ambient-x var(--ambient-tx, 12s) ease-in-out var(--ambient-delay-x, 0s)
+  animation: ds-hero-ambient-x var(--ambient-tx, 14s) ease-in-out var(--ambient-delay-x, 0s)
     infinite alternate;
   will-change: transform;
 }
 
 .ds-hero-ambient-y {
-  animation: ds-hero-ambient-y var(--ambient-ty, 14s) ease-in-out var(--ambient-delay-y, 0s)
+  animation: ds-hero-ambient-y var(--ambient-ty, 16s) ease-in-out var(--ambient-delay-y, 0s)
     infinite alternate;
+  will-change: transform;
+}
+
+/* 圆环轨迹：外层匀速公转 + 内层等速反向自转保持零净转角 */
+@keyframes ds-hero-ambient-orbit-arm {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ds-hero-ambient-orbit-body {
+  from {
+    transform: translate3d(var(--ambient-r, 20px), 0, 0) rotate(0deg);
+  }
+  to {
+    transform: translate3d(var(--ambient-r, 20px), 0, 0) rotate(-360deg);
+  }
+}
+
+.ds-hero-ambient-orbit-arm {
+  animation: ds-hero-ambient-orbit-arm var(--ambient-t, 20s) linear var(--ambient-delay, 0s)
+    infinite;
+  animation-direction: var(--ambient-dir, normal);
+  will-change: transform;
+}
+
+.ds-hero-ambient-orbit-body {
+  animation: ds-hero-ambient-orbit-body var(--ambient-t, 20s) linear var(--ambient-delay, 0s)
+    infinite;
+  animation-direction: var(--ambient-dir, normal);
+  will-change: transform;
+}
+
+/* 贴近直线的浅弧轨迹：沿倾斜轴往复滑移 + 中点轻拱（抵消轴倾角保持零净转角） */
+.ds-hero-ambient-arc-axis {
+  transform: rotate(var(--ambient-arc-angle, 0deg));
+}
+
+@keyframes ds-hero-ambient-arc-u {
+  0% {
+    transform: translate3d(calc(var(--ambient-arc-len, 32px) * -1), 0, 0);
+  }
+  100% {
+    transform: translate3d(var(--ambient-arc-len, 32px), 0, 0);
+  }
+}
+
+@keyframes ds-hero-ambient-arc-v {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
+  }
+  50% {
+    transform: translate3d(0, calc(var(--ambient-arc-bow, 8px) * -1), 0)
+      rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
+  }
+}
+
+.ds-hero-ambient-arc-u {
+  animation: ds-hero-ambient-arc-u var(--ambient-t, 14s) ease-in-out var(--ambient-delay, 0s)
+    infinite alternate;
+  will-change: transform;
+}
+
+.ds-hero-ambient-arc-v {
+  animation: ds-hero-ambient-arc-v var(--ambient-t, 14s) ease-in-out var(--ambient-delay, 0s)
+    infinite alternate;
+  will-change: transform;
+}
+
+/* 独立自转层：轻柔往复微摆（rock）与持续循环 360° 旋转（spin，不回退） */
+@keyframes ds-hero-ambient-rock {
+  0% {
+    transform: rotate(var(--ambient-rot-a, -10deg));
+  }
+  100% {
+    transform: rotate(var(--ambient-rot-b, 10deg));
+  }
+}
+
+@keyframes ds-hero-ambient-spin {
+  from {
+    transform: rotate(var(--ambient-rot-base, 0deg));
+  }
+  to {
+    transform: rotate(calc(var(--ambient-rot-base, 0deg) + 360deg));
+  }
+}
+
+.ds-hero-ambient-rock {
+  animation: ds-hero-ambient-rock var(--ambient-rock-t, 12s) ease-in-out var(--ambient-rot-delay, 0s)
+    infinite alternate;
+  will-change: transform;
+}
+
+.ds-hero-ambient-spin {
+  animation: ds-hero-ambient-spin var(--ambient-spin-t, 28s) linear var(--ambient-rot-delay, 0s)
+    infinite;
+  animation-direction: var(--ambient-spin-dir, normal);
   will-change: transform;
 }
 
@@ -1132,14 +1234,29 @@ html.ds,
   .ds-hero-float--left,
   .ds-hero-float--right,
   .ds-hero-ambient-x,
-  .ds-hero-ambient-y {
+  .ds-hero-ambient-y,
+  .ds-hero-ambient-orbit-arm,
+  .ds-hero-ambient-orbit-body,
+  .ds-hero-ambient-rock,
+  .ds-hero-ambient-spin,
+  .ds-hero-ambient-arc-u,
+  .ds-hero-ambient-arc-v {
     animation: none;
   }
-  .ds-hero-ambient-scroll {
+  .ds-hero-ambient-scroll,
+  .ds-hero-ambient-x,
+  .ds-hero-ambient-y,
+  .ds-hero-ambient-orbit-arm,
+  .ds-hero-ambient-orbit-body,
+  .ds-hero-ambient-arc-u {
     transform: none;
   }
-  .ds-hero-ambient-y {
-    transform: rotate(var(--ambient-rot-a, 0deg));
+  .ds-hero-ambient-arc-v {
+    transform: rotate(calc(var(--ambient-arc-angle, 0deg) * -1));
+  }
+  .ds-hero-ambient-rock,
+  .ds-hero-ambient-spin {
+    transform: rotate(var(--ambient-rot-base, 0deg));
   }
   .ds-public-motif:hover {
     transform: none;

@@ -18,6 +18,54 @@ export type PublicHeroBackdropTone =
 
 export type PublicHeroBackdropVariant = 'profile' | 'leaderboard'
 
+export type PublicHeroBackdropMotion =
+  | {
+      kind: 'orbit'
+      /** Circular ring radius (px) */
+      radius: number
+      /** Full circular revolution period (s) */
+      periodSec: number
+      delaySec: number
+      direction: 'normal' | 'reverse'
+    }
+  | {
+      kind: 'arc'
+      /** Heading angle of the shallow arc axis (deg) */
+      angleDeg: number
+      /** Half-length of chord travel along axis (px) */
+      chordHalf: number
+      /** Shallow bow sagitta perpendicular to chord (px, positive or negative) */
+      bow: number
+      /** One-way glide duration (s) */
+      periodSec: number
+      delaySec: number
+    }
+  | {
+      kind: 'curve'
+      driftX: number
+      driftY: number
+      periodXSec: number
+      periodYSec: number
+      delayXSec: number
+      delayYSec: number
+    }
+
+export type PublicHeroBackdropRotation =
+  | {
+      mode: 'rock'
+      /** Gentle rocking half-amplitude (deg) around baseRotateDeg */
+      rockDeg: number
+      periodSec: number
+      delaySec: number
+    }
+  | {
+      mode: 'spin'
+      /** Continuous 360° full-revolution period (s), never reverses */
+      periodSec: number
+      delaySec: number
+      direction: 'normal' | 'reverse'
+    }
+
 export interface PublicHeroBackdropAccent {
   id: string
   shape: PublicHeroBackdropShapeKind
@@ -30,17 +78,8 @@ export interface PublicHeroBackdropAccent {
   height: number
   baseRotateDeg: number
   opacity: number
-  /** Horizontal half-amplitude (px) for curved Lissajous drift */
-  driftX: number
-  /** Vertical half-amplitude (px) for curved Lissajous drift */
-  driftY: number
-  /** Gentle rocking rotation half-amplitude (deg) */
-  rockDeg: number
-  /** Independent X / Y oscillation periods (s) to trace smooth organic curves */
-  periodXSec: number
-  periodYSec: number
-  delayXSec: number
-  delayYSec: number
+  motion: PublicHeroBackdropMotion
+  rotation: PublicHeroBackdropRotation
   /** Extra horizontal displacement (px) per 1px of window scrollY */
   scrollFactorX: number
   /** Extra vertical displacement (px) per 1px of window scrollY (negative = moves up faster) */
@@ -50,490 +89,358 @@ export interface PublicHeroBackdropAccent {
 }
 
 const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
-  /* ── Left Outer & Mid Hero + Centered Side Gutter ── */
+  /* ── Left 6 Shapes (Hero outer + inner red-box + 100svh side gutter) ── */
   {
     id: 'p-yellow-double',
     shape: 'double-pill',
     tone: 'yellow',
     positionClass:
-      'left-[4%] top-[86px] sm:left-[4.5%] sm:top-[96px] min-[1400px]:left-[5%] 2xl:left-[6%]',
+      'left-[3.5%] top-[86px] sm:left-[4%] sm:top-[92px] min-[1400px]:left-[4.5%] 2xl:left-[5.5%]',
     visibilityClass: 'block',
-    width: 46,
-    height: 22,
-    baseRotateDeg: -32,
+    width: 88,
+    height: 42,
+    baseRotateDeg: -30,
     opacity: 0.9,
-    driftX: 20,
-    driftY: 18,
-    rockDeg: 18,
-    periodXSec: 7.4,
-    periodYSec: 9.2,
-    delayXSec: -1.4,
-    delayYSec: -3.2,
+    motion: {
+      kind: 'arc',
+      angleDeg: -22,
+      chordHalf: 36,
+      bow: 8,
+      periodSec: 14.5,
+      delaySec: -3.2,
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 14,
+      periodSec: 11.8,
+      delaySec: -2.4,
+    },
     scrollFactorX: -0.11,
-    scrollFactorY: -0.78,
+    scrollFactorY: -0.82,
     scrollRotateDeg: -0.14,
   },
   {
-    id: 'p-dot-grid-top',
-    shape: 'dot-grid',
-    tone: 'neutral',
-    positionClass: 'left-[18%] top-[126px] min-[1400px]:left-[20.5%] 2xl:left-[22.5%]',
-    visibilityClass: 'hidden md:block',
-    width: 38,
-    height: 38,
-    baseRotateDeg: 0,
-    opacity: 0.52,
-    driftX: 14,
-    driftY: 13,
-    rockDeg: 8,
-    periodXSec: 9.6,
-    periodYSec: 7.8,
-    delayXSec: -4.1,
-    delayYSec: -1.6,
-    scrollFactorX: 0.06,
-    scrollFactorY: -0.36,
-    scrollRotateDeg: 0.06,
+    id: 'p-blue-faceted-inner-l',
+    shape: 'faceted-pill',
+    tone: 'blue',
+    positionClass: 'left-[25%] top-[102px] xl:left-[28%] min-[1400px]:left-[30%] 2xl:left-[32.5%]',
+    visibilityClass: 'hidden lg:block',
+    width: 78,
+    height: 37,
+    baseRotateDeg: -18,
+    opacity: 0.86,
+    motion: {
+      kind: 'orbit',
+      radius: 22,
+      periodSec: 21,
+      delaySec: -5.4,
+      direction: 'normal',
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 12,
+      periodSec: 12.6,
+      delaySec: -4.1,
+    },
+    scrollFactorX: -0.08,
+    scrollFactorY: -0.68,
+    scrollRotateDeg: -0.12,
   },
   {
     id: 'p-green-double',
     shape: 'double-pill',
     tone: 'green',
     positionClass:
-      'left-[8%] top-[226px] xl:left-[10.5%] min-[1400px]:left-[12%] 2xl:left-[14%]',
+      'left-[8.5%] top-[238px] xl:left-[11%] min-[1400px]:left-[12.5%] 2xl:left-[14.5%]',
     visibilityClass: 'hidden sm:block',
-    width: 42,
-    height: 20,
-    baseRotateDeg: 36,
+    width: 80,
+    height: 38,
+    baseRotateDeg: 34,
     opacity: 0.86,
-    driftX: 22,
-    driftY: 17,
-    rockDeg: 19,
-    periodXSec: 8.1,
-    periodYSec: 6.4,
-    delayXSec: -4.8,
-    delayYSec: -1.1,
+    motion: {
+      kind: 'arc',
+      angleDeg: 28,
+      chordHalf: 34,
+      bow: -7,
+      periodSec: 16.2,
+      delaySec: -7.8,
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 15,
+      periodSec: 13.4,
+      delaySec: -5.2,
+    },
     scrollFactorX: -0.09,
-    scrollFactorY: -0.62,
+    scrollFactorY: -0.6,
     scrollRotateDeg: 0.13,
   },
   {
-    id: 'p-coral-tri-top',
+    id: 'p-coral-tri-inner-l',
     shape: 'triangle',
     tone: 'coral',
     positionClass:
-      'left-[4.5%] top-[292px] sm:left-[16%] sm:top-[298px] xl:left-[18.5%] min-[1400px]:left-[20.5%] 2xl:left-[22.5%]',
+      'left-[4%] top-[292px] sm:left-[22.5%] sm:top-[286px] xl:left-[26%] min-[1400px]:left-[28.5%] 2xl:left-[31%]',
     visibilityClass: 'block',
-    width: 24,
-    height: 24,
-    baseRotateDeg: -18,
-    opacity: 0.84,
-    driftX: 17,
-    driftY: 19,
-    rockDeg: 22,
-    periodXSec: 6.8,
-    periodYSec: 8.7,
-    delayXSec: -2.0,
-    delayYSec: -4.9,
+    width: 46,
+    height: 46,
+    baseRotateDeg: -16,
+    opacity: 0.85,
+    motion: {
+      kind: 'curve',
+      driftX: 22,
+      driftY: 20,
+      periodXSec: 13.4,
+      periodYSec: 16.8,
+      delayXSec: -4.1,
+      delayYSec: -8.9,
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 28,
+      delaySec: -7.5,
+      direction: 'reverse',
+    },
     scrollFactorX: 0.08,
-    scrollFactorY: -0.52,
+    scrollFactorY: -0.54,
     scrollRotateDeg: -0.17,
   },
-
-  /* ── Left Inner Hero Cluster (framing avatar, title & buttons) ── */
   {
-    id: 'p-blue-faceted-inner-l',
-    shape: 'faceted-pill',
-    tone: 'blue',
-    positionClass: 'left-[29%] top-[86px] xl:left-[32%] min-[1400px]:left-[34%] 2xl:left-[36%]',
-    visibilityClass: 'hidden lg:block',
-    width: 38,
-    height: 18,
-    baseRotateDeg: -22,
-    opacity: 0.86,
-    driftX: 19,
-    driftY: 16,
-    rockDeg: 17,
-    periodXSec: 7.3,
-    periodYSec: 8.9,
-    delayXSec: -2.9,
-    delayYSec: -5.4,
-    scrollFactorX: -0.09,
-    scrollFactorY: -0.72,
-    scrollRotateDeg: -0.13,
-  },
-  {
-    id: 'p-yellow-squircle-inner-l',
-    shape: 'squircle',
-    tone: 'yellow',
-    positionClass: 'left-[26%] top-[196px] xl:left-[28%] min-[1400px]:left-[29.5%] 2xl:left-[31.5%]',
-    visibilityClass: 'hidden lg:block',
-    width: 22,
-    height: 22,
-    baseRotateDeg: 24,
-    opacity: 0.86,
-    driftX: 16,
-    driftY: 18,
-    rockDeg: 21,
-    periodXSec: 8.4,
-    periodYSec: 6.7,
-    delayXSec: -5.2,
-    delayYSec: -1.7,
-    scrollFactorX: 0.07,
-    scrollFactorY: -0.56,
-    scrollRotateDeg: 0.16,
-  },
-  {
-    id: 'p-neutral-pill-inner-l',
-    shape: 'mini-pill',
+    id: 'p-dot-grid-mid-l',
+    shape: 'dot-grid',
     tone: 'neutral',
-    positionClass: 'left-[33%] top-[266px] min-[1400px]:left-[36%] 2xl:left-[37.5%]',
+    positionClass: 'left-[3%] top-[53%] min-[1400px]:left-[5.2%] 2xl:left-[7.8%]',
     visibilityClass: 'hidden xl:block',
-    width: 26,
-    height: 12,
-    baseRotateDeg: 28,
-    opacity: 0.52,
-    driftX: 15,
-    driftY: 14,
-    rockDeg: 13,
-    periodXSec: 9.1,
-    periodYSec: 7.4,
-    delayXSec: -1.8,
-    delayYSec: -4.6,
-    scrollFactorX: -0.06,
-    scrollFactorY: -0.4,
-    scrollRotateDeg: -0.09,
-  },
-  {
-    id: 'p-purple-sparkle-inner-l',
-    shape: 'sparkle',
-    tone: 'purple',
-    positionClass: 'left-[29%] top-[334px] min-[1400px]:left-[31.5%] 2xl:left-[33.5%]',
-    visibilityClass: 'hidden xl:block',
-    width: 24,
-    height: 24,
-    baseRotateDeg: 12,
-    opacity: 0.84,
-    driftX: 18,
-    driftY: 17,
-    rockDeg: 23,
-    periodXSec: 6.9,
-    periodYSec: 8.6,
-    delayXSec: -3.7,
-    delayYSec: -2.2,
-    scrollFactorX: -0.1,
-    scrollFactorY: -0.68,
-    scrollRotateDeg: 0.16,
-  },
-
-  /* ── Left Side Gutter (mid & lower 100svh) ── */
-  {
-    id: 'p-neutral-circle-mid',
-    shape: 'circle',
-    tone: 'neutral',
-    positionClass: 'left-[3.8%] top-[47%] min-[1400px]:left-[6.2%] 2xl:left-[8.5%]',
-    visibilityClass: 'hidden xl:block',
-    width: 19,
-    height: 19,
+    width: 70,
+    height: 70,
     baseRotateDeg: 0,
-    opacity: 0.5,
-    driftX: 15,
-    driftY: 17,
-    rockDeg: 0,
-    periodXSec: 8.8,
-    periodYSec: 6.9,
-    delayXSec: -2.4,
-    delayYSec: -5.3,
-    scrollFactorX: -0.07,
-    scrollFactorY: -0.38,
-    scrollRotateDeg: 0,
+    opacity: 0.48,
+    motion: {
+      kind: 'orbit',
+      radius: 18,
+      periodSec: 25.5,
+      delaySec: -10.2,
+      direction: 'reverse',
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 38,
+      delaySec: -12,
+      direction: 'normal',
+    },
+    scrollFactorX: -0.06,
+    scrollFactorY: -0.36,
+    scrollRotateDeg: 0.05,
   },
   {
-    id: 'p-yellow-squircle-mid',
-    shape: 'squircle',
-    tone: 'yellow',
-    positionClass: 'left-[5.5%] top-[63%] min-[1400px]:left-[8.5%] 2xl:left-[11.5%]',
-    visibilityClass: 'hidden xl:block',
-    width: 24,
-    height: 24,
-    baseRotateDeg: 16,
-    opacity: 0.84,
-    driftX: 18,
-    driftY: 16,
-    rockDeg: 21,
-    periodXSec: 7.1,
-    periodYSec: 8.9,
-    delayXSec: -1.3,
-    delayYSec: -4.4,
-    scrollFactorX: -0.1,
-    scrollFactorY: -0.64,
-    scrollRotateDeg: 0.15,
-  },
-  {
-    id: 'p-purple-sparkle-low',
+    id: 'p-purple-sparkle-low-l',
     shape: 'sparkle',
     tone: 'purple',
-    positionClass: 'left-[3.8%] top-[81%] min-[1400px]:left-[6%] 2xl:left-[8.5%]',
+    positionClass: 'left-[3.5%] top-[78%] min-[1400px]:left-[6.2%] 2xl:left-[8.8%]',
     visibilityClass: 'hidden xl:block',
-    width: 28,
-    height: 28,
+    width: 54,
+    height: 54,
     baseRotateDeg: -8,
     opacity: 0.82,
-    driftX: 19,
-    driftY: 19,
-    rockDeg: 24,
-    periodXSec: 7.5,
-    periodYSec: 9.1,
-    delayXSec: -4.6,
-    delayYSec: -1.9,
+    motion: {
+      kind: 'arc',
+      angleDeg: -36,
+      chordHalf: 32,
+      bow: 7,
+      periodSec: 13.8,
+      delaySec: -6.4,
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 24,
+      delaySec: -5.5,
+      direction: 'normal',
+    },
     scrollFactorX: -0.12,
-    scrollFactorY: -0.82,
+    scrollFactorY: -0.84,
     scrollRotateDeg: -0.18,
   },
 
-  /* ── Right Inner Hero Cluster (framing avatar, title & buttons) ── */
+  /* ── Right 6 Shapes (Asymmetric staggered rhythm across Hero + 100svh gutter) ── */
   {
-    id: 'p-neutral-circle-inner-r',
-    shape: 'circle',
-    tone: 'neutral',
-    positionClass: 'right-[34%] top-[88px] min-[1400px]:right-[36.5%] 2xl:right-[38.5%]',
-    visibilityClass: 'hidden xl:block',
-    width: 17,
-    height: 17,
-    baseRotateDeg: 0,
-    opacity: 0.54,
-    driftX: 15,
-    driftY: 15,
-    rockDeg: 0,
-    periodXSec: 8.9,
-    periodYSec: 7.1,
-    delayXSec: -4.3,
-    delayYSec: -2.0,
-    scrollFactorX: 0.06,
-    scrollFactorY: -0.38,
-    scrollRotateDeg: 0,
-  },
-  {
-    id: 'p-yellow-double-inner-r',
-    shape: 'double-pill',
-    tone: 'yellow',
-    positionClass: 'right-[28%] top-[162px] xl:right-[30%] min-[1400px]:right-[32%] 2xl:right-[34%]',
-    visibilityClass: 'hidden lg:block',
-    width: 40,
-    height: 19,
-    baseRotateDeg: 28,
-    opacity: 0.88,
-    driftX: 20,
-    driftY: 17,
-    rockDeg: 18,
-    periodXSec: 7.7,
-    periodYSec: 9.3,
-    delayXSec: -2.1,
-    delayYSec: -5.8,
-    scrollFactorX: 0.1,
-    scrollFactorY: -0.76,
-    scrollRotateDeg: 0.14,
-  },
-  {
-    id: 'p-blue-squircle-inner-r',
-    shape: 'squircle',
-    tone: 'blue',
-    positionClass: 'right-[33%] top-[248px] min-[1400px]:right-[35.5%] 2xl:right-[37%]',
-    visibilityClass: 'hidden xl:block',
-    width: 20,
-    height: 20,
-    baseRotateDeg: -18,
-    opacity: 0.84,
-    driftX: 17,
-    driftY: 16,
-    rockDeg: 20,
-    periodXSec: 8.2,
-    periodYSec: 6.5,
-    delayXSec: -5.6,
-    delayYSec: -1.5,
-    scrollFactorX: -0.07,
-    scrollFactorY: -0.54,
-    scrollRotateDeg: -0.15,
-  },
-  {
-    id: 'p-coral-tri-inner-r',
-    shape: 'triangle',
-    tone: 'coral',
-    positionClass: 'right-[26.5%] top-[326px] xl:right-[28%] min-[1400px]:right-[29.5%] 2xl:right-[31.5%]',
-    visibilityClass: 'hidden lg:block',
-    width: 22,
-    height: 22,
-    baseRotateDeg: -24,
-    opacity: 0.84,
-    driftX: 17,
-    driftY: 18,
-    rockDeg: 22,
-    periodXSec: 7.0,
-    periodYSec: 8.8,
-    delayXSec: -3.2,
-    delayYSec: -6.0,
-    scrollFactorX: 0.09,
-    scrollFactorY: -0.64,
-    scrollRotateDeg: -0.16,
-  },
-
-  /* ── Right Outer & Mid Hero + Centered Side Gutter ── */
-  {
-    id: 'p-green-tri-top',
+    id: 'p-green-tri-inner-r',
     shape: 'triangle',
     tone: 'green',
-    positionClass: 'right-[18.5%] top-[98px] min-[1400px]:right-[21.5%] 2xl:right-[23.5%]',
-    visibilityClass: 'hidden md:block',
-    width: 22,
-    height: 22,
+    positionClass:
+      'right-[27.5%] top-[86px] xl:right-[30.5%] min-[1400px]:right-[32.5%] 2xl:right-[34.5%]',
+    visibilityClass: 'hidden lg:block',
+    width: 44,
+    height: 44,
     baseRotateDeg: 20,
-    opacity: 0.84,
-    driftX: 17,
-    driftY: 15,
-    rockDeg: 20,
-    periodXSec: 7.6,
-    periodYSec: 9.5,
-    delayXSec: -3.5,
-    delayYSec: -1.4,
+    opacity: 0.85,
+    motion: {
+      kind: 'arc',
+      angleDeg: 16,
+      chordHalf: 30,
+      bow: -6,
+      periodSec: 15.4,
+      delaySec: -4.8,
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 34,
+      delaySec: -11,
+      direction: 'normal',
+    },
     scrollFactorX: -0.07,
-    scrollFactorY: -0.48,
-    scrollRotateDeg: 0.14,
+    scrollFactorY: -0.5,
+    scrollRotateDeg: 0.15,
   },
   {
-    id: 'p-blue-faceted-top',
+    id: 'p-blue-faceted-top-r',
     shape: 'faceted-pill',
     tone: 'blue',
     positionClass:
-      'right-[4%] top-[104px] sm:right-[4.5%] sm:top-[132px] min-[1400px]:right-[5%] 2xl:right-[6%]',
+      'right-[3.5%] top-[102px] sm:right-[4%] sm:top-[128px] min-[1400px]:right-[4.5%] 2xl:right-[5.5%]',
     visibilityClass: 'block',
-    width: 48,
-    height: 23,
-    baseRotateDeg: -14,
+    width: 92,
+    height: 44,
+    baseRotateDeg: -12,
     opacity: 0.88,
-    driftX: 22,
-    driftY: 18,
-    rockDeg: 16,
-    periodXSec: 8.5,
-    periodYSec: 6.7,
-    delayXSec: -2.8,
-    delayYSec: -6.1,
+    motion: {
+      kind: 'orbit',
+      radius: 24,
+      periodSec: 22.5,
+      delaySec: -11.4,
+      direction: 'reverse',
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 11,
+      periodSec: 13.2,
+      delaySec: -3.6,
+    },
     scrollFactorX: 0.12,
-    scrollFactorY: -0.84,
-    scrollRotateDeg: 0.12,
+    scrollFactorY: -0.86,
+    scrollRotateDeg: 0.13,
   },
   {
-    id: 'p-neutral-pill-top',
-    shape: 'mini-pill',
-    tone: 'neutral',
+    id: 'p-yellow-squircle-inner-r',
+    shape: 'squircle',
+    tone: 'yellow',
     positionClass:
-      'right-[13.5%] top-[212px] xl:right-[16%] min-[1400px]:right-[18%] 2xl:right-[20%]',
-    visibilityClass: 'hidden sm:block',
-    width: 32,
-    height: 14,
-    baseRotateDeg: -32,
-    opacity: 0.52,
-    driftX: 16,
-    driftY: 15,
-    rockDeg: 14,
-    periodXSec: 9.2,
-    periodYSec: 7.2,
-    delayXSec: -5.4,
-    delayYSec: -2.6,
-    scrollFactorX: 0.07,
-    scrollFactorY: -0.42,
-    scrollRotateDeg: -0.1,
+      'right-[25%] top-[236px] xl:right-[28%] min-[1400px]:right-[30%] 2xl:right-[32%]',
+    visibilityClass: 'hidden lg:block',
+    width: 46,
+    height: 46,
+    baseRotateDeg: 22,
+    opacity: 0.86,
+    motion: {
+      kind: 'orbit',
+      radius: 20,
+      periodSec: 19.2,
+      delaySec: -7.1,
+      direction: 'normal',
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 32,
+      delaySec: -9.2,
+      direction: 'normal',
+    },
+    scrollFactorX: 0.09,
+    scrollFactorY: -0.66,
+    scrollRotateDeg: 0.16,
   },
   {
-    id: 'p-purple-sparkle-top',
+    id: 'p-purple-sparkle-top-r',
     shape: 'sparkle',
     tone: 'purple',
     positionClass:
-      'right-[4.5%] top-[288px] sm:right-[6%] sm:top-[284px] min-[1400px]:right-[8%] 2xl:right-[10.5%]',
+      'right-[4%] top-[288px] sm:right-[8%] sm:top-[282px] xl:right-[10.5%] min-[1400px]:right-[12%] 2xl:right-[14%]',
     visibilityClass: 'block',
-    width: 26,
-    height: 26,
+    width: 52,
+    height: 52,
     baseRotateDeg: 10,
     opacity: 0.84,
-    driftX: 18,
-    driftY: 20,
-    rockDeg: 23,
-    periodXSec: 7.9,
-    periodYSec: 6.3,
-    delayXSec: -3.8,
-    delayYSec: -2.1,
+    motion: {
+      kind: 'curve',
+      driftX: 21,
+      driftY: 22,
+      periodXSec: 14.8,
+      periodYSec: 12.2,
+      delayXSec: -6.8,
+      delayYSec: -3.9,
+    },
+    rotation: {
+      mode: 'spin',
+      periodSec: 30,
+      delaySec: -14,
+      direction: 'reverse',
+    },
     scrollFactorX: 0.1,
-    scrollFactorY: -0.7,
+    scrollFactorY: -0.72,
     scrollRotateDeg: 0.17,
   },
   {
-    id: 'p-dot-grid-mid',
-    shape: 'dot-grid',
+    id: 'p-neutral-pill-mid-r',
+    shape: 'mini-pill',
     tone: 'neutral',
-    positionClass: 'right-[3.8%] top-[52%] min-[1400px]:right-[6.5%] 2xl:right-[9%]',
+    positionClass: 'right-[3.2%] top-[56%] min-[1400px]:right-[5.8%] 2xl:right-[8.5%]',
     visibilityClass: 'hidden xl:block',
-    width: 34,
-    height: 34,
-    baseRotateDeg: 0,
-    opacity: 0.48,
-    driftX: 14,
-    driftY: 13,
-    rockDeg: 7,
-    periodXSec: 9.4,
-    periodYSec: 7.7,
-    delayXSec: -3.1,
-    delayYSec: -5.2,
-    scrollFactorX: 0.06,
-    scrollFactorY: -0.34,
-    scrollRotateDeg: -0.06,
+    width: 62,
+    height: 27,
+    baseRotateDeg: -32,
+    opacity: 0.5,
+    motion: {
+      kind: 'arc',
+      angleDeg: -32,
+      chordHalf: 36,
+      bow: 8,
+      periodSec: 16.6,
+      delaySec: -9.4,
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 10,
+      periodSec: 14.5,
+      delaySec: -6.1,
+    },
+    scrollFactorX: 0.08,
+    scrollFactorY: -0.44,
+    scrollRotateDeg: -0.1,
   },
   {
-    id: 'p-green-double-mid',
+    id: 'p-green-double-low-r',
     shape: 'double-pill',
     tone: 'green',
-    positionClass: 'right-[4.5%] top-[69%] min-[1400px]:right-[7.5%] 2xl:right-[10.5%]',
+    positionClass: 'right-[2.6%] top-[80%] min-[1400px]:right-[5%] 2xl:right-[7.6%]',
     visibilityClass: 'hidden xl:block',
-    width: 40,
-    height: 19,
-    baseRotateDeg: -26,
-    opacity: 0.82,
-    driftX: 20,
-    driftY: 17,
-    rockDeg: 18,
-    periodXSec: 8.0,
-    periodYSec: 6.6,
-    delayXSec: -2.2,
-    delayYSec: -5.9,
+    width: 82,
+    height: 39,
+    baseRotateDeg: -24,
+    opacity: 0.84,
+    motion: {
+      kind: 'curve',
+      driftX: 20,
+      driftY: 18,
+      periodXSec: 15.6,
+      periodYSec: 12.8,
+      delayXSec: -4.4,
+      delayYSec: -10.8,
+    },
+    rotation: {
+      mode: 'rock',
+      rockDeg: 16,
+      periodSec: 12.4,
+      delaySec: -7.2,
+    },
     scrollFactorX: 0.11,
-    scrollFactorY: -0.74,
-    scrollRotateDeg: -0.14,
-  },
-  {
-    id: 'p-coral-tri-low',
-    shape: 'triangle',
-    tone: 'coral',
-    positionClass: 'right-[4%] top-[85%] min-[1400px]:right-[6%] 2xl:right-[8.5%]',
-    visibilityClass: 'hidden xl:block',
-    width: 24,
-    height: 24,
-    baseRotateDeg: 22,
-    opacity: 0.82,
-    driftX: 17,
-    driftY: 17,
-    rockDeg: 22,
-    periodXSec: 6.7,
-    periodYSec: 8.5,
-    delayXSec: -3.6,
-    delayYSec: -1.3,
-    scrollFactorX: 0.1,
-    scrollFactorY: -0.68,
-    scrollRotateDeg: 0.16,
+    scrollFactorY: -0.78,
+    scrollRotateDeg: -0.15,
   },
 ]
 
 const LEADERBOARD_POSITION_OVERRIDES: Partial<Record<string, string>> = {
-  'p-neutral-pill-inner-l': 'left-[26%] top-[256px] min-[1400px]:left-[28%] 2xl:left-[30%]',
-  'p-purple-sparkle-inner-l': 'left-[24%] top-[336px] min-[1400px]:left-[26.5%] 2xl:left-[29%]',
-  'p-blue-squircle-inner-r': 'right-[25.5%] top-[248px] min-[1400px]:right-[27.5%] 2xl:right-[29.5%]',
-  'p-coral-tri-inner-r': 'right-[23.5%] top-[330px] min-[1400px]:right-[26%] 2xl:right-[28.5%]',
+  'p-coral-tri-inner-l':
+    'left-[4%] top-[292px] sm:left-[18%] sm:top-[306px] xl:left-[22%] min-[1400px]:left-[25%] 2xl:left-[28%]',
+  'p-yellow-squircle-inner-r':
+    'right-[21%] top-[244px] xl:right-[24%] min-[1400px]:right-[26.5%] 2xl:right-[29%]',
 }
 
 const LEADERBOARD_ACCENTS: readonly PublicHeroBackdropAccent[] = PROFILE_ACCENTS.map((item) => ({
@@ -546,4 +453,75 @@ export function getPublicHeroBackdropAccents(
   variant: PublicHeroBackdropVariant
 ): readonly PublicHeroBackdropAccent[] {
   return variant === 'leaderboard' ? LEADERBOARD_ACCENTS : PROFILE_ACCENTS
+}
+
+export function buildBackdropScrollStyle(item: PublicHeroBackdropAccent): Record<string, string | number> {
+  return {
+    opacity: item.opacity,
+    '--ambient-scroll-x': `${item.scrollFactorX}px`,
+    '--ambient-scroll-y': `${item.scrollFactorY}px`,
+    '--ambient-scroll-rot': `${item.scrollRotateDeg}deg`,
+  }
+}
+
+export function buildBackdropMotionStyles(item: PublicHeroBackdropAccent) {
+  if (item.motion.kind === 'orbit') {
+    const shared = {
+      '--ambient-t': `${item.motion.periodSec}s`,
+      '--ambient-delay': `${item.motion.delaySec}s`,
+      '--ambient-dir': item.motion.direction,
+    }
+    return {
+      outer: shared,
+      inner: { ...shared, '--ambient-r': `${item.motion.radius}px` },
+      axis: undefined,
+    }
+  }
+  if (item.motion.kind === 'arc') {
+    return {
+      axis: { '--ambient-arc-angle': `${item.motion.angleDeg}deg` },
+      outer: {
+        '--ambient-arc-len': `${item.motion.chordHalf}px`,
+        '--ambient-t': `${item.motion.periodSec}s`,
+        '--ambient-delay': `${item.motion.delaySec}s`,
+      },
+      inner: {
+        '--ambient-arc-angle': `${item.motion.angleDeg}deg`,
+        '--ambient-arc-bow': `${item.motion.bow}px`,
+        '--ambient-t': `${item.motion.periodSec}s`,
+        '--ambient-delay': `${item.motion.delaySec}s`,
+      },
+    }
+  }
+  return {
+    axis: undefined,
+    outer: {
+      '--ambient-dx': `${item.motion.driftX}px`,
+      '--ambient-tx': `${item.motion.periodXSec}s`,
+      '--ambient-delay-x': `${item.motion.delayXSec}s`,
+    },
+    inner: {
+      '--ambient-dy': `${item.motion.driftY}px`,
+      '--ambient-ty': `${item.motion.periodYSec}s`,
+      '--ambient-delay-y': `${item.motion.delayYSec}s`,
+    },
+  }
+}
+
+export function buildBackdropRotationStyle(item: PublicHeroBackdropAccent): Record<string, string> {
+  if (item.rotation.mode === 'spin') {
+    return {
+      '--ambient-rot-base': `${item.baseRotateDeg}deg`,
+      '--ambient-spin-t': `${item.rotation.periodSec}s`,
+      '--ambient-rot-delay': `${item.rotation.delaySec}s`,
+      '--ambient-spin-dir': item.rotation.direction,
+    }
+  }
+  return {
+    '--ambient-rot-base': `${item.baseRotateDeg}deg`,
+    '--ambient-rot-a': `${item.baseRotateDeg - item.rotation.rockDeg}deg`,
+    '--ambient-rot-b': `${item.baseRotateDeg + item.rotation.rockDeg}deg`,
+    '--ambient-rock-t': `${item.rotation.periodSec}s`,
+    '--ambient-rot-delay': `${item.rotation.delaySec}s`,
+  }
 }
