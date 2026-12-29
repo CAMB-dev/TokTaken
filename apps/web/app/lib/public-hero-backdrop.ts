@@ -133,7 +133,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 54,
     height: 26,
     baseRotateDeg: -18,
-    opacity: 0.86,
+    opacity: 0.36,
     motion: {
       kind: 'orbit',
       radiusX: 11,
@@ -162,7 +162,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 56,
     height: 27,
     baseRotateDeg: 34,
-    opacity: 0.86,
+    opacity: 0.38,
     motion: {
       kind: 'arc',
       angleDeg: 28,
@@ -220,7 +220,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 48,
     height: 48,
     baseRotateDeg: 0,
-    opacity: 0.48,
+    opacity: 0.42,
     motion: {
       kind: 'orbit',
       radiusX: 8,
@@ -279,7 +279,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 30,
     height: 30,
     baseRotateDeg: 20,
-    opacity: 0.85,
+    opacity: 0.38,
     motion: {
       kind: 'arc',
       angleDeg: 18,
@@ -366,7 +366,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 36,
     height: 36,
     baseRotateDeg: 10,
-    opacity: 0.84,
+    opacity: 0.36,
     motion: {
       kind: 'curve',
       driftX: 11,
@@ -395,7 +395,7 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
     width: 44,
     height: 19,
     baseRotateDeg: -32,
-    opacity: 0.5,
+    opacity: 0.44,
     motion: {
       kind: 'arc',
       angleDeg: -32,
