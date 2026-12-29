@@ -14,7 +14,7 @@ interface PodiumSlot {
   entry: PublicLeaderboardEntry
   position: 1 | 2 | 3
   badgeClass: string
-  orderClass: string
+  slotClass: string
 }
 
 const podiumSlots = computed<PodiumSlot[]>(() => {
@@ -26,19 +26,19 @@ const podiumSlots = computed<PodiumSlot[]>(() => {
       entry: second,
       position: 2,
       badgeClass: 'bg-(--md-sys-color-surface-container-high) text-foreground',
-      orderClass: 'sm:order-1 sm:mt-4',
+      slotClass: 'order-2 sm:order-1 sm:min-h-[330px] sm:py-6',
     },
     {
       entry: first,
       position: 1,
       badgeClass: 'bg-(--ds-tone-yellow) text-(--ds-on-tone-yellow)',
-      orderClass: 'sm:order-2',
+      slotClass: 'order-1 sm:order-2 sm:min-h-[358px] sm:py-7',
     },
     {
       entry: third,
       position: 3,
       badgeClass: 'bg-(--ds-tone-orange) text-(--ds-on-tone-orange)',
-      orderClass: 'sm:order-3 sm:mt-6',
+      slotClass: 'order-3 sm:order-3 sm:min-h-[304px] sm:py-5',
     },
   ]
 })
@@ -51,7 +51,7 @@ function isViewer(slug: string): boolean {
 <template>
   <section
     v-if="podiumSlots.length === 3"
-    class="grid items-start gap-4 sm:grid-cols-3"
+    class="grid items-end gap-4 sm:grid-cols-3"
     aria-label="前三名开发者"
   >
     <NuxtLink
@@ -59,8 +59,8 @@ function isViewer(slug: string): boolean {
       :key="slot.entry.personalSlug"
       :to="`/u/${slot.entry.personalSlug}`"
       :class="[
-        'group flex flex-col items-center rounded-[22px] bg-card p-5 text-center transition-shadow duration-200 hover:shadow-(--ds-elevation-popover)',
-        slot.orderClass,
+        'group flex flex-col items-center justify-center rounded-[22px] bg-card p-5 text-center transition-shadow duration-200 hover:shadow-(--ds-elevation-popover)',
+        slot.slotClass,
       ]"
     >
       <span
