@@ -50,10 +50,10 @@ export function useBackdropScrollParallax(targetRef: Ref<HTMLElement | null>) {
     const dt = lastTimestamp > 0 ? Math.min(0.05, Math.max(0, (now - lastTimestamp) / 1000)) : 0.016
     lastTimestamp = now
 
-    const alpha = 1 - Math.exp(-14 * dt)
+    const alpha = 1 - Math.exp(-8.5 * dt)
     currentScroll += (targetScroll - currentScroll) * alpha
 
-    if (Math.abs(targetScroll - currentScroll) < 0.15) {
+    if (Math.abs(targetScroll - currentScroll) < 0.12) {
       currentScroll = targetScroll
       writeCssVar(currentScroll)
       stopLoop()
