@@ -47,6 +47,13 @@ interface Route {
   model?: string
   provider?: string
 }
+type Usage = TelemetryRequestInput['usage'] & { totalTokens?: number }
+interface StreamEntry {
+  time?: number
+  time0?: number
+  dt?: number[]
+  chunk?: { type: string; usage?: Usage }
+}
 interface Event {
   type: string
   seq: number
@@ -54,8 +61,8 @@ interface Event {
   data: Route & {
     inherited?: boolean
     reason?: { kind?: string }
-    usage?: TelemetryRequestInput['usage'] & { totalTokens?: number }
-    stream?: { time: number }[]
+    usage?: Usage
+    stream?: StreamEntry[]
     message?: { source?: Route }
   }
 }
@@ -79,18 +86,22 @@ function request(
   compactStart?: number
 ): Item | undefined {
   const x = e.data
-  if (!x.usage) return
+  const sample = x.usage ?? x.stream?.findLast((s) => s.chunk?.type === 'usage')?.chunk?.usage
+  if (!sample) return
   const {
     inputTokens,
     outputTokens,
     cacheReadTokens = 0,
     cacheWriteTokens = 0,
     totalTokens,
-  } = x.usage
+    reasoningTokens,
+  } = sample
   const usage = { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
   const total = Object.values(usage).reduce((a, b) => a + b, 0)
   if (
     !Object.values(usage).every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    (reasoningTokens !== undefined &&
+      (!Number.isSafeInteger(reasoningTokens) || reasoningTokens < 0 || reasoningTokens > outputTokens)) ||
     (totalTokens != null && total !== totalTokens)
   )
     throw Error('Invalid token usage')
@@ -100,8 +111,13 @@ function request(
   const model = identifier(source?.model ?? route.model, 128)
   const provider = identifier(source?.provider ?? route.provider, 64)
   if (!model) throw Error('Missing model')
-  const end = x.stream?.at(-1)?.time ?? e.time
-  const start = compact ? (compactStart ?? end) : (x.stream?.[0]?.time ?? end)
+  const first = x.stream?.[0]
+  const last = x.stream?.at(-1)
+  const streamEnd = last?.time ??
+    (last?.time0 != null && last.dt ? last.dt.reduce((t, delta) => t + delta, last.time0) : undefined)
+  const end = streamEnd ?? e.time
+  const start = compact ? (compactStart ?? end)
+    : streamEnd == null ? end : (first?.time ?? first?.time0 ?? end)
   return {
     seq: e.seq,
     end,
@@ -111,7 +127,7 @@ function request(
       type: compact ? 'compact' : subagent ? 'subagent' : 'main',
       startedAt: iso(start),
       durationMs: Math.max(0, end - start),
-      usage,
+      usage: reasoningTokens === undefined ? usage : { ...usage, reasoningTokens },
       ...(e.type === 'assistant/attempt' ? { status: 'error' } : {}),
     },
   }

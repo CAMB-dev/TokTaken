@@ -113,6 +113,62 @@ test('bound request count and preserve compaction usage and stable IDs', { skip 
   assert.deepEqual((await f.scan()).turns, turns)
 })
 
+test('count failed attempts and retries once across cursor commits', { skip }, async (t) => {
+  const sample = (outputTokens: number) => ({
+    time: 1700000000000,
+    chunk: { type: 'usage', usage: { inputTokens: 2, outputTokens } },
+  })
+  const f = await fixture(t, [
+    ['request/context', message.message.source],
+    ['turn/start'],
+    ['assistant/attempt', { stream: [sample(1), sample(6)] }],
+    ['assistant/message', {
+      ...message,
+      usage: { inputTokens: 2, outputTokens: 8 },
+      stream: [sample(7)],
+    }],
+    ['turn/end'],
+  ])
+  const result = await f.scan()
+  const requests = result.turns[0]!.requests
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0]!.status, 'error')
+  assert.deepEqual(requests.map(({ usage }) => usage.inputTokens + usage.outputTokens), [8, 10])
+  assert.notEqual(requests[0]!.requestId, requests[1]!.requestId)
+  await f.store.setSessions('deepseek-harness', result.cursorUpdates)
+  assert.deepEqual((await f.scan()).turns, [])
+})
+
+test('measure both edges of compressed streams and retain reasoning as output', { skip }, async (t) => {
+  const time = 1700000000000
+  const start = { type: 'text-chunks', time0: time, dt: [3, 7] }
+  const end = { type: 'tool-call-chunks', time0: time + 10, dt: [4, 6] }
+  const usage = { inputTokens: 2, outputTokens: 6, reasoningTokens: 3, totalTokens: 8 }
+  const f = await fixture(t, [
+    ['turn/start'],
+    ['assistant/message', { ...message, usage, stream: [start, end] }],
+    ['assistant/message', { ...message, stream: [start, { time: time + 20 }] }],
+    ['assistant/message', { ...message, stream: [{ time }, { ...end, type: 'reasoning-chunks' }] }],
+    ['turn/end'],
+  ])
+  const requests = (await f.scan()).turns[0]!.requests
+  assert.deepEqual(requests.map((r) => r.durationMs), [20, 20, 20])
+  assert.equal(requests[0]!.usage.reasoningTokens, 3)
+  assert.equal(requests[0]!.usage.outputTokens, 6)
+})
+
+test('invalid reasoning counts cannot advance the cursor', { skip }, async (t) => {
+  for (const reasoningTokens of [-1, 1.5, 4]) {
+    const f = await fixture(t, [
+      ['turn/start'],
+      ['assistant/message', { ...message, usage: { ...message.usage, reasoningTokens } }],
+      ['turn/end'],
+    ])
+    assert.deepEqual((await f.scan()).cursorUpdates, [])
+    assert.equal(f.warnings.length, 1)
+  }
+})
+
 test('a partial append never checkpoints an unreadable session', { skip }, async (t) => {
   const f = await fixture(t, [['turn/start'], ['assistant/message', message], ['turn/end']])
   await writeFile(f.file, Buffer.concat(f.frames).subarray(0, -1))

@@ -200,6 +200,7 @@ export interface HarnessSyncOptions {
 }
 
 export interface HarnessSyncOutput {
+  skippedReason?: string
   turns: TelemetryTurnIngestInput[]
   scannedSessions: number
   cursorUpdates: SessionCursor[]

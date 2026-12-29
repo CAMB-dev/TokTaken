@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
+import zlib from 'node:zlib'
 import { createClaudeCodeAdapter } from '@toktaken/harness-claude-code'
 import { FileRealtimeCursorStore, resolveReporterPaths } from '@toktaken/harness-core'
 import { createPiAdapter } from '@toktaken/harness-pi'
@@ -116,6 +118,38 @@ it('keeps a realtime cursor unchanged until the local relay accepts usage', asyn
   )
   assert.equal(await invoke(), 0)
   assert.deepEqual(await cursor.get('codex', 'test'), previous)
+})
+
+it('fails explicit DSH sync but continues sync all without Zstandard', async (t) => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-no-zstd-'))
+  t.after(() => rm(homeDir, { recursive: true, force: true }))
+  const original = Object.getOwnPropertyDescriptor(zlib, 'zstdDecompressSync')
+  if (original) {
+    t.after(() => {
+      Object.defineProperty(zlib, 'zstdDecompressSync', original)
+      syncBuiltinESMExports()
+    })
+    Reflect.deleteProperty(zlib, 'zstdDecompressSync')
+    syncBuiltinESMExports()
+  }
+  const registry = createDefaultHarnessRegistry({ homeDir })
+  const paths = resolveReporterPaths({ homeDir, env: {} })
+  let output = ''
+  const run = (target: string) => runCli({
+    argv: ['sync', target, '--dry-run', '--data-dir', homeDir],
+    registry, paths, env: {},
+    stdout: (chunk) => { output += chunk },
+    stderr: (chunk) => { output += chunk },
+    fetchImpl: async () => assert.fail('Unexpected HTTP request'),
+  })
+  assert.equal(await run('dsh'), 1)
+  assert.match(output, /Zstandard/)
+  assert.match(output, /Upgrade to Node.js/)
+  output = ''
+  assert.equal(await run('all'), 0)
+  assert.match(output, /Skipped deepseek-harness/)
+  assert.match(output, /Zstandard/)
+  assert.match(output, /\[claude-code\] Scanned/)
 })
 
 it('keeps DeepSeek Harness out of hook installation and delivery', async (t) => {

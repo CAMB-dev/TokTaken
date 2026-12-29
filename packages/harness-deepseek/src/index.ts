@@ -56,9 +56,10 @@ export function createDeepSeekAdapter(options: { homeDir?: string } = {}): Harne
         cursorUpdates: [],
         scannedSessions: files.length,
       }
-      if (files.length && typeof zlib.zstdDecompressSync !== 'function') {
-        logger.warn('DeepSeek Harness requires Node.js with Zstandard support (22.15+ or 24+).')
-        return result
+      if (typeof zlib.zstdDecompressSync !== 'function') {
+        const skippedReason = 'DeepSeek Harness requires Zstandard. Upgrade to Node.js 22.15+ or 24+.'
+        logger.warn(skippedReason)
+        return { ...result, scannedSessions: 0, skippedReason }
       }
       const seen = new Set<string>()
       for (const [index, file] of files.entries()) {
