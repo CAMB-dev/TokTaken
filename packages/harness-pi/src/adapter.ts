@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import {
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
+  identifyHookRuntime,
   formatPluginVersionDetail,
   resolvePackageVersion,
   resolvePluginVersion,
@@ -140,10 +141,12 @@ export class PiHarnessAdapter implements HarnessAdapter {
     return {
       harness: this.id,
       displayName: this.displayName,
-      detected: Boolean(version) || existsSync(this.agentDir),
+      detected: Boolean(version) || installed || existsSync(dataPath),
+      configDirOnly: !version && !installed && !existsSync(dataPath) && existsSync(this.agentDir),
       installed,
       ...(version ? { version } : {}),
       ...versionMeta,
+      hookRuntime: extState.hookRuntime,
       installPath: extensionPath,
       dataPath,
       details,
@@ -385,7 +388,7 @@ export function createPiAdapter(options: PiAdapterOptions = {}): PiHarnessAdapte
 
 async function readManagedExtensionState(
   extensionPath: string
-): Promise<{ installed: boolean; pluginVersion: string | null }> {
+): Promise<{ installed: boolean; pluginVersion: string | null; hookRuntime?: HarnessStatusInfo['hookRuntime'] }> {
   try {
     const content = await readFile(extensionPath, 'utf8')
     if (!content.includes(PI_EXTENSION_MARKER)) {
@@ -394,6 +397,7 @@ async function readManagedExtensionState(
     return {
       installed: true,
       pluginVersion: extractPluginVersionFromContent(content),
+      hookRuntime: identifyHookRuntime(content),
     }
   } catch {
     return { installed: false, pluginVersion: null }

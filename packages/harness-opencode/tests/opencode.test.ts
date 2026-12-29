@@ -152,7 +152,7 @@ describe('@toktaken/harness-opencode', () => {
       const configPath = path.join(configDir, 'opencode.json')
       await writeFile(
         configPath,
-        `{\n  "$schema": "https://opencode.ai/config.json",\n  "plugins": ["custom-user-plugin"],\n}\n`,
+        `{\n  "$schema": "https://opencode.ai/config.json",\n  "plugins": ["custom-user-plugin", "C:/Users/test/plugins/toktaken-telemetry.js"],\n}\n`,
         'utf8'
       )
 
@@ -251,9 +251,8 @@ describe('@toktaken/harness-opencode', () => {
       assert.ok(pluginCode.includes(OPENCODE_PLUGIN_MARKER))
 
       const savedConfig = JSON.parse(await readFile(configPath, 'utf8')) as { plugins: string[] }
-      assert.equal(savedConfig.plugins.length, 2)
+      assert.equal(savedConfig.plugins.length, 1)
       assert.equal(savedConfig.plugins[0], 'custom-user-plugin')
-      assert.equal(savedConfig.plugins[1], adapter.getPluginPath())
 
       const status = await adapter.getStatus()
       assert.equal(status.installed, true)
@@ -345,6 +344,8 @@ describe('@toktaken/harness-opencode', () => {
         cliEntryPath: path.join(tmpDir, 'nonexistent-cli.js'),
       })
 
+      assert.equal(existsSync(adapter.getConfigPath()), false)
+      assert.equal((await adapter.getStatus()).installed, true)
       const mod = (await import(
         `${pathToFileURL(adapter.getPluginPath()).href}?t=${Date.now()}`
       )) as {
@@ -357,7 +358,17 @@ describe('@toktaken/harness-opencode', () => {
         }
       }
 
+      const step = { sessionID: 'ses_oc_rt_1', assistantMessageID: 'msg_step' }
+      const usage = { input: 42, output: 10, reasoning: 3, cache: { read: 2, write: 1 } }
       const events = [
+        { type: 'session.step.started', data: { ...step, model: { id: 'openai/gpt-5' } } },
+        { type: 'session.step.ended', created: 1791356760500, data: { ...step, tokens: usage } },
+        { type: 'session.step.ended', created: 1791356760500, data: { ...step, tokens: usage } },
+        { type: 'session.step.failed', data: { ...step, assistantMessageID: 'empty' } },
+        { type: 'session.step.failed', created: 1791356760600, data: {
+          ...step, assistantMessageID: 'partial', tokens: { input: 6, output: 1 },
+          error: { message: 'never transmit this' },
+        } },
         {
           type: 'message.updated',
           properties: {
@@ -422,6 +433,18 @@ describe('@toktaken/harness-opencode', () => {
       assert.equal(receivedBatches[0]?.harness, 'opencode')
       assert.equal(receivedBatches[0]?.projectKey, 'opencode-live-project')
       assert.deepEqual(receivedBatches[0]?.requests, [
+        {
+          requestId: 'ses_oc_rt_1:msg_step',
+          model: 'gpt-5',
+          inputTokens: 42, outputTokens: 13, cacheReadTokens: 2, cacheWriteTokens: 1,
+          occurredAt: 1791356760500,
+        },
+        {
+          requestId: 'ses_oc_rt_1:partial',
+          model: 'unknown',
+          inputTokens: 6, outputTokens: 1,
+          occurredAt: 1791356760600,
+        },
         {
           requestId: 'ses_oc_rt_1:msg_oc_1',
           model: 'claude-opus-4-6',

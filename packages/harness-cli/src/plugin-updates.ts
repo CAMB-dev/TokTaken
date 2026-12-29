@@ -20,6 +20,10 @@ export interface HarnessInstallSummaryRow {
 }
 
 const HARNESS_ACTIVATION_HINTS: Readonly<Record<string, { zh: string; en: string }>> = {
+  codex: {
+    zh: '重启 Codex，在 `/hooks` 中检查并批准更新后的 TokTaken 命令',
+    en: 'Restart Codex and review the updated TokTaken commands in `/hooks` for approval',
+  },
   opencode: {
     zh: '运行 `opencode reload`（或重启 OpenCode）使插件在当前会话生效',
     en: 'Run `opencode reload` (or restart OpenCode) to activate in running sessions',

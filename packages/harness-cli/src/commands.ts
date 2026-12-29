@@ -14,6 +14,7 @@ import {
   type ReporterPaths,
   type ResolvedReporterConfig,
 } from '@toktaken/harness-core'
+import { runtimePath, runtimeWorks } from './runtime.js'
 import { formatFlushSummary } from './sync-runner.js'
 import {
   collectHarnessStatuses,
@@ -465,23 +466,39 @@ export async function renderDoctorReport(options: {
 
   const outdatedStatuses = getOutdatedHarnessStatuses(statuses)
   writeOut(`${ui.railLine()}\n${ui.section('Harnesses')}\n`)
+  const runtimeHealth = new Map<string, boolean>()
   for (const [idx, status] of statuses.entries()) {
     if (idx > 0) {
       writeOut(`${ui.railLine()}\n`)
     }
     const isOutdated = status.installed && Boolean(status.pluginUpdateAvailable)
-    const badge = isOutdated
-      ? ui.badge('OUTDATED', 'warn')
-      : status.installed
-        ? ui.badge('OK', 'success')
-        : status.detected
-          ? ui.badge('UNINSTALLED', 'warn')
-          : ui.badge('ABSENT', 'muted')
+    const version = status.installedPluginVersion ?? CLI_VERSION
+    if (status.hookRuntime === 'managed' && !runtimeHealth.has(version)) {
+      runtimeHealth.set(version, await runtimeWorks(runtimePath(paths.stateDir, version), version))
+    }
+    const broken = status.hookRuntime === 'managed' && !runtimeHealth.get(version)
+    const needsRepair = broken || status.hookRuntime === 'npx-cache'
+    const badge = needsRepair
+      ? ui.badge('REPAIR', 'warn')
+      : isOutdated
+        ? ui.badge('OUTDATED', 'warn')
+        : status.installed
+          ? ui.badge('OK', 'success')
+          : status.detected
+            ? ui.badge('UNINSTALLED', 'warn')
+            : ui.badge('ABSENT', 'muted')
     writeOut(`${ui.railLine(`${badge} ${ui.bold(status.harness)} ${ui.dim(`(${status.displayName})`)}`)}\n`)
     if (isOutdated) {
       writeOut(
         `${ui.railLine(`    ${ui.yellow('⚠')} ${ui.yellow(`plugin version mismatch (${formatPluginVersionTransition(status, 'en')}) — run \`toktaken update\``)}`, 6)}\n`
       )
+    }
+    if (status.hookRuntime) {
+      const reason = status.hookRuntime === 'npx-cache'
+        ? 'Hooks depend on temporary npx cache'
+        : broken ? 'Managed CLI failed startup check' : `Managed CLI v${version} startup OK`
+      const fix = needsRepair ? ` — run toktaken update ${status.harness}` : ''
+      writeOut(`${ui.railLine(`    ${reason}${fix}`, 6)}\n`)
     }
     for (const detail of status.details) {
       writeOut(`${ui.railLine(`    ${ui.dim('·')} ${ui.dim(detail)}`)}\n`)

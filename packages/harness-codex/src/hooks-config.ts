@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { CODEX_RUNNER_FILENAME } from './types.js'
+import { CODEX_RUNNER_FILENAME, CODEX_WINDOWS_RUNNER_FILENAME } from './types.js'
 
 export type JsonObject = Record<string, unknown>
 
@@ -16,11 +16,16 @@ function isObject(value: unknown): value is JsonObject {
 
 /** A hook entry is TokTaken-managed iff its command invokes our managed runner script. */
 export function isTokTakenCodexHookCommand(hook: unknown): boolean {
-  return (
-    isObject(hook) &&
-    typeof hook.command === 'string' &&
-    hook.command.includes(CODEX_RUNNER_FILENAME)
-  )
+  return managedRunner(hook) !== undefined
+}
+
+function managedRunner(hook: unknown): string | undefined {
+  if (!isObject(hook) || typeof hook.command !== 'string') return undefined
+  const filename = hook.command.trim().match(/(?:^|[\\/'"\s])([^\\/'"\s]+)['"]?(?:\s+\w+)?$/)?.[1]
+  if (filename === CODEX_RUNNER_FILENAME || filename === CODEX_WINDOWS_RUNNER_FILENAME) {
+    return filename
+  }
+  return undefined
 }
 
 function stripTokTaken(groups: readonly unknown[]): { groups: unknown[]; removed: number } {
@@ -101,14 +106,21 @@ export function pruneTokTakenCodexHooks(hooksConfig: JsonObject): {
   return { config: next, removed }
 }
 
-export function listInstalledTokTakenCodexEvents(hooksConfig: JsonObject): string[] {
+export function listInstalledTokTakenCodexEvents(
+  hooksConfig: JsonObject,
+  runner?: string
+): string[] {
   if (!isObject(hooksConfig.hooks)) return []
   const events: string[] = []
   for (const [event, groups] of Object.entries(hooksConfig.hooks)) {
     if (!Array.isArray(groups)) continue
     const found = groups.some(
       (group) =>
-        isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isTokTakenCodexHookCommand)
+        isObject(group) &&
+        Array.isArray(group.hooks) &&
+        group.hooks.some((hook) =>
+          runner ? managedRunner(hook) === runner : isTokTakenCodexHookCommand(hook)
+        )
     )
     if (found) events.push(event)
   }

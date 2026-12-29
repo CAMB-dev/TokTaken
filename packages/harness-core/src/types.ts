@@ -240,6 +240,9 @@ export interface HarnessStatusInfo {
   harness: HarnessId
   displayName: string
   detected: boolean
+  /** Directory alone is weak evidence: shared skills may create it. */
+  configDirOnly?: boolean
+  hookRuntime?: 'managed' | 'npx-cache' | undefined
   installed: boolean
   version?: string
   /** Version stamped into the installed Harness hook/plugin files (`null` if installed without a version marker). */

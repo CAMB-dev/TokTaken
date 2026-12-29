@@ -502,7 +502,13 @@ async function runHubSyncFlow(options: {
         return {
           value: adapter.id,
           label: `${adapter.displayName} (${adapter.id})`,
-          hint: installed ? '● 已启用' : detected ? '• 未启用' : '○ 本机未安装',
+          hint: installed
+            ? '● 已启用'
+            : detected
+              ? '• 未启用'
+              : status?.configDirOnly
+                ? '○ 仅发现配置目录'
+                : '○ 未检测到宿主',
           checked: hasAnyInstalled ? installed : detected,
         }
       }),

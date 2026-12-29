@@ -22,6 +22,25 @@ import type {
 
 const MAX_RETRY_ATTEMPTS = 20
 const BATCH_FLUSH_SIZE = 50
+const BATCH_BODY_BYTES = 512 * 1024
+
+/** Bound UTF-8 JSON for {turns:[...]}, keeping a single oversized turn intact. */
+function* splitByBodySize(items: PreparedFlushItem[]): Generator<PreparedFlushItem[]> {
+  const overhead = Buffer.byteLength('{"turns":[]}')
+  let bytes = overhead
+  let batch: PreparedFlushItem[] = []
+  for (const item of items) {
+    const size = Buffer.byteLength(JSON.stringify(item.entry.payload))
+    if (batch.length && bytes + 1 + size > BATCH_BODY_BYTES) {
+      yield batch
+      batch = []
+      bytes = overhead
+    }
+    bytes += size + (batch.length ? 1 : 0)
+    batch.push(item)
+  }
+  if (batch.length) yield batch
+}
 
 interface PreparedFlushItem {
   entry: SpoolEntry
@@ -442,33 +461,15 @@ export class TelemetryReporter {
           const client = this.clientByUpstream.get(upstream.name)!
           const stats = statsByUpstream.get(upstream.name)!
 
-          if (
-            upstreamItems.length > 1 &&
-            !batchUnsupportedUpstreams.has(upstream.name) &&
-            typeof client.ingestTurnsBatch === 'function'
-          ) {
+          for (const items of splitByBodySize(upstreamItems)) {
+            if (abortedUpstreams.has(upstream.name)) break
             await this.deliverChunkBatchWithFallback({
               upstream,
               client,
-              items: upstreamItems,
+              items,
               stats,
               abortedUpstreams,
               batchUnsupportedUpstreams,
-              isMultiUpstream,
-            })
-            return
-          }
-
-          for (const item of upstreamItems) {
-            if (abortedUpstreams.has(upstream.name)) {
-              break
-            }
-            await this.deliverSingleItem({
-              upstream,
-              client,
-              item,
-              stats,
-              abortedUpstreams,
               isMultiUpstream,
             })
           }
@@ -568,8 +569,18 @@ export class TelemetryReporter {
     } = params
     const nowIso = new Date().toISOString()
 
+    const sendIndividually = async () => {
+      for (const item of items) {
+        if (abortedUpstreams.has(upstream.name)) break
+        await this.deliverSingleItem({ upstream, client, item, stats, abortedUpstreams, isMultiUpstream })
+      }
+    }
+    if (items.length === 1 || !client.ingestTurnsBatch || batchUnsupportedUpstreams.has(upstream.name)) {
+      return sendIndividually()
+    }
+
     try {
-      const batchResult = await client.ingestTurnsBatch!(items.map((item) => item.entry.payload))
+      const batchResult = await client.ingestTurnsBatch(items.map((item) => item.entry.payload))
 
       for (const [idx, item] of items.entries()) {
         const turnResult = batchResult.results[idx]
@@ -598,6 +609,15 @@ export class TelemetryReporter {
         duplicateTurns: batchResult.duplicateTurns,
       })
     } catch (error) {
+      if (error instanceof IngestHttpError && error.status === 413) {
+        // A proxy can enforce a smaller limit. Retry only the rejected portion.
+        const mid = Math.ceil(items.length / 2)
+        for (const part of [items.slice(0, mid), items.slice(mid)]) {
+          if (abortedUpstreams.has(upstream.name)) break
+          await this.deliverChunkBatchWithFallback({ ...params, items: part })
+        }
+        return
+      }
       if (
         error instanceof IngestHttpError &&
         (error.status === 404 || error.status === 400 || error.status === 422 || !error.retryable)
@@ -612,20 +632,7 @@ export class TelemetryReporter {
           chunkSize: items.length,
         })
 
-        for (const item of items) {
-          if (abortedUpstreams.has(upstream.name)) {
-            break
-          }
-          await this.deliverSingleItem({
-            upstream,
-            client,
-            item,
-            stats,
-            abortedUpstreams,
-            isMultiUpstream,
-          })
-        }
-        return
+        return sendIndividually()
       }
 
       const message = error instanceof Error ? error.message : String(error)

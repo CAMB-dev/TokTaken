@@ -75,11 +75,33 @@
 
 | Harness | 实时脉冲触发点 | Turn 完结落库触发点 | 轻量化机制 |
 | --- | --- | --- | --- |
-| **OpenCode** | `setup(ctx)` 订阅 `message.updated` | `session.idle` / `session.execution.*` | 进程内 1.5s 内存微批直写 `relay.sock`，零子进程、零 SQLite 读取 |
+| **OpenCode** | V2 订阅 `session.step.ended` 和带用量的 `session.step.failed`，兼容旧版 `message.updated` | `session.idle` / `session.execution.*` | 进程内 1.5s 内存微批直写 `relay.sock`，零子进程、零 SQLite 读取 |
 | **Pi** | 扩展监听 `message_end` | `agent_end` / `session_shutdown` | 进程内 1.5s 内存微批直写 `relay.sock`，零子进程、零文件重扫 |
 | **Antigravity** | `PostInvocation` 钩子 | `Stop` 钩子 | 独立 `byteOffset` 增量读取 `transcript.jsonl` 新增行，完全跳过 SQLite |
 | **Claude Code** | `PostToolUse` 钩子（3s Shell 冷却 + 后台 `&`） | `Stop` / `SubagentStop` / `SessionEnd` | 3s 门禁过滤并发工具风暴，按 `byteOffset` 增量读取主/子代理 JSONL |
-| **Codex** | `PostToolUse` 钩子（3s Shell 冷却 + 后台 `&`） | `Stop` / `SubagentStop` / `SessionEnd` | 3s 门禁 + `byteOffset` 增量读取 rollout JSONL `token_usage_record` |
+| **Codex** | `PostToolUse` 钩子（3 秒冷却，后台上报） | `Stop` / `SubagentStop` / `SessionEnd` | 3s 门禁 + `byteOffset` 增量读取 rollout JSONL `token_usage_record` |
+
+### 4.3 运行入口与插件发现
+
+通过 npx 安装或更新时，CLI 将运行文件及依赖复制到本机状态目录下的 `runtime/<版本>/`，验证能启动后才写入插件配置。清理 npm 缓存不会移除该副本。运行 `toktaken doctor` 可检查副本能否启动。若旧配置仍指向 npx 缓存，升级 CLI 后执行 `toktaken update --force` 重新安装已启用的插件。仅通过 npx 使用 CLI 时，将命令中的 `toktaken` 替换为 `npx @toktaken/harness-cli@latest`。首次配置时，只有 skills 等共享配置目录的 Claude Code 和 Pi 不会被默认选中。
+
+OpenCode V2 从 `plugins/` 自动发现插件。升级时会从 `opencode.json` 清除旧的单文件注册项。重启 OpenCode 或执行 `opencode reload` 后生效。`session.step.started` 提供模型，结束或失败事件提供用量。实时请求和 SQLite 历史同步均以会话 ID 和助手消息 ID 组成请求 ID。
+
+### 4.4 Windows 钩子
+
+Antigravity CLI 通过 `cmd.exe` 调用 Node 运行 `PostInvocation` 和 `Stop`。前者在后台发送实时用量，后者等待整轮用量入队。
+
+Windows 版 Codex 通过 PowerShell 执行钩子。安装器使用 `&` 调用 Node 的绝对路径，运行 `hooks/toktaken-codex-hook.mjs`。事件数据通过标准输入传递，无需安装 Bash。macOS 和 Linux 继续使用原有的 Shell 脚本。Codex 的 `SessionEnd` 超时为 3 秒，其余事件为 15 秒。
+
+如果旧版在 Windows 上报 `Unexpected token 'PostToolUse'`，请先升级到包含修复的 CLI，再运行 `toktaken update codex`。这会替换四个旧命令并保留用户的其他钩子。重启 Codex，在 `/hooks` 中核对并批准变更后的命令。完成一次包含工具调用的对话后，在看板核对实时用量和已完成轮次。钩子返回 `{}` 仅表示允许 Codex 继续运行。
+
+如需补报本机仍有记录的历史轮次，可先用 `toktaken sync codex --dry-run` 检查范围，再执行 `toktaken sync codex`。历史同步无法重放当时的实时脉冲。
+
+### 4.5 进度和批次
+
+有实时用量时，CLI 收到本地中继的接收确认后才保存文件读取进度。该确认只覆盖本机接收，不能保证上游已收到数据。历史同步用文件修改时间和最后一个有效事件时间中较晚的时间判断 Codex 未完成回合是否空闲满 10 分钟。此前已产生的 `:cont:` 续段仍按独立回合统计。
+
+历史上报每批最多 50 个回合，按 UTF-8 JSON 请求体 512 KiB 预先分批。遇到 HTTP 413 时只对被拒的批次二分重试。单个回合保持完整，若仍过大，按单回合失败规则处理。
 
 ---
 

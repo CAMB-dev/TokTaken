@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync, execSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -203,7 +204,7 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
   it('installs native plugin files, handles Stop hook incrementally, and uninstalls cleanly', async () => {
     const tmpHome = await mkdtemp(path.join(os.tmpdir(), 'toktaken-agy-test-'))
     try {
-      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome })
+      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome, platform: 'linux' })
       assert.deepEqual(adapter.supportedEvents, ['Stop', 'PostInvocation'])
       const installResult = await adapter.install({
         nodePath: process.execPath,
@@ -323,7 +324,7 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
       await mkdir(path.join(t3ProfileDir, 'config'), { recursive: true })
       await writeFile(path.join(logsDir, 'transcript.jsonl'), SAMPLE_TRANSCRIPT, 'utf8')
 
-      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome })
+      const adapter = createAntigravityCliAdapter({ homeDir: tmpHome, platform: 'linux' })
       const installResult = await adapter.install({
         nodePath: process.execPath,
         cliEntryPath: '/opt/toktaken/dist/bin.js',
@@ -559,4 +560,54 @@ describe('AntigravityHarnessAdapter install & hook flow', () => {
       await rm(tmpHome, { recursive: true, force: true })
     }
   })
+})
+
+it('upgrades Windows hooks to Node and forwards both events and stdin through spaced paths', async (t) => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken agy & test-'))
+  t.after(() => rm(homeDir, { recursive: true, force: true }))
+  const win = createAntigravityCliAdapter({ homeDir, platform: 'win32' })
+  const cliEntryPath = path.join(homeDir, 'cli test.cjs')
+  const install = { nodePath: process.execPath, cliEntryPath }
+  await writeFile(
+    cliEntryPath,
+    [
+      "const fs = require('node:fs')",
+      "const input = fs.readFileSync(0, 'utf8')",
+      "fs.appendFileSync(process.env.TEST_LOG, JSON.stringify([process.argv.slice(2), input]) + '\\n')",
+    ].join('\n')
+  )
+  await createAntigravityCliAdapter({ homeDir, platform: 'linux' }).install(install)
+  assert.equal((await win.getStatus()).pluginUpdateAvailable, true)
+  const { targetPath } = await win.install(install)
+  assert.equal((await win.getStatus()).pluginUpdateAvailable, false)
+  const hooks = JSON.parse(await readFile(path.join(targetPath, 'hooks.json'), 'utf8'))[
+    'toktaken-telemetry'
+  ]
+  const runner = path.join(targetPath, 'hooks', 'toktaken-hook.mjs')
+  const log = path.join(homeDir, 'calls')
+  const input = '{"conversationId":"test"}'
+  const env = { ...process.env, TEST_LOG: log }
+  const events = ['Stop', 'PostInvocation']
+  for (const event of events) {
+    const command = hooks[event][0].command
+    assert.equal(command, '@"' + process.execPath + '" "' + runner + '" ' + event)
+    const output =
+      process.platform === 'win32'
+        ? execSync(command, { input, env, shell: 'cmd.exe' })
+        : execFileSync(process.execPath, [runner, event], { input, env })
+    assert.deepEqual(JSON.parse(output.toString()), event === 'Stop' ? { decision: 'allow' } : {})
+  }
+  await t.waitFor(
+    async () => {
+      const calls = (await readFile(log, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      assert.deepEqual(
+        calls,
+        events.map((event) => [['hook', 'antigravity-cli', event], input])
+      )
+    },
+    { timeout: 3000 }
+  )
 })

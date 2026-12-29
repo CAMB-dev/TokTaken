@@ -15,7 +15,7 @@ export type JsonObject = Record<string, unknown>
 /**
  * Generates a self-contained, fail-open OpenCode v2 plugin exporting `{ id, setup(ctx) }`.
  *
- * - Streams real-time `message.updated` assistant token updates directly over `node:net` to
+ * - Streams V2 session step usage and legacy assistant updates directly over `node:net` to
  *   the singleton local `relay.sock` (1.5s in-memory coalescing, `outputTokens = output + reasoning`,
  *   zero SQLite reads and zero subprocess spawns per message!).
  * - Subscribes to `session.idle` and `session.execution.*` terminal events and triggers
@@ -241,13 +241,33 @@ function flushCoalescedRealtime() {
   void sendBatchesToRelay(batches).catch(() => {})
 }
 
-function handleMessageUpdated(event, ctx) {
+// V2 puts the model on the start event, and usage on the matching end/failure.
+// assistantMessageID matches session_message.id used by durable SQLite imports.
+function handleStep(event, ctx, models) {
+  const data = event.data
+  if (typeof data?.sessionID !== 'string' || typeof data.assistantMessageID !== 'string') return
+  const key = data.sessionID + ':' + data.assistantMessageID
+  if (event.type === 'session.step.started') {
+    if (models.size >= 500) models.delete(models.keys().next().value)
+    models.set(key, data.model)
+    return
+  }
+  const model = data.model ?? models.get(key)
+  models.delete(key)
+  if (!data.tokens) return
+  handleUsage({
+    sessionID: data.sessionID,
+    id: data.assistantMessageID,
+    model,
+    directory: event.location?.directory,
+    time: { completed: event.created },
+    tokens: data.tokens,
+  }, event, ctx)
+}
+
+function handleUsage(info, event, ctx) {
   try {
     if (isDisabled()) return
-    const info = event?.properties?.info ?? event?.info ?? event?.data
-    if (!info || typeof info !== 'object') return
-    if (info.role !== 'assistant' && info.type !== 'assistant') return
-
     const tokens = info.tokens
     if (!tokens || typeof tokens !== 'object') return
 
@@ -371,6 +391,7 @@ export default {
     if (!ctx?.event || typeof ctx.event.subscribe !== 'function') {
       return () => {}
     }
+    const models = new Map()
     const controller = new AbortController()
     const stream = ctx.event.subscribe({ signal: controller.signal })
     ;(async () => {
@@ -379,7 +400,12 @@ export default {
           const eventType = typeof event?.type === 'string' ? event.type : undefined
           if (!eventType) continue
           if (eventType === 'message.updated') {
-            handleMessageUpdated(event, ctx)
+            const info = event.properties?.info ?? event.info ?? event.data
+            if (info?.role === 'assistant' || info?.type === 'assistant') handleUsage(info, event, ctx)
+            continue
+          }
+          if (eventType === 'session.step.started' || eventType === 'session.step.ended' || eventType === 'session.step.failed') {
+            handleStep(event, ctx, models)
             continue
           }
           if (!TERMINAL_EVENTS.has(eventType)) continue
@@ -405,15 +431,19 @@ export default {
 `
 }
 
+function isManagedPath(value: string): boolean {
+  return path.win32.basename(value) === OPENCODE_PLUGIN_FILENAME
+}
+
 export function isTokTakenOpenCodePluginEntry(entry: unknown): boolean {
   if (typeof entry === 'string') {
-    return entry.includes(OPENCODE_PLUGIN_FILENAME) || entry === OPENCODE_PLUGIN_ID
+    return isManagedPath(entry) || entry === OPENCODE_PLUGIN_ID
   }
   if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
     const record = entry as Record<string, unknown>
     const candidate = record.target ?? record.path ?? record.id
     if (typeof candidate === 'string') {
-      return candidate.includes(OPENCODE_PLUGIN_FILENAME) || candidate === OPENCODE_PLUGIN_ID
+      return isManagedPath(candidate) || candidate === OPENCODE_PLUGIN_ID
     }
   }
   return false
@@ -421,16 +451,15 @@ export function isTokTakenOpenCodePluginEntry(entry: unknown): boolean {
 
 export function mergeTokTakenOpenCodePlugin(
   config: JsonObject,
-  pluginPath: string
+  _pluginPath: string
 ): { config: JsonObject; changed: boolean } {
   const existing = config.plugins
   if (existing !== undefined && !Array.isArray(existing)) {
     throw new Error('OpenCode config "plugins" is not an array; refusing to modify it.')
   }
-  const kept = (existing ?? []).filter((entry) => !isTokTakenOpenCodePluginEntry(entry))
-  const nextPlugins = [...kept, pluginPath]
-  const next: JsonObject = { ...config, plugins: nextPlugins }
-  return { config: next, changed: JSON.stringify(next) !== JSON.stringify(config) }
+  // V2 auto-discovers our file. Explicit plugins must refer to directories or packages.
+  const pruned = pruneTokTakenOpenCodePlugin(config)
+  return { config: pruned.config, changed: pruned.removed > 0 }
 }
 
 export function pruneTokTakenOpenCodePlugin(config: JsonObject): {

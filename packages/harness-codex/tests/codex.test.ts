@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -559,9 +559,13 @@ describe('@toktaken/harness-codex', () => {
       await adapter.install({ nodePath: process.execPath, cliEntryPath: fakeCli })
       const runner = adapter.getRunnerPath()
       const env = { ...process.env, TOKTAKEN_PULSE_STAMP_FILE: stampFile }
-      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
-      assert.equal(execFileSync('sh', [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
-      await new Promise((r) => setTimeout(r, 120))
+      const runtime = process.platform === 'win32' ? process.execPath : 'sh'
+      assert.equal(execFileSync(runtime, [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      assert.equal(execFileSync(runtime, [runner, 'PostToolUse'], { input: '{}', env }).toString(), '{}\n')
+      const deadline = Date.now() + 3000
+      while (!existsSync(counterFile) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
       const hits = (await readFile(counterFile, 'utf8')).trim().split('\n').filter(Boolean)
       assert.equal(hits.length, 1)
     } finally {
@@ -1089,4 +1093,47 @@ describe('@toktaken/harness-codex', () => {
       await rm(tmpDir, { recursive: true, force: true })
     }
   })
+})
+
+it('keeps an active Windows turn open despite stale mtime and discovers updates with --since', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-stale-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const adapter = createCodexAdapter({ codexHome: dir, platform: 'win32', binaryName: null })
+  const cursorStore = new FileCursorStore(path.join(dir, 'cursors'))
+  const file = path.join(dir, 'rollout-test.jsonl')
+  const timestamp = new Date().toISOString()
+  const stale = new Date(Date.now() - 15 * 60_000)
+  const usage = (id: string) => ({
+    type: 'token_usage_record',
+    payload: { turn_id: 't', response_id: id, usage: { input_tokens: 5, output_tokens: 2 } },
+  })
+  const records = [
+    { type: 'session_meta', payload: { id: 'test', source: 'cli' } },
+    { type: 'turn_context', payload: { turn_id: 't', model: 'gpt-5' } },
+    usage('first'),
+  ]
+  await writeFile(
+    file,
+    records.map((record) => JSON.stringify({ timestamp, ...record })).join('\n') + '\n'
+  )
+  await utimes(file, stale, stale)
+  const collect = (since?: Date) =>
+    adapter.collectTurns(
+      { dataDir: dir, ...(since ? { since } : {}) },
+      { cursorStore, logger: noopLogger }
+    )
+  const first = await collect()
+  assert.equal(first.turns.length, 0)
+  assert.equal(first.cursorUpdates?.length, 0)
+  await appendFile(
+    file,
+    [usage('second'), { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't' } }]
+      .map((record) => JSON.stringify({ timestamp, ...record }))
+      .join('\n') + '\n'
+  )
+  await utimes(file, stale, stale)
+  const second = await collect(new Date(Date.now() - 60_000))
+  assert.equal(second.turns.length, 1)
+  assert.equal(second.turns[0]?.turnId, 'test:t')
+  assert.equal(second.turns[0]?.requests.length, 2)
 })

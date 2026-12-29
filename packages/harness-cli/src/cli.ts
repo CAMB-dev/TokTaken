@@ -30,6 +30,7 @@ import {
   renderUpstreamList,
   stopRelayService,
 } from './commands.js'
+import { prepareHookRuntime } from './runtime.js'
 import { runInteractiveHub } from './hub.js'
 import {
   getOutdatedHarnessStatuses,
@@ -69,7 +70,7 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   const prompts = options.prompts ?? createTerminalPromptAdapter()
   const writeOut = options.stdout ?? ((chunk: string) => process.stdout.write(chunk))
   const writeErr = options.stderr ?? ((chunk: string) => process.stderr.write(chunk))
-  const cliEntryPath = options.cliEntryPath ?? resolveDefaultCliEntryPath()
+  let cliEntryPath = options.cliEntryPath ?? resolveDefaultCliEntryPath()
   const hasCustomStdout = Boolean(options.stdout)
   const ui = createCliUi({
     useColor:
@@ -81,6 +82,18 @@ export async function runCli(options: CliRunOptions): Promise<number> {
   })
 
   const [command, ...rest] = options.argv
+  const mayInstall =
+    (!command && prompts.isInteractive) ||
+    (command === 'config' && !rest.length && prompts.isInteractive) ||
+    ['setup', 'init', 'configure', 'login', 'install', 'update'].includes(command ?? '')
+  if (mayInstall) {
+    try {
+      cliEntryPath = await prepareHookRuntime(cliEntryPath, paths.stateDir)
+    } catch (error) {
+      writeErr(`Could not prepare hook runtime: ${error instanceof Error ? error.message : error}\n`)
+      return 1
+    }
+  }
   const skipThemeProbe =
     command === 'hook' ||
     command === '--version' ||
@@ -707,7 +720,9 @@ async function handleUpdate(
     )
     toUpdate = force
       ? installedPairs
-      : installedPairs.filter((pair) => outdatedSet.has(pair.previousStatus.harness))
+      : installedPairs.filter(({ previousStatus }) =>
+          outdatedSet.has(previousStatus.harness) || previousStatus.hookRuntime === 'npx-cache'
+        )
     if (toUpdate.length === 0) {
       writeOut(
         `\n${ui.banner(`TokTaken CLI v${CLI_VERSION} · Update Harness Plugins`)}\n${ui.railLine()}\n${ui.statusLine('success', `All ${installedPairs.length} installed Harness plugin(s) are already up to date (v${CLI_VERSION}).`)}\n${ui.railLine()}\n${ui.footer()}\n`
@@ -856,10 +871,10 @@ async function handleHook(
         ? { nodePath: process.execPath, cliEntryPath, env }
         : undefined
 
-      if (hookOutput.realtime && hookOutput.realtime.length > 0) {
-        await relayClient.sendRealtime(hookOutput.realtime, spawnSpec)
-      }
+      // Empty reads may still advance over non-usage lines. Retry rejected pulses from the old offset.
+      const accepted = await relayClient.sendRealtime(hookOutput.realtime ?? [], spawnSpec)
       if (
+        accepted &&
         hookOutput.realtimeCursorUpdates &&
         hookOutput.realtimeCursorUpdates.length > 0
       ) {

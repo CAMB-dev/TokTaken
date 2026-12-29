@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import {
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
+  identifyHookRuntime,
   formatPluginVersionDetail,
   formatShellPluginVersionHeader,
   normalizeModelIdentifier,
@@ -145,6 +146,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
+    let hookRuntime: HarnessStatusInfo['hookRuntime']
     if (version) details.push(`binary=claude v${version}`)
     details.push(`dataDir=${dataPath}${existsSync(dataPath) ? '' : ' (not found)'}`)
 
@@ -179,6 +181,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
 
     if (installed) {
       const runnerContent = await readFile(runnerPath, 'utf8').catch(() => '')
+      hookRuntime = identifyHookRuntime(runnerContent)
       const installedVersion = extractPluginVersionFromContent(runnerContent)
       const versionEval = evaluatePluginVersionStatus(installedVersion, bundledPluginVersion)
       details.push(formatPluginVersionDetail(versionEval))
@@ -193,10 +196,12 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     return {
       harness: this.id,
       displayName: this.displayName,
-      detected: Boolean(version) || existsSync(claudeDir),
+      detected: Boolean(version) || installed || existsSync(dataPath),
+      configDirOnly: !version && !installed && !existsSync(dataPath) && existsSync(claudeDir),
       installed,
       ...(version ? { version } : {}),
       ...versionMeta,
+      hookRuntime,
       installPath: settingsPath,
       dataPath,
       details,

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import {
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
+  identifyHookRuntime,
   formatPluginVersionDetail,
   resolvePackageVersion,
   resolvePluginVersion,
@@ -61,13 +62,13 @@ export interface OpenCodeAdapterOptions {
 /**
  * OpenCode harness telemetry adapter.
  * Installs a fail-open OpenCode v2 plugin (`~/.config/opencode/plugins/toktaken-telemetry.js`)
- * registered in `~/.config/opencode/opencode.json` and reads session telemetry read-only from
+ * via auto-discovery and reads session telemetry read-only from
  * `~/.local/share/opencode/opencode.db` (supporting both v2 `session_v2`/`session_message` and v1 schemas).
  */
 export class OpenCodeHarnessAdapter implements HarnessAdapter {
   readonly id = OPENCODE_HARNESS_ID
   readonly displayName = 'OpenCode'
-  readonly description = 'OpenCode CLI & Server (opencode.json event plugin + SQLite telemetry)'
+  readonly description = 'OpenCode CLI & Server (auto-discovered event plugin + SQLite telemetry)'
   readonly supportedEvents = OPENCODE_HOOK_EVENTS
   readonly defaultHookStdout: Record<string, unknown> = {}
 
@@ -127,10 +128,10 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
       details.push(`opencode.json unreadable: ${error instanceof Error ? error.message : String(error)}`)
     }
     const pluginState = await readManagedPluginState(pluginPath)
-    const installed = registered && pluginState.installed
+    const installed = pluginState.installed
     details.push(
       installed
-        ? `plugin installed & registered (${pluginPath})`
+        ? `plugin installed for auto-discovery (${pluginPath})`
         : registered
           ? 'plugin registered in opencode.json but file missing (re-run install)'
           : 'plugin not installed'
@@ -153,6 +154,10 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
         bundledPluginVersion
       )
       details.push(formatPluginVersionDetail(versionEval))
+      if (registered) {
+        versionEval.pluginUpdateAvailable = true
+        details.push('Legacy plugin file registration detected (run toktaken update opencode)')
+      }
       versionMeta = versionEval
     } else {
       versionMeta = {
@@ -168,7 +173,8 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
       installed,
       ...(version ? { version } : {}),
       ...versionMeta,
-      installPath: configPath,
+      hookRuntime: pluginState.hookRuntime,
+      installPath: pluginPath,
       dataPath: dbPath,
       details,
     }
@@ -201,12 +207,12 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     return {
       harness: this.id,
       installed: true,
-      targetPath: configPath,
+      targetPath: pluginPath,
       details: [
         `Wrote fail-open OpenCode plugin: ${pluginPath}`,
         merged.changed
-          ? `Registered plugin path in ${configPath}`
-          : `Plugin already registered in ${configPath}`,
+          ? `Removed legacy plugin file registration from ${configPath}`
+          : `OpenCode auto-discovers plugins in ${path.dirname(pluginPath)}`,
         'Run `opencode reload` (or restart OpenCode) to activate in running sessions',
       ],
     }
@@ -235,7 +241,7 @@ export class OpenCodeHarnessAdapter implements HarnessAdapter {
     return {
       harness: this.id,
       removed: pruned.removed > 0 || pluginExisted,
-      targetPath: configPath,
+      targetPath: pluginPath,
       details,
     }
   }
@@ -397,7 +403,7 @@ export function createOpenCodeAdapter(options: OpenCodeAdapterOptions = {}): Ope
 
 async function readManagedPluginState(
   pluginPath: string
-): Promise<{ installed: boolean; pluginVersion: string | null }> {
+): Promise<{ installed: boolean; pluginVersion: string | null; hookRuntime?: HarnessStatusInfo['hookRuntime'] }> {
   try {
     const content = await readFile(pluginPath, 'utf8')
     if (!content.includes(OPENCODE_PLUGIN_MARKER)) {
@@ -406,6 +412,7 @@ async function readManagedPluginState(
     return {
       installed: true,
       pluginVersion: extractPluginVersionFromContent(content),
+      hookRuntime: identifyHookRuntime(content),
     }
   } catch {
     return { installed: false, pluginVersion: null }

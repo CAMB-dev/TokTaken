@@ -5,8 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  buildWindowsRunner,
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
+  identifyHookRuntime,
   formatPluginVersionDetail,
   formatShellPluginVersionHeader,
   normalizeModelIdentifier,
@@ -51,12 +53,14 @@ import {
   mapCodexUsage,
   parseRolloutFile,
 } from './rollout-parser.js'
+import { windowsHookCommand } from './windows-runner.js'
 import {
   CODEX_CLI_HARNESS_ID,
   CODEX_HARNESS_ALIASES,
   CODEX_HARNESS_ID,
   CODEX_HOOK_EVENTS,
   CODEX_RUNNER_FILENAME,
+  CODEX_WINDOWS_RUNNER_FILENAME,
   type CodexEventMsgPayload,
   type CodexHookStdin,
   type CodexRolloutEntry,
@@ -74,6 +78,7 @@ const IDLE_FINALIZE_MS = 10 * 60_000
 
 export interface CodexAdapterOptions {
   homeDir?: string
+  platform?: NodeJS.Platform
   /** Codex home override (defaults to $CODEX_HOME or ~/.codex). */
   codexHome?: string
   /** Binary name used for version detection; null disables detection. */
@@ -96,11 +101,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   readonly supportedEvents = CODEX_HOOK_EVENTS
   readonly defaultHookStdout: Record<string, unknown> = {}
 
+  private readonly windows: boolean
   private readonly codexHome: string
   private readonly binaryName: string | null
   private cachedVersion: string | undefined
 
   constructor(options: CodexAdapterOptions = {}) {
+    this.windows = (options.platform ?? process.platform) === 'win32'
     const envDir = options.homeDir ? undefined : process.env.CODEX_HOME?.trim()
     this.codexHome = path.resolve(
       options.codexHome ?? (envDir || path.join(options.homeDir ?? os.homedir(), '.codex'))
@@ -117,7 +124,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   }
 
   getRunnerPath(targetDir?: string): string {
-    return path.join(this.getCodexHome(targetDir), 'hooks', CODEX_RUNNER_FILENAME)
+    const filename = this.windows ? CODEX_WINDOWS_RUNNER_FILENAME : CODEX_RUNNER_FILENAME
+    return path.join(this.getCodexHome(targetDir), 'hooks', filename)
   }
 
   getDefaultSessionsDir(): string {
@@ -135,17 +143,22 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
+    let hookRuntime: HarnessStatusInfo['hookRuntime']
     if (version) details.push(`binary=codex v${version}`)
     details.push(`dataDir=${dataPath}${existsSync(dataPath) ? '' : ' (not found)'}`)
 
     let events: string[] = []
+    let legacy = false
     try {
       const { config } = await readHooksConfigFile(hooksPath)
       events = listInstalledTokTakenCodexEvents(config)
+      legacy =
+        this.windows && listInstalledTokTakenCodexEvents(config, CODEX_RUNNER_FILENAME).length > 0
     } catch (error) {
       details.push(`hooks.json unreadable: ${error instanceof Error ? error.message : String(error)}`)
     }
-    const runnerExists = existsSync(runnerPath)
+    const installedPath = legacy ? path.join(codexHome, 'hooks', CODEX_RUNNER_FILENAME) : runnerPath
+    const runnerExists = existsSync(installedPath)
     const installed = events.length > 0 && runnerExists
     details.push(
       installed
@@ -167,10 +180,16 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         }
 
     if (installed) {
-      const runnerContent = await readFile(runnerPath, 'utf8').catch(() => '')
+      const runnerContent = await readFile(installedPath, 'utf8').catch(() => '')
+      hookRuntime = identifyHookRuntime(runnerContent)
       const installedVersion = extractPluginVersionFromContent(runnerContent)
       const versionEval = evaluatePluginVersionStatus(installedVersion, bundledPluginVersion)
-      details.push(formatPluginVersionDetail(versionEval))
+      if (legacy) {
+        versionEval.pluginUpdateAvailable = true
+        details.push('Unix shell hooks require migration on Windows (run toktaken update codex)')
+      } else {
+        details.push(formatPluginVersionDetail(versionEval))
+      }
       versionMeta = versionEval
     } else {
       versionMeta = {
@@ -186,6 +205,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       installed,
       ...(version ? { version } : {}),
       ...versionMeta,
+      hookRuntime,
       installPath: hooksPath,
       dataPath,
       details,
@@ -203,24 +223,32 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     await mkdir(path.dirname(runnerPath), { recursive: true, mode: 0o755 })
     await writeFile(
       runnerPath,
-      buildCodexRunnerScript(options.nodePath, options.cliEntryPath, this.id, pluginVersion),
+      this.windows
+        ? buildWindowsRunner(options.cliEntryPath, pluginVersion, this.id)
+        : buildCodexRunnerScript(options.nodePath, options.cliEntryPath, this.id, pluginVersion),
       {
         encoding: 'utf8',
         mode: 0o755,
       }
     )
-    await chmod(runnerPath, 0o755)
+    if (!this.windows) await chmod(runnerPath, 0o755)
 
     const merged = mergeTokTakenCodexHooks(
       config,
       CODEX_HOOK_EVENTS.map((event) => ({
         event,
-        command: `${shellQuote(runnerPath)} ${event}`,
-        timeoutSeconds: HOOK_TIMEOUT_SECONDS,
+        command: this.windows
+          ? windowsHookCommand(options.nodePath, runnerPath, event)
+          : `${shellQuote(runnerPath)} ${event}`,
+        timeoutSeconds: event === 'SessionEnd' ? 3 : HOOK_TIMEOUT_SECONDS,
       }))
     )
     if (merged.changed) {
       await writeHooksConfigFile(hooksPath, merged.config)
+    }
+
+    if (this.windows) {
+      await this.removeLegacyRunner(runnerPath)
     }
 
     const details = [
@@ -239,6 +267,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private async removeLegacyRunner(runnerPath: string): Promise<boolean> {
+    const legacyPath = path.join(path.dirname(runnerPath), CODEX_RUNNER_FILENAME)
+    const content = await readFile(legacyPath, 'utf8').catch(() => '')
+    if (!content.includes('# Managed by TokTaken harness reporter (codex).')) return false
+    await rm(legacyPath, { force: true })
+    return true
+  }
+
   async uninstall(options?: { targetDir?: string }): Promise<HarnessUninstallResult> {
     const hooksPath = this.getHooksConfigPath(options?.targetDir)
     const runnerPath = this.getRunnerPath(options?.targetDir)
@@ -255,6 +291,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       details.push(`No TokTaken hooks found in ${hooksPath}`)
     }
 
+    const legacyRemoved = this.windows && (await this.removeLegacyRunner(runnerPath))
     const runnerExisted = existsSync(runnerPath)
     if (runnerExisted) {
       await rm(runnerPath, { force: true })
@@ -263,7 +300,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     return {
       harness: this.id,
-      removed: pruned.removed > 0 || runnerExisted,
+      removed: pruned.removed > 0 || runnerExisted || legacyRemoved,
       targetPath: hooksPath,
       details,
     }
@@ -401,10 +438,20 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
         const fileStat = await stat(filePath).catch(() => null)
         if (!fileStat) continue
-        if (options.since && fileStat.mtime < options.since) continue
+        // On Windows an open rollout may retain an old mtime until its last handle closes.
+        if (!this.windows && options.since && fileStat.mtime < options.since) continue
 
         const lines = await parseRolloutFile(filePath)
         if (lines.length === 0) continue
+
+        let lastActivity = fileStat.mtimeMs
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const timestamp = Date.parse(lines[i]!.entry.timestamp ?? '')
+          if (!Number.isFinite(timestamp)) continue
+          lastActivity = Math.max(lastActivity, timestamp)
+          break
+        }
+        if (options.since && lastActivity < options.since.getTime()) continue
 
         const prelimSessionId =
           extractSessionIdQuick(lines) ?? inferredId
@@ -423,7 +470,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           ...(cursor ? { afterLineIndex: cursor.lastStepIndex } : {}),
           finalizeLastTurn:
             isCompressedRolloutPath(filePath) ||
-            now.getTime() - fileStat.mtimeMs > IDLE_FINALIZE_MS,
+            now.getTime() - lastActivity > IDLE_FINALIZE_MS,
         })
 
         const filteredTurns = options.since

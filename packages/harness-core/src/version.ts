@@ -95,3 +95,13 @@ export function formatPluginVersionDetail(evaluation: PluginVersionEvaluation): 
     : 'unknown'
   return `pluginVersion=${current} (outdated, bundled v${evaluation.bundledPluginVersion})`
 }
+
+/** Inspect only our generated code. Never execute commands read from host configuration. */
+export function identifyHookRuntime(content: string): 'managed' | 'npx-cache' | undefined {
+  const normalized = content.replace(/\\+/g, '/')
+  if (/\/_npx\//i.test(normalized)) return 'npx-cache'
+  if (/\/runtime\/[^/]+\/node_modules\/@toktaken\/harness-cli\/dist\/bin\.js/.test(normalized)) {
+    return 'managed'
+  }
+  return undefined
+}

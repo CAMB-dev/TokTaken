@@ -13,6 +13,7 @@ export type CodexHookEvent = (typeof CODEX_HOOK_EVENTS)[number]
 
 /** Filename of the TokTaken-managed runner script inside `<codexHome>/hooks/`. */
 export const CODEX_RUNNER_FILENAME = 'toktaken-codex-hook.sh'
+export const CODEX_WINDOWS_RUNNER_FILENAME = 'toktaken-codex-hook.mjs'
 
 /** Stdin payload passed by Codex hooks (Stop / SubagentStop / SessionEnd). */
 export interface CodexHookStdin {

@@ -917,3 +917,66 @@ describe('DiskSpoolStore, FileCursorStore, config, and TelemetryReporter', () =>
     }
   })
 })
+
+it('splits by UTF-8 body bytes and bisects a 413 without replaying accepted turns', async (t) => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-size-'))
+  t.after(() => rm(homeDir, { recursive: true, force: true }))
+  const paths = resolveReporterPaths({ homeDir, env: {} })
+  const config = await loadReporterConfig({
+    paths,
+    env: { TOKTAKEN_API_URL: 'http://127.0.0.1:9', TOKTAKEN_DEVICE_KEY: 'tt_dev_synthetic_key' },
+  })
+  const seen: string[] = []
+  const sizes: number[] = []
+  const lengths: number[] = []
+  const reporter = new TelemetryReporter({
+    config,
+    spool: new DiskSpoolStore(paths),
+    logger: createReporterLogger({ logFile: paths.logFile }),
+    fetchImpl: async (_, init) => {
+      const raw = String(init?.body)
+      const body = JSON.parse(raw)
+      const turns: TelemetryTurnIngestInput[] = body.turns ?? [body]
+      sizes.push(turns.length)
+      lengths.push(Buffer.byteLength(raw))
+      if (turns.length > 2) return new Response('too large', { status: 413 })
+      const results = turns.map(({ turnId, sessionId, requests }) => {
+        seen.push(turnId)
+        return {
+          turnId,
+          sessionId,
+          deviceId: 'test',
+          duplicate: false,
+          driver: 'postgres',
+          acceptedRequests: requests.length,
+        }
+      })
+      return Response.json({
+        data: body.turns
+          ? { results, totalTurns: turns.length, acceptedTurns: turns.length, duplicateTurns: 0 }
+          : results[0],
+      })
+    },
+  })
+  await reporter.enqueueTurns(
+    Array.from({ length: 8 }, (_, i) => sampleTurn({ turnId: 'small' + i }))
+  )
+  assert.equal((await reporter.flush()).sent, 8)
+  assert.deepEqual(sizes, [8, 4, 2, 2, 4, 2, 2])
+  assert.equal(new Set(seen).size, 8)
+  lengths.length = 0
+  const requests = Array.from({ length: 320 }, (_, i) => ({
+    ...sampleTurn().requests[0]!,
+    requestId: 'id' + i,
+    sequence: i,
+    model: '模'.repeat(120),
+  }))
+  await reporter.enqueueTurns(
+    Array.from({ length: 4 }, (_, i) => sampleTurn({ turnId: 'large' + i, requests }))
+  )
+  const summary = await reporter.flush()
+  assert.equal(summary.sent, 4)
+  assert.equal(summary.remaining, 0)
+  assert.ok(lengths.every((n) => n <= 512 * 1024))
+  assert.equal(new Set(seen).size, 12)
+})

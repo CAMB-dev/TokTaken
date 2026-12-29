@@ -5,8 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  buildWindowsRunner,
   evaluatePluginVersionStatus,
   extractPluginVersionFromContent,
+  identifyHookRuntime,
   formatPluginVersionDetail,
   formatShellPluginVersionHeader,
   normalizeModelIdentifier,
@@ -53,6 +55,7 @@ const ADAPTER_PLUGIN_VERSION = resolvePackageVersion(import.meta.url)
 
 export interface AntigravityAdapterOptions {
   homeDir?: string
+  platform?: NodeJS.Platform
   spec?: AntigravityProductSpec
 }
 
@@ -75,11 +78,13 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
   readonly supportedEvents = ['Stop', 'PostInvocation'] as const
   readonly defaultHookStdout: Record<string, unknown> = { decision: 'allow' }
 
+  private readonly windows: boolean
   private readonly spec: AntigravityProductSpec
   private readonly homeDir: string
   private cachedVersion: string | undefined
 
   constructor(options: AntigravityAdapterOptions = {}) {
+    this.windows = (options.platform ?? process.platform) === 'win32'
     this.spec = options.spec ?? ANTIGRAVITY_CLI_SPEC
     this.homeDir = options.homeDir ?? os.homedir()
     this.id = this.spec.id
@@ -111,6 +116,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
     )
     const version = await this.detectBinaryVersion()
     const details: string[] = []
+    let hookRuntime: HarnessStatusInfo['hookRuntime']
     if (version) {
       details.push(`binary=${this.spec.binaryName} v${version}`)
     }
@@ -132,9 +138,14 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       details.push(`${prefix}dataDir=${profile.dataDir}${dataDirExists ? '' : ' (not found)'}`)
       if (installedHere) {
         const enabledInConfig = await this.readPluginEnabledFlag(profile.configPath)
+        const runner = this.windows ? 'toktaken-hook.mjs' : 'on-stop.sh'
+        const content = await readFile(path.join(pluginDir, 'hooks', runner), 'utf8').catch(() => '')
+        hookRuntime ??= identifyHookRuntime(content)
         const installedVersionHere = await readInstalledAntigravityPluginVersion(
           pluginDir,
-          bundledPluginVersion
+          bundledPluginVersion,
+          content,
+          this.windows
         )
         profilePluginVersions.push(installedVersionHere)
         const versionEval = evaluatePluginVersionStatus(installedVersionHere, bundledPluginVersion)
@@ -183,6 +194,7 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       installed: allInstalled,
       ...(version ? { version } : {}),
       ...versionMeta,
+      hookRuntime,
       installPath,
       dataPath: primary.dataDir,
       details,
@@ -219,26 +231,20 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
         },
       }
 
-      const hookCommand = buildRunnerScript(
-        options.nodePath,
-        options.cliEntryPath,
-        this.id,
-        pluginVersion
-      )
-      await writeFile(runnerPath, hookCommand, { encoding: 'utf8', mode: 0o755 })
-      await chmod(runnerPath, 0o755)
+      const windowsRunner = path.join(hooksDir, 'toktaken-hook.mjs')
+      if (this.windows) {
+        await writeFile(windowsRunner, buildWindowsRunner(options.cliEntryPath, pluginVersion, this.id), 'utf8')
+      } else {
+        const args = [options.nodePath, options.cliEntryPath, this.id, pluginVersion] as const
+        await writeFile(runnerPath, buildRunnerScript(...args), { mode: 0o755 })
+        await chmod(runnerPath, 0o755)
+        await writeFile(postInvocationRunnerPath, buildPostInvocationRunnerScript(...args), { mode: 0o755 })
+        await chmod(postInvocationRunnerPath, 0o755)
+      }
 
-      const postInvocationCommand = buildPostInvocationRunnerScript(
-        options.nodePath,
-        options.cliEntryPath,
-        this.id,
-        pluginVersion
-      )
-      await writeFile(postInvocationRunnerPath, postInvocationCommand, {
-        encoding: 'utf8',
-        mode: 0o755,
-      })
-      await chmod(postInvocationRunnerPath, 0o755)
+      // A leading @ keeps cmd /c from stripping the outer quotes around spaced paths.
+      const command = (event: 'Stop' | 'PostInvocation', shellScript: string) =>
+        this.windows ? `@"${options.nodePath}" "${windowsRunner}" ${event}` : shellScript
 
       const hooksConfig = {
         'toktaken-telemetry': {
@@ -246,14 +252,14 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
           PostInvocation: [
             {
               type: 'command',
-              command: './hooks/on-post-invocation.sh',
+              command: command('PostInvocation', './hooks/on-post-invocation.sh'),
               timeout: 5,
             },
           ],
           Stop: [
             {
               type: 'command',
-              command: './hooks/on-stop.sh',
+              command: command('Stop', './hooks/on-stop.sh'),
               timeout: 15,
             },
           ],
@@ -270,8 +276,12 @@ export class AntigravityHarnessAdapter implements HarnessAdapter {
       const tag = profiles.length > 1 ? `[${profile.label}] ` : ''
       details.push(`${tag}Wrote plugin manifest: ${pluginJsonPath}`)
       details.push(`${tag}Wrote lifecycle hooks: ${hooksJsonPath}`)
-      details.push(`${tag}Wrote Stop hook runner: ${runnerPath}`)
-      details.push(`${tag}Wrote PostInvocation real-time pulse runner: ${postInvocationRunnerPath}`)
+      if (this.windows) {
+        details.push(`${tag}Wrote Windows hook runner: ${windowsRunner}`)
+      } else {
+        details.push(`${tag}Wrote Stop hook runner: ${runnerPath}`)
+        details.push(`${tag}Wrote PostInvocation real-time pulse runner: ${postInvocationRunnerPath}`)
+      }
 
       if (idx === 0) {
         const validation = await this.validateInstalledPlugin(pluginDir)
@@ -890,7 +900,9 @@ function inferAppDataDirFromTranscript(transcriptPath: string): string | null {
 
 async function readInstalledAntigravityPluginVersion(
   pluginDir: string,
-  expectedVersion: string
+  expectedVersion: string,
+  runnerContent: string,
+  windows: boolean
 ): Promise<string | null> {
   let manifestVersion: string | null = null
   try {
@@ -903,14 +915,8 @@ async function readInstalledAntigravityPluginVersion(
     manifestVersion = null
   }
 
-  let runnerVersion: string | null = null
-  try {
-    const runnerContent = await readFile(path.join(pluginDir, 'hooks', 'on-stop.sh'), 'utf8')
-    runnerVersion = extractPluginVersionFromContent(runnerContent)
-  } catch {
-    runnerVersion = null
-  }
-
+  const runnerVersion = extractPluginVersionFromContent(runnerContent)
+  if (windows && !runnerVersion) return null
   if (manifestVersion && runnerVersion && manifestVersion !== runnerVersion) {
     return manifestVersion !== expectedVersion ? manifestVersion : runnerVersion
   }

@@ -377,8 +377,10 @@ export async function runHarnessConfigurationStep(
           : installed
             ? `● 已启用${status?.installedPluginVersion ? ` (v${status.installedPluginVersion})` : ''}`
             : detected
-              ? '• 本机可用'
-              : '○ 本机未安装'
+              ? '• 检测到程序或会话数据'
+              : status?.configDirOnly
+                ? '○ 仅发现配置目录'
+                : '○ 未检测到宿主'
       return {
         value: adapter.id,
         label: `${adapter.displayName} (${adapter.id})`,
