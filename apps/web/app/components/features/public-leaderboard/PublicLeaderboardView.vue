@@ -59,13 +59,15 @@ useHead({
 </script>
 
 <template>
-  <div class="min-h-dvh bg-background text-foreground">
+  <div class="relative isolate min-h-dvh bg-background text-foreground">
+    <PublicHeroBackdrop variant="leaderboard" />
+
     <PublicProfileHeader
       :is-authenticated="isAuthenticated"
       active-section="leaderboard"
     />
 
-    <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
+    <main class="relative z-10 mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
       <PublicLeaderboardHero :summary="leaderboard?.summary ?? null" />
 
       <div class="space-y-5">
@@ -114,7 +116,7 @@ useHead({
       </div>
     </main>
 
-    <PublicLeaderboardFooter />
+    <PublicLeaderboardFooter class="relative z-10" />
 
     <SettingsDialog
       v-if="isAuthenticated"

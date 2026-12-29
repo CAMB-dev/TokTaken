@@ -64,13 +64,15 @@ useHead(() => ({
 </script>
 
 <template>
-  <div class="min-h-dvh bg-background text-foreground">
+  <div class="relative isolate min-h-dvh bg-background text-foreground">
+    <PublicHeroBackdrop v-if="profileData" variant="profile" />
+
     <PublicProfileHeader
       :is-authenticated="isAuthenticated"
       :referral-slug="profileData?.profile.personalSlug ?? slug"
     />
 
-    <main class="mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
+    <main class="relative z-10 mx-auto w-full max-w-[1040px] px-4 pb-6 sm:px-6">
       <PublicProfileSkeleton v-if="isInitialLoading" />
 
       <PublicProfileNotFound
@@ -138,7 +140,7 @@ useHead(() => ({
       </div>
     </main>
 
-    <PublicProfileFooter v-if="profileData" />
+    <PublicProfileFooter v-if="profileData" class="relative z-10" />
 
     <PublicProfilePosterDialog
       v-if="profileData"

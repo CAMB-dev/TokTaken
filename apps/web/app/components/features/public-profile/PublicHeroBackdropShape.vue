@@ -23,6 +23,27 @@ const TONE_STOPS: Record<PublicHeroBackdropTone, readonly [string, string]> = {
 
 const stops = computed(() => TONE_STOPS[props.tone])
 const fillUrl = computed(() => `url(#${gradId})`)
+
+const triangleGeometry = computed(() => {
+  const pad = props.width * 0.12
+  const strokeWidth = props.width * 0.16
+  const topX = (props.width * 0.5).toFixed(2)
+  const topY = pad.toFixed(2)
+  const rightX = (props.width - pad).toFixed(2)
+  const bottomY = (props.height - pad * 1.15).toFixed(2)
+  const leftX = pad.toFixed(2)
+  return {
+    d: `M${topX} ${topY} L${rightX} ${bottomY} L${leftX} ${bottomY} Z`,
+    strokeWidth: strokeWidth.toFixed(2),
+  }
+})
+
+const dotGridGeometry = computed(() => {
+  const pad = props.width * 0.14
+  const step = (props.width - pad * 2) / 2
+  const r = props.width * 0.075
+  return { pad, step, r }
+})
 </script>
 
 <template>
@@ -51,29 +72,29 @@ const fillUrl = computed(() => `url(#${gradId})`)
         :height="height"
         :rx="height / 2"
         :fill="fillUrl"
-        opacity="0.88"
+        opacity="0.86"
       />
     </template>
 
     <!-- Linked faceted capsule (chrome://welcome/ blue faceted pill motif) -->
     <template v-else-if="shape === 'faceted-pill'">
-      <rect :x="0" :y="0" :width="width" :height="height" :rx="height * 0.34" :fill="fillUrl" />
+      <rect :x="0" :y="0" :width="width" :height="height" :rx="height * 0.36" :fill="fillUrl" />
       <circle
         :cx="width / 2"
         :cy="height / 2"
-        :r="height * 0.24"
-        fill="var(--md-sys-color-background)"
-        opacity="0.32"
+        :r="height * 0.22"
+        fill="var(--md-sys-color-surface-container)"
+        opacity="0.48"
       />
     </template>
 
     <!-- Soft rounded triangle -->
     <path
       v-else-if="shape === 'triangle'"
-      :d="`M${(width * 0.5).toFixed(2)} 1.5 L${(width - 1.5).toFixed(2)} ${(height - 1.8).toFixed(2)} L1.5 ${(height - 1.8).toFixed(2)} Z`"
+      :d="triangleGeometry.d"
       :fill="fillUrl"
       stroke-linejoin="round"
-      stroke-width="2.4"
+      :stroke-width="triangleGeometry.strokeWidth"
       :stroke="fillUrl"
     />
 
@@ -88,14 +109,14 @@ const fillUrl = computed(() => `url(#${gradId})`)
       :fill="fillUrl"
     />
 
-    <!-- 4-point mini sparkle -->
+    <!-- 4-point sparkle -->
     <path
       v-else-if="shape === 'sparkle'"
       :d="`M${width / 2} 0 Q${width / 2} ${height / 2} ${width} ${height / 2} Q${width / 2} ${height / 2} ${width / 2} ${height} Q${width / 2} ${height / 2} 0 ${height / 2} Q${width / 2} ${height / 2} ${width / 2} 0 Z`"
       :fill="fillUrl"
     />
 
-    <!-- Neutral micro circle -->
+    <!-- Neutral circle -->
     <circle
       v-else-if="shape === 'circle'"
       :cx="width / 2"
@@ -115,15 +136,15 @@ const fillUrl = computed(() => `url(#${gradId})`)
       :fill="fillUrl"
     />
 
-    <!-- Delicate 3x3 micro dot matrix -->
+    <!-- 3x3 dot matrix -->
     <g v-else-if="shape === 'dot-grid'" :fill="stops[0]">
       <template v-for="row in 3" :key="row">
         <circle
           v-for="col in 3"
           :key="`${row}-${col}`"
-          :cx="3 + (col - 1) * ((width - 6) / 2)"
-          :cy="3 + (row - 1) * ((height - 6) / 2)"
-          r="1.75"
+          :cx="dotGridGeometry.pad + (col - 1) * dotGridGeometry.step"
+          :cy="dotGridGeometry.pad + (row - 1) * dotGridGeometry.step"
+          :r="dotGridGeometry.r"
         />
       </template>
     </g>

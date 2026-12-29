@@ -1052,7 +1052,22 @@ html.ds,
   animation: ds-hero-float 4.2s ease-in-out -2.1s infinite;
 }
 
-/* 公开页 Hero 背景常驻微几何点缀：双轴异步正弦叠加平滑曲线游走 + 轻柔微旋 */
+/* 公开页前 100svh 背景常驻几何点缀：视差滚动位移 + 双轴异步正弦曲线游走 + 轻柔微旋 */
+.ds-hero-ambient-backdrop {
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 86%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 0%, black 86%, transparent 100%);
+}
+
+.ds-hero-ambient-scroll {
+  transform: translate3d(
+      calc(var(--backdrop-scroll, 0) * var(--ambient-scroll-x, 0px)),
+      calc(var(--backdrop-scroll, 0) * var(--ambient-scroll-y, -0.3px)),
+      0
+    )
+    rotate(calc(var(--backdrop-scroll, 0) * var(--ambient-scroll-rot, 0deg)));
+  will-change: transform;
+}
+
 @keyframes ds-hero-ambient-x {
   0% {
     transform: translate3d(calc(var(--ambient-dx, 6px) * -1), 0, 0);
@@ -1119,6 +1134,9 @@ html.ds,
   .ds-hero-ambient-x,
   .ds-hero-ambient-y {
     animation: none;
+  }
+  .ds-hero-ambient-scroll {
+    transform: none;
   }
   .ds-hero-ambient-y {
     transform: rotate(var(--ambient-rot-a, 0deg));

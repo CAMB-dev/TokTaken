@@ -1,24 +1,36 @@
 <script setup lang="ts">
 import type { PublicHeroBackdropAccent, PublicHeroBackdropVariant } from '~/lib/public-hero-backdrop'
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
+import { useBackdropScrollParallax } from '~/composables/shared/useBackdropScrollParallax'
 import { getPublicHeroBackdropAccents } from '~/lib/public-hero-backdrop'
 
 const props = defineProps<{
   variant: PublicHeroBackdropVariant
 }>()
 
+const backdropRef = useTemplateRef<HTMLElement>('backdrop')
+useBackdropScrollParallax(backdropRef)
+
 const accents = computed(() => getPublicHeroBackdropAccents(props.variant))
 
-function outerStyle(item: PublicHeroBackdropAccent) {
+function scrollLayerStyle(item: PublicHeroBackdropAccent) {
   return {
     opacity: item.opacity,
+    '--ambient-scroll-x': `${item.scrollFactorX}px`,
+    '--ambient-scroll-y': `${item.scrollFactorY}px`,
+    '--ambient-scroll-rot': `${item.scrollRotateDeg}deg`,
+  }
+}
+
+function driftXStyle(item: PublicHeroBackdropAccent) {
+  return {
     '--ambient-dx': `${item.driftX}px`,
     '--ambient-tx': `${item.periodXSec}s`,
     '--ambient-delay-x': `${item.delayXSec}s`,
   }
 }
 
-function innerStyle(item: PublicHeroBackdropAccent) {
+function driftYStyle(item: PublicHeroBackdropAccent) {
   return {
     '--ambient-dy': `${item.driftY}px`,
     '--ambient-ty': `${item.periodYSec}s`,
@@ -31,24 +43,29 @@ function innerStyle(item: PublicHeroBackdropAccent) {
 
 <template>
   <div
-    class="pointer-events-none absolute inset-0 overflow-hidden select-none"
+    ref="backdrop"
+    class="ds-hero-ambient-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-[100svh] overflow-hidden select-none"
     aria-hidden="true"
   >
-    <span
-      v-for="item in accents"
-      :key="item.id"
-      class="ds-hero-ambient-x absolute"
-      :class="[item.positionClass, item.showOnMobile ? 'block' : 'hidden sm:block']"
-      :style="outerStyle(item)"
-    >
-      <span class="ds-hero-ambient-y block" :style="innerStyle(item)">
-        <PublicHeroBackdropShape
-          :shape="item.shape"
-          :tone="item.tone"
-          :width="item.width"
-          :height="item.height"
-        />
+    <div class="relative mx-auto h-full w-full max-w-[1680px]">
+      <span
+        v-for="item in accents"
+        :key="item.id"
+        class="ds-hero-ambient-scroll absolute"
+        :class="[item.positionClass, item.visibilityClass]"
+        :style="scrollLayerStyle(item)"
+      >
+        <span class="ds-hero-ambient-x block" :style="driftXStyle(item)">
+          <span class="ds-hero-ambient-y block" :style="driftYStyle(item)">
+            <PublicHeroBackdropShape
+              :shape="item.shape"
+              :tone="item.tone"
+              :width="item.width"
+              :height="item.height"
+            />
+          </span>
+        </span>
       </span>
-    </span>
+    </div>
   </div>
 </template>
