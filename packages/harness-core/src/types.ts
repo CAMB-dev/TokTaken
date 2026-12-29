@@ -257,6 +257,8 @@ export interface HarnessStatusInfo {
 }
 
 export interface HarnessAdapter {
+  /** Historical import only. Exclude from hook/plugin installation flows. */
+  readonly syncOnly?: boolean
   /** Stable identifier reported in TelemetryTurnIngestInput.harness (e.g. "antigravity-cli") */
   readonly id: HarnessId
   /** Optional CLI aliases that resolve to this adapter (e.g. "codex-cli", "codex-app" -> "codex") */

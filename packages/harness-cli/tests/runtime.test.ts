@@ -36,7 +36,9 @@ it('installs all five adapters outside npx, survives eviction, and diagnoses mis
     })
   assert.equal(await run('install', 'all'), 0)
   await rm(path.join(dir, '_npx'), { recursive: true })
-  for (const adapter of registry.list()) {
+  assert.equal(registry.listPlugins().length, 5)
+  assert.equal((await registry.require('dsh').getStatus()).installed, false)
+  for (const adapter of registry.listPlugins()) {
     assert.equal((await adapter.getStatus()).hookRuntime, 'managed', adapter.id)
   }
   const stable = runtimePath(paths.stateDir)
@@ -114,4 +116,26 @@ it('keeps a realtime cursor unchanged until the local relay accepts usage', asyn
   )
   assert.equal(await invoke(), 0)
   assert.deepEqual(await cursor.get('codex', 'test'), previous)
+})
+
+it('keeps DeepSeek Harness out of hook installation and delivery', async (t) => {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'toktaken-dsh-'))
+  t.after(() => rm(homeDir, { recursive: true, force: true }))
+  const registry = createDefaultHarnessRegistry({ homeDir })
+  const paths = resolveReporterPaths({ homeDir, env: {} })
+  let output = ''
+  let error = ''
+  const run = (...argv: string[]) =>
+    runCli({
+      argv, registry, paths, env: {},
+      stdout: (chunk) => { output += chunk },
+      stderr: (chunk) => { error += chunk },
+      fetchImpl: async () => assert.fail('Unexpected HTTP request'),
+    })
+  assert.equal(await run('install', 'dsh'), 1)
+  assert.match(error, /sync dsh/)
+  assert.equal(await run('hook', 'deepseek-harness', 'Stop'), 0)
+  assert.equal(output, '{}\n')
+  assert.equal(registry.listPlugins().some((adapter) => adapter.id === 'deepseek-harness'), false)
+  assert.deepEqual(registry.require('dsh').supportedEvents, [])
 })
