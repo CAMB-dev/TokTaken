@@ -134,9 +134,15 @@ function inferSessionId(ctx) {
 
 function boundIdentifier(value, maxLength = 128) {
   if (value.length <= maxLength) return value
-  const digest = createHash('sha256').update(value).digest('hex').slice(0, 24)
-  if (maxLength <= digest.length + 1) return digest.slice(0, Math.max(0, maxLength))
-  return \`\${value.slice(0, maxLength - digest.length - 1)}:\${digest}\`
+  const fullDigest = createHash('sha256').update(value).digest('hex')
+  const colonIdx = value.indexOf(':')
+  if (colonIdx > 0 && colonIdx <= 64) {
+    const scoped = \`\${value.slice(0, colonIdx)}:h:\${fullDigest.slice(0, 24)}\`
+    if (scoped.length <= maxLength) return scoped
+  }
+  const standalone = \`h:\${fullDigest.slice(0, 32)}\`
+  if (standalone.length <= maxLength) return standalone
+  return fullDigest.slice(0, Math.max(0, maxLength))
 }
 
 function resolveProjectKey(cwd) {

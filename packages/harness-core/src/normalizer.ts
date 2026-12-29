@@ -393,19 +393,35 @@ export function truncateString(value: string, maxLength: number): string {
   return value.length <= maxLength ? value : value.slice(0, maxLength)
 }
 
+const HASH_SCOPE_MAX_LENGTH = 64
+const SCOPED_HASH_DIGEST_LENGTH = 24
+const STANDALONE_HASH_DIGEST_LENGTH = 32
+
 /**
- * Bounds an identifier to `maxLength` characters without losing uniqueness when
- * long provider tokens (e.g. ~900-char base64/JWT response cursors) share a long prefix.
- * Values already within `maxLength` are returned verbatim; longer values preserve a
- * readable prefix followed by a deterministic 24-hex SHA-256 digest of the full value.
+ * Bounds an identifier to `maxLength` characters without losing uniqueness or
+ * leaking raw base64/JWT token fragments from overlong provider cursors.
+ *
+ * - Values within `maxLength` are returned verbatim (100% compatible with existing IDs).
+ * - Overlong colon-delimited IDs with a short leading scope (e.g. `<sessionId>:<longToken>`)
+ *   preserve the leading scope and hash the full value: `<scope>:h:<24-hex sha256>`.
+ * - Other overlong values collapse to a deterministic hash: `h:<32-hex sha256>`.
  */
 export function boundIdentifier(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
     return value
   }
-  const digest = createHash('sha256').update(value).digest('hex').slice(0, 24)
-  if (maxLength <= digest.length + 1) {
-    return digest.slice(0, Math.max(0, maxLength))
+  const fullDigest = createHash('sha256').update(value).digest('hex')
+  const colonIdx = value.indexOf(':')
+  if (colonIdx > 0 && colonIdx <= HASH_SCOPE_MAX_LENGTH) {
+    const scope = value.slice(0, colonIdx)
+    const scoped = `${scope}:h:${fullDigest.slice(0, SCOPED_HASH_DIGEST_LENGTH)}`
+    if (scoped.length <= maxLength) {
+      return scoped
+    }
   }
-  return `${value.slice(0, maxLength - digest.length - 1)}:${digest}`
+  const standalone = `h:${fullDigest.slice(0, STANDALONE_HASH_DIGEST_LENGTH)}`
+  if (standalone.length <= maxLength) {
+    return standalone
+  }
+  return fullDigest.slice(0, Math.max(0, maxLength))
 }

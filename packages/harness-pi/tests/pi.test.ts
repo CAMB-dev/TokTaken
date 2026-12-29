@@ -575,8 +575,14 @@ describe('@toktaken/harness-pi', () => {
     const turn = extracted.turns[0]!
     assert.equal(turn.requests.length, 2)
     assert.notEqual(turn.requests[0]?.requestId, turn.requests[1]?.requestId)
-    assert.ok((turn.requests[0]?.requestId?.length ?? 0) <= 128)
-    assert.ok((turn.requests[1]?.requestId?.length ?? 0) <= 128)
+    assert.match(
+      turn.requests[0]?.requestId ?? '',
+      /^01a17272-2d11-724b-a6cb-fcf137f5a96a:h:[0-9a-f]{24}$/
+    )
+    assert.match(
+      turn.requests[1]?.requestId ?? '',
+      /^01a17272-2d11-724b-a6cb-fcf137f5a96a:h:[0-9a-f]{24}$/
+    )
 
     const sanitized = sanitizeTurnPayload(turn)
     assert.equal(sanitized.requests.length, 2)

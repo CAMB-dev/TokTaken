@@ -138,6 +138,19 @@ function normalizeModel(rawModel) {
   return cleaned.slice(0, 128) || 'unknown'
 }
 
+function boundIdentifier(value, maxLength = 128) {
+  if (value.length <= maxLength) return value
+  const fullDigest = createHash('sha256').update(value).digest('hex')
+  const colonIdx = value.indexOf(':')
+  if (colonIdx > 0 && colonIdx <= 64) {
+    const scoped = \`\${value.slice(0, colonIdx)}:h:\${fullDigest.slice(0, 24)}\`
+    if (scoped.length <= maxLength) return scoped
+  }
+  const standalone = \`h:\${fullDigest.slice(0, 32)}\`
+  if (standalone.length <= maxLength) return standalone
+  return fullDigest.slice(0, Math.max(0, maxLength))
+}
+
 function resolveProjectKey(rawDir) {
   if (typeof rawDir !== 'string' || !rawDir.trim()) return undefined
   const base = path.basename(path.resolve(rawDir.trim()))
@@ -290,7 +303,7 @@ function handleUsage(info, event, ctx) {
       (typeof event?.properties?.messageID === 'string' && event.properties.messageID.trim())
     if (!sessionId || !msgId) return
 
-    const requestId = \`\${sessionId}:\${msgId}\`.slice(0, 128)
+    const requestId = boundIdentifier(\`\${sessionId}:\${msgId}\`, 128)
     if (lastTotalByRequestId.get(requestId) === totalTokens) {
       return
     }

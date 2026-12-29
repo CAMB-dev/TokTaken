@@ -131,16 +131,22 @@ describe('sanitizeTurnPayload', () => {
     assert.notEqual(clean.requests[0]?.requestId, clean.requests[1]?.requestId)
   })
 
-  it('bounds overlong requestIds deterministically without hanging on >=128-char collisions', () => {
-    const sharedPrefix = '01a17272-2d11-724b-a6cb-fcf137f5a96a:prc1.' + 'A'.repeat(140)
-    const longIdA = `${sharedPrefix}suffix-request-a`
-    const longIdB = `${sharedPrefix}suffix-request-b`
+  it('bounds overlong requestIds deterministically as <scope>:h:<hash> without hanging on >=128-char collisions', () => {
+    const sessionId = '01a17272-2d11-724b-a6cb-fcf137f5a96a'
+    const secretTokenPrefix = 'prc1.eyJyZW1vdGUiOiJyYzEu' + 'A'.repeat(140)
+    const longIdA = `${sessionId}:${secretTokenPrefix}suffix-request-a`
+    const longIdB = `${sessionId}:${secretTokenPrefix}suffix-request-b`
+    const unscopedLong = 'eyJyZW1vdGUiOiJyYzEu' + 'B'.repeat(140)
     const exact128 = 'x'.repeat(128)
 
     assert.equal(boundIdentifier('short-id', 128), 'short-id')
-    assert.equal(boundIdentifier(longIdA, 128).length, 128)
-    assert.equal(boundIdentifier(longIdA, 128), boundIdentifier(longIdA, 128))
-    assert.notEqual(boundIdentifier(longIdA, 128), boundIdentifier(longIdB, 128))
+    const boundedA = boundIdentifier(longIdA, 128)
+    const boundedB = boundIdentifier(longIdB, 128)
+    assert.match(boundedA, new RegExp(`^${sessionId}:h:[0-9a-f]{24}$`))
+    assert.equal(boundedA, boundIdentifier(longIdA, 128))
+    assert.notEqual(boundedA, boundedB)
+    assert.ok(!boundedA.includes('prc1.eyJ'), 'should not leak raw token payload into requestId')
+    assert.match(boundIdentifier(unscopedLong, 128), /^h:[0-9a-f]{32}$/)
 
     const dirty = sampleTurn({
       requests: [
@@ -186,6 +192,8 @@ describe('sanitizeTurnPayload', () => {
     assert.equal(clean.requests.length, 5)
     const ids = clean.requests.map((r) => r.requestId)
     assert.equal(new Set(ids).size, 5)
+    assert.equal(ids[0], boundedA)
+    assert.equal(ids[1], boundedB)
     for (const id of ids) {
       assert.ok(id && id.length <= 128, `expected <= 128 chars, got ${id?.length}`)
     }
