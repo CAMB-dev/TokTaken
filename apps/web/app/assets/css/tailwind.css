@@ -1052,6 +1052,39 @@ html.ds,
   animation: ds-hero-float 4.2s ease-in-out -2.1s infinite;
 }
 
+/* 公开页 Hero 背景常驻微几何点缀：双轴异步正弦叠加平滑曲线游走 + 轻柔微旋 */
+@keyframes ds-hero-ambient-x {
+  0% {
+    transform: translate3d(calc(var(--ambient-dx, 6px) * -1), 0, 0);
+  }
+  100% {
+    transform: translate3d(var(--ambient-dx, 6px), 0, 0);
+  }
+}
+
+@keyframes ds-hero-ambient-y {
+  0% {
+    transform: translate3d(0, calc(var(--ambient-dy, 6px) * -1), 0)
+      rotate(var(--ambient-rot-a, -8deg));
+  }
+  100% {
+    transform: translate3d(0, var(--ambient-dy, 6px), 0)
+      rotate(var(--ambient-rot-b, 8deg));
+  }
+}
+
+.ds-hero-ambient-x {
+  animation: ds-hero-ambient-x var(--ambient-tx, 12s) ease-in-out var(--ambient-delay-x, 0s)
+    infinite alternate;
+  will-change: transform;
+}
+
+.ds-hero-ambient-y {
+  animation: ds-hero-ambient-y var(--ambient-ty, 14s) ease-in-out var(--ambient-delay-y, 0s)
+    infinite alternate;
+  will-change: transform;
+}
+
 .ds-hero-motif__pill {
   display: inline-flex;
   align-items: center;
@@ -1082,8 +1115,13 @@ html.ds,
     transition: none;
   }
   .ds-hero-float--left,
-  .ds-hero-float--right {
+  .ds-hero-float--right,
+  .ds-hero-ambient-x,
+  .ds-hero-ambient-y {
     animation: none;
+  }
+  .ds-hero-ambient-y {
+    transform: rotate(var(--ambient-rot-a, 0deg));
   }
   .ds-public-motif:hover {
     transform: none;
