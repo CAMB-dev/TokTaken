@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type {
@@ -227,8 +228,8 @@ function readGitOriginRepoSlug(gitRoot: string): string | null {
  * valid ISO-8601 timestamps, field length bounds, deduplicated requestIds).
  */
 export function sanitizeTurnPayload(input: TelemetryTurnIngestInput): TelemetryTurnIngestInput {
-  const sessionId = truncateString(input.sessionId.trim() || 'unknown-session', 128)
-  const turnId = truncateString(input.turnId.trim() || `${sessionId}:turn`, 128)
+  const sessionId = boundIdentifier(input.sessionId.trim() || 'unknown-session', 128)
+  const turnId = boundIdentifier(input.turnId.trim() || `${sessionId}:turn`, 128)
   const harness = truncateString(input.harness.trim() || 'unknown', 64)
 
   const endedAt = toValidIsoTimestamp(input.endedAt) ?? new Date().toISOString()
@@ -240,11 +241,16 @@ export function sanitizeTurnPayload(input: TelemetryTurnIngestInput): TelemetryT
 
   for (const [index, rawReq] of input.requests.slice(0, 500).entries()) {
     const sequence = rawReq.sequence !== undefined ? toNonNegativeInt(rawReq.sequence) : index
-    let requestId = rawReq.requestId?.trim()
-      ? truncateString(rawReq.requestId.trim(), 128)
-      : truncateString(`${turnId}:${sequence}`, 128)
+    const baseRequestId = rawReq.requestId?.trim()
+      ? boundIdentifier(rawReq.requestId.trim(), 128)
+      : boundIdentifier(`${turnId}:${sequence}`, 128)
+    let requestId = baseRequestId
+    let dedupAttempt = 0
     while (seenRequestIds.has(requestId)) {
-      requestId = truncateString(`${requestId}:${index}`, 128)
+      dedupAttempt += 1
+      const suffix = dedupAttempt === 1 ? `:${index}` : `:${index}:${dedupAttempt}`
+      const prefixLen = Math.max(0, 128 - suffix.length)
+      requestId = `${baseRequestId.slice(0, prefixLen)}${suffix}`
     }
     seenRequestIds.add(requestId)
 
@@ -329,7 +335,7 @@ export function sanitizeTurnPayload(input: TelemetryTurnIngestInput): TelemetryT
     durationMs,
     requests,
     ...(input.parentTurnId?.trim()
-      ? { parentTurnId: truncateString(input.parentTurnId.trim(), 128) }
+      ? { parentTurnId: boundIdentifier(input.parentTurnId.trim(), 128) }
       : {}),
     ...(input.harnessVersion?.trim()
       ? { harnessVersion: truncateString(input.harnessVersion.trim(), 64) }
@@ -385,4 +391,21 @@ export function toValidIsoTimestamp(raw: string | undefined): string | undefined
 
 export function truncateString(value: string, maxLength: number): string {
   return value.length <= maxLength ? value : value.slice(0, maxLength)
+}
+
+/**
+ * Bounds an identifier to `maxLength` characters without losing uniqueness when
+ * long provider tokens (e.g. ~900-char base64/JWT response cursors) share a long prefix.
+ * Values already within `maxLength` are returned verbatim; longer values preserve a
+ * readable prefix followed by a deterministic 24-hex SHA-256 digest of the full value.
+ */
+export function boundIdentifier(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value
+  }
+  const digest = createHash('sha256').update(value).digest('hex').slice(0, 24)
+  if (maxLength <= digest.length + 1) {
+    return digest.slice(0, Math.max(0, maxLength))
+  }
+  return `${value.slice(0, maxLength - digest.length - 1)}:${digest}`
 }

@@ -10,6 +10,7 @@ import {
   FileCursorStore,
   RelayServer,
   resolveReporterPaths,
+  sanitizeTurnPayload,
   updateStoredConfig,
   type ReporterLogger,
   type ResolvedReporterConfig,
@@ -521,5 +522,65 @@ describe('@toktaken/harness-pi', () => {
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('bounds long shared-prefix remote responseIds without colliding or hanging during sanitization', () => {
+    const sharedPrefix = 'prc1.' + 'eyJyZW1vdGUiOiJyYzEu'.repeat(10)
+    const raw = [
+      JSON.stringify({
+        type: 'session',
+        version: 3,
+        id: '01a17272-2d11-724b-a6cb-fcf137f5a96a',
+        timestamp: '2026-10-25T09:44:07.697Z',
+        cwd: '/tmp/pi-remote',
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'u-1',
+        timestamp: '2026-10-25T09:44:10.000Z',
+        message: { role: 'user', content: 'Run long remote turn', timestamp: 1792921450000 },
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'a-1',
+        timestamp: '2026-10-25T09:44:12.000Z',
+        message: {
+          role: 'assistant',
+          provider: 'remote-claudecode',
+          model: 'claude-opus-4-6',
+          stopReason: 'toolUse',
+          timestamp: 1792921450000,
+          responseId: `${sharedPrefix}unique-step-1`,
+          usage: { input: 1000, output: 120, cacheRead: 0, cacheWrite: 0, totalTokens: 1120 },
+        },
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'a-2',
+        timestamp: '2026-10-25T09:44:15.000Z',
+        message: {
+          role: 'assistant',
+          provider: 'remote-claudecode',
+          model: 'claude-opus-4-6',
+          stopReason: 'stop',
+          timestamp: 1792921452000,
+          responseId: `${sharedPrefix}unique-step-2`,
+          usage: { input: 1500, output: 200, cacheRead: 500, cacheWrite: 0, totalTokens: 2200 },
+        },
+      }),
+    ].join('\n')
+
+    const extracted = extractTurnsFromPiSession(parsePiSessionContent(raw))
+    assert.equal(extracted.turns.length, 1)
+    const turn = extracted.turns[0]!
+    assert.equal(turn.requests.length, 2)
+    assert.notEqual(turn.requests[0]?.requestId, turn.requests[1]?.requestId)
+    assert.ok((turn.requests[0]?.requestId?.length ?? 0) <= 128)
+    assert.ok((turn.requests[1]?.requestId?.length ?? 0) <= 128)
+
+    const sanitized = sanitizeTurnPayload(turn)
+    assert.equal(sanitized.requests.length, 2)
+    assert.equal(sanitized.requests[0]?.requestId, turn.requests[0]?.requestId)
+    assert.equal(sanitized.requests[1]?.requestId, turn.requests[1]?.requestId)
   })
 })

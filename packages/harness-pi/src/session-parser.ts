@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import {
+  boundIdentifier,
   inferProviderFromModel,
   normalizeModelIdentifier,
   resolveProjectKey,
@@ -488,9 +489,10 @@ function buildPiTurn(
     if (normalized.rawProvider) tags.rawProvider = normalized.rawProvider
     if (normalized.modelRoute) tags.modelRoute = normalized.modelRoute
 
-    const requestId = draft.responseId
+    const rawRequestId = draft.responseId
       ? `${ctx.sessionId}:${draft.responseId}`
       : `${ctx.sessionId}:${draft.entryId ?? `line:${draft.lineIndex}`}`
+    const requestId = boundIdentifier(rawRequestId, 128)
 
     return {
       requestId,

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { TelemetryTurnIngestInput } from '@toktaken/shared'
 import {
+  boundIdentifier,
   createReporterLogger,
   DEFAULT_MAX_SESSIONS_PER_HARNESS,
   DEFAULT_MAX_SPOOL_FILES,
@@ -128,6 +129,66 @@ describe('sanitizeTurnPayload', () => {
     assert.equal(clean.requests[0]?.durationMs, 124)
     assert.deepEqual(clean.requests[0]?.usage.cacheWriteTiers, [{ ttlSeconds: 300, tokens: 50 }])
     assert.notEqual(clean.requests[0]?.requestId, clean.requests[1]?.requestId)
+  })
+
+  it('bounds overlong requestIds deterministically without hanging on >=128-char collisions', () => {
+    const sharedPrefix = '01a17272-2d11-724b-a6cb-fcf137f5a96a:prc1.' + 'A'.repeat(140)
+    const longIdA = `${sharedPrefix}suffix-request-a`
+    const longIdB = `${sharedPrefix}suffix-request-b`
+    const exact128 = 'x'.repeat(128)
+
+    assert.equal(boundIdentifier('short-id', 128), 'short-id')
+    assert.equal(boundIdentifier(longIdA, 128).length, 128)
+    assert.equal(boundIdentifier(longIdA, 128), boundIdentifier(longIdA, 128))
+    assert.notEqual(boundIdentifier(longIdA, 128), boundIdentifier(longIdB, 128))
+
+    const dirty = sampleTurn({
+      requests: [
+        {
+          requestId: longIdA,
+          model: 'claude-opus-4-6',
+          type: 'main',
+          durationMs: 100,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        },
+        {
+          requestId: longIdB,
+          model: 'claude-opus-4-6',
+          type: 'main',
+          durationMs: 100,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        },
+        {
+          requestId: exact128,
+          model: 'claude-opus-4-6',
+          type: 'main',
+          durationMs: 100,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        },
+        {
+          requestId: exact128,
+          model: 'claude-opus-4-6',
+          type: 'main',
+          durationMs: 100,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        },
+        {
+          requestId: exact128,
+          model: 'claude-opus-4-6',
+          type: 'main',
+          durationMs: 100,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        },
+      ],
+    })
+
+    const clean = sanitizeTurnPayload(dirty)
+    assert.equal(clean.requests.length, 5)
+    const ids = clean.requests.map((r) => r.requestId)
+    assert.equal(new Set(ids).size, 5)
+    for (const id of ids) {
+      assert.ok(id && id.length <= 128, `expected <= 128 chars, got ${id?.length}`)
+    }
   })
 })
 

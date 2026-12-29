@@ -132,6 +132,13 @@ function inferSessionId(ctx) {
   return 'pi-session'
 }
 
+function boundIdentifier(value, maxLength = 128) {
+  if (value.length <= maxLength) return value
+  const digest = createHash('sha256').update(value).digest('hex').slice(0, 24)
+  if (maxLength <= digest.length + 1) return digest.slice(0, Math.max(0, maxLength))
+  return \`\${value.slice(0, maxLength - digest.length - 1)}:\${digest}\`
+}
+
 function resolveProjectKey(cwd) {
   if (typeof cwd !== 'string' || !cwd.trim()) return undefined
   const base = path.basename(path.resolve(cwd.trim()))
@@ -248,7 +255,7 @@ function queuePiMessageEnd(event, ctx) {
 
     const sessionId = inferSessionId(ctx)
     const idSuffix = msg.responseId || event?.id || msg.id || msg.timestamp || Date.now()
-    const requestId = \`\${sessionId}:\${idSuffix}\`.slice(0, 128)
+    const requestId = boundIdentifier(\`\${sessionId}:\${idSuffix}\`, 128)
     const model = normalizeModel(msg.model || ctx?.model?.id || 'unknown')
     const projectKey = resolveProjectKey(ctx?.cwd) ?? ''
     const occurredAt =

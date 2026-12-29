@@ -9,7 +9,7 @@ import {
 import type { TokTakenTransportClient } from './client.js'
 import { DEFAULT_UPSTREAM_NAME, loadReporterConfig } from './config.js'
 import { createReporterLogger } from './logger.js'
-import { toNonNegativeInt, truncateString } from './normalizer.js'
+import { boundIdentifier, toNonNegativeInt, truncateString } from './normalizer.js'
 import { resolveReporterPaths } from './paths.js'
 import { TelemetryReporter, type FlushOptions } from './reporter.js'
 import { DiskSpoolStore } from './spool.js'
@@ -720,7 +720,8 @@ function sanitizeRealtimeItem(
   raw: TelemetryRealtimeRequestItem | null | undefined
 ): TelemetryRealtimeRequestItem | null {
   if (!raw || typeof raw !== 'object') return null
-  const requestId = typeof raw.requestId === 'string' ? truncateString(raw.requestId.trim(), 128) : ''
+  const requestId =
+    typeof raw.requestId === 'string' ? boundIdentifier(raw.requestId.trim(), 128) : ''
   const model = typeof raw.model === 'string' ? truncateString(raw.model.trim() || 'unknown', 128) : 'unknown'
   if (!requestId) return null
 
