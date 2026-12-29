@@ -454,17 +454,18 @@ const PROFILE_ACCENTS: readonly PublicHeroBackdropAccent[] = [
   },
 ]
 
-const LEADERBOARD_POSITION_OVERRIDES: Partial<Record<string, string>> = {
-  'p-coral-tri-inner-l':
-    'left-[4%] top-[292px] sm:left-[18%] sm:top-[306px] xl:left-[22%] min-[1400px]:left-[25%] 2xl:left-[28%]',
-  'p-yellow-squircle-inner-r':
-    'right-[21%] top-[244px] xl:right-[24%] min-[1400px]:right-[26.5%] 2xl:right-[29%]',
-}
+const LEADERBOARD_EXCLUDED_IDS = new Set([
+  'p-blue-faceted-inner-l',
+  'p-coral-tri-inner-l',
+  'p-green-tri-inner-r',
+  'p-yellow-squircle-inner-r',
+])
 
-const LEADERBOARD_ACCENTS: readonly PublicHeroBackdropAccent[] = PROFILE_ACCENTS.map((item) => ({
+const LEADERBOARD_ACCENTS: readonly PublicHeroBackdropAccent[] = PROFILE_ACCENTS.filter(
+  (item) => !LEADERBOARD_EXCLUDED_IDS.has(item.id)
+).map((item) => ({
   ...item,
   id: item.id.replace(/^p-/, 'l-'),
-  positionClass: LEADERBOARD_POSITION_OVERRIDES[item.id] ?? item.positionClass,
 }))
 
 export function getPublicHeroBackdropAccents(

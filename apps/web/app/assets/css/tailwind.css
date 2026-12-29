@@ -1049,7 +1049,7 @@ html.ds,
 }
 
 .ds-hero-float--right {
-  animation: ds-hero-float 4.2s ease-in-out -2.1s infinite;
+  animation: ds-hero-float 4.2s ease-in-out 2.1s infinite;
 }
 
 /* 公开页前 100svh 背景常驻几何点缀：视差滚动位移 + 双轴异步正弦曲线游走 + 轻柔微旋 */
