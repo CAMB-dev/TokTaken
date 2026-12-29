@@ -13,7 +13,7 @@
     "build": "node ace build",
     "codegen": "node ace codegen",
     "dev": "node ace serve --hmr",
-    "test": "node ace test --suites=unit",
+    "test": "node ace test unit",
     "test:all": "node ace test",
     "test:functional": "node ace test --suites=functional",
     "lint": "eslint .",
