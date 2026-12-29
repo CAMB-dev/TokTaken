@@ -1,6 +1,6 @@
 {
   "name": "@toktaken/harness-pi",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Pi coding agent harness telemetry adapter for TokTaken",
   "type": "module",
   "main": "./dist/index.js",
