@@ -21,7 +21,12 @@ const accentViews = computed(() =>
     item,
     scrollStyle: buildBackdropScrollStyle(item),
     motionStyles: buildBackdropMotionStyles(item),
-    rotationClass: item.rotation.mode === 'spin' ? 'ds-hero-ambient-spin' : 'ds-hero-ambient-rock',
+    rotationClass:
+      item.rotation.mode === 'spin'
+        ? 'ds-hero-ambient-spin'
+        : item.rotation.mode === 'rock'
+          ? 'ds-hero-ambient-rock'
+          : undefined,
     rotationStyle: buildBackdropRotationStyle(item),
   }))
 )

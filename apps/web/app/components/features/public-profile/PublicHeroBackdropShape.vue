@@ -25,13 +25,17 @@ const stops = computed(() => TONE_STOPS[props.tone])
 const fillUrl = computed(() => `url(#${gradId})`)
 
 const triangleGeometry = computed(() => {
-  const pad = props.width * 0.12
-  const strokeWidth = props.width * 0.16
-  const topX = (props.width * 0.5).toFixed(2)
-  const topY = pad.toFixed(2)
-  const rightX = (props.width - pad).toFixed(2)
-  const bottomY = (props.height - pad * 1.15).toFixed(2)
-  const leftX = pad.toFixed(2)
+  const cx = props.width * 0.5
+  const cy = props.height * 0.5
+  const radius = Math.min(props.width, props.height) * 0.36
+  const strokeWidth = Math.min(props.width, props.height) * 0.16
+  const dx = radius * 0.8660254
+  const dy = radius * 0.5
+  const topX = cx.toFixed(2)
+  const topY = (cy - radius).toFixed(2)
+  const rightX = (cx + dx).toFixed(2)
+  const leftX = (cx - dx).toFixed(2)
+  const bottomY = (cy + dy).toFixed(2)
   return {
     d: `M${topX} ${topY} L${rightX} ${bottomY} L${leftX} ${bottomY} Z`,
     strokeWidth: strokeWidth.toFixed(2),
