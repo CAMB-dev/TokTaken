@@ -1012,30 +1012,7 @@ html.ds,
   color: var(--md-sys-color-on-primary);
 }
 
-/* 公开个人主页动态 Hero：Token 光谱光环、参数化液态变形徽章与悬停数据胶囊 */
-.ds-hero-spectrum-ring {
-  background: conic-gradient(
-    from 210deg,
-    var(--ds-series-1),
-    var(--ds-series-3),
-    var(--ds-series-5),
-    var(--ds-series-4),
-    var(--ds-series-2),
-    var(--ds-series-1)
-  );
-  -webkit-mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 3.2px),
-    black calc(100% - 2.2px)
-  );
-  mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 3.2px),
-    black calc(100% - 2.2px)
-  );
-  will-change: transform, opacity;
-}
-
+/* 公开个人主页动态 Hero：参数化液态变形徽章与悬停数据胶囊 */
 .ds-hero-motif {
   --hero-base-scale: 0.82;
   transform: translate3d(

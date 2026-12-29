@@ -1,15 +1,6 @@
 export type HeroMotifVariant = 'tokens' | 'active' | 'reasoning' | 'stack'
 
-export type HeroMotionMode = 'intro' | 'replay'
-
-export type HeroMotionPhase =
-  | 'prep'
-  | 'bloom'
-  | 'morph'
-  | 'showcase'
-  | 'retract'
-  | 'ring'
-  | 'resting'
+export type HeroMotionPhase = 'bloom' | 'morph' | 'showcase' | 'retract' | 'resting'
 
 export interface HeroMotifMetaSpec {
   dotClass: string
@@ -57,9 +48,6 @@ export interface HeroMotionFrame {
   phase: HeroMotionPhase
   avatarScallop: number
   avatarAngleDeg: number
-  ringOpacity: number
-  ringScale: number
-  ringAngleDeg: number
   motifs: [
     HeroMotifMotionState,
     HeroMotifMotionState,
@@ -78,12 +66,10 @@ export interface HarmonicBlobOptions {
   segments?: number
 }
 
-// 5-act timeline milestones (ms, measured in core sequence time)
-export const HERO_REPLAY_PREP_MS = 220
+// 4-act timeline milestones (ms)
 export const HERO_SHOWCASE_START_MS = 2480
 export const HERO_SHOWCASE_END_MS = 4080
-export const HERO_INTRO_DURATION_MS = 5180
-export const HERO_REPLAY_TOTAL_MS = HERO_REPLAY_PREP_MS + HERO_INTRO_DURATION_MS
+export const HERO_INTRO_DURATION_MS = 4800
 
 const SVG_CENTER = 32
 const CONTOUR_SAMPLES = 64
@@ -376,9 +362,6 @@ export function createRestingHeroFrame(): HeroMotionFrame {
     phase: 'resting',
     avatarScallop: 0,
     avatarAngleDeg: 0,
-    ringOpacity: 1,
-    ringScale: 1,
-    ringAngleDeg: 0,
     motifs: [hidden, hidden, hidden, hidden],
     interactive: false,
     resting: true,
@@ -400,12 +383,11 @@ function resolvePhase(elapsedMs: number): HeroMotionPhase {
   if (elapsedMs < MORPH_STARTS_MS[0]) return 'bloom'
   if (elapsedMs < HERO_SHOWCASE_START_MS) return 'morph'
   if (elapsedMs < HERO_SHOWCASE_END_MS) return 'showcase'
-  if (elapsedMs < 4780) return 'retract'
-  if (elapsedMs < HERO_INTRO_DURATION_MS) return 'ring'
+  if (elapsedMs < HERO_INTRO_DURATION_MS) return 'retract'
   return 'resting'
 }
 
-function evaluateCoreFrame(elapsedMs: number, breatheMs: number): HeroMotionFrame {
+export function computeHeroMotionFrame(elapsedMs: number, breatheMs = 0): HeroMotionFrame {
   if (elapsedMs >= HERO_INTRO_DURATION_MS) {
     return createRestingHeroFrame()
   }
@@ -424,12 +406,6 @@ function evaluateCoreFrame(elapsedMs: number, breatheMs: number): HeroMotionFram
   const unwindT = windowProgress(elapsedMs, 4240, 520)
   const baseAvatarAngle = lerp(-28, 12, easeOutCubic(spinInT)) + lerp(0, 10, driftT)
   const avatarAngleDeg = lerp(baseAvatarAngle, 0, easeInOutCubic(unwindT))
-
-  // Luminous spectrum ring blooms after the avatar settles back into a crisp circle
-  const ringInT = windowProgress(elapsedMs, 4810, 370)
-  const ringOpacity = easeOutCubic(ringInT)
-  const ringScale = ringInT <= 0 ? 0.92 : lerp(0.92, 1, easeOutBack(ringInT, 0.65))
-  const ringAngleDeg = lerp(-36, 0, easeOutCubic(ringInT))
 
   // Subtle vertical breathing envelope during showcase hold
   const breatheEnvIn = easeInOutCubic(windowProgress(elapsedMs, HERO_SHOWCASE_START_MS - 120, 320))
@@ -488,40 +464,8 @@ function evaluateCoreFrame(elapsedMs: number, breatheMs: number): HeroMotionFram
     phase,
     avatarScallop,
     avatarAngleDeg,
-    ringOpacity,
-    ringScale,
-    ringAngleDeg,
     motifs,
     interactive: phase === 'showcase',
     resting: false,
   }
-}
-
-export function computeHeroMotionFrame(
-  elapsedMs: number,
-  mode: HeroMotionMode,
-  breatheMs = 0
-): HeroMotionFrame {
-  if (mode === 'intro') {
-    return evaluateCoreFrame(elapsedMs, breatheMs)
-  }
-
-  // Replay pre-act: contract & fade out the resting spectrum ring before bursting out
-  if (elapsedMs < HERO_REPLAY_PREP_MS) {
-    const prepT = easeInCubic(windowProgress(elapsedMs, 0, HERO_REPLAY_PREP_MS))
-    const hidden = createHiddenMotif()
-    return {
-      phase: 'prep',
-      avatarScallop: 0,
-      avatarAngleDeg: 0,
-      ringOpacity: 1 - prepT,
-      ringScale: lerp(1, 0.9, prepT),
-      ringAngleDeg: lerp(0, 24, prepT),
-      motifs: [hidden, hidden, hidden, hidden],
-      interactive: false,
-      resting: false,
-    }
-  }
-
-  return evaluateCoreFrame(elapsedMs - HERO_REPLAY_PREP_MS, breatheMs)
 }

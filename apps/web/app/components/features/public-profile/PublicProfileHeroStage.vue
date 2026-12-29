@@ -27,10 +27,8 @@ const {
   avatarClipActive,
   avatarPathD,
   motifPaths,
-  ringStyle,
   magneticOffsetFor,
   onMotifHover,
-  onAvatarHover,
   handleAvatarClick,
 } = usePublicProfileHeroMotion()
 
@@ -113,17 +111,8 @@ const motifs = computed<
       class="group relative z-10 flex size-[96px] shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary sm:size-[112px]"
       :aria-label="`${profile.displayName} 的头像，${avatarActionHint}`"
       :title="avatarActionHint"
-      @mouseenter="onAvatarHover(true)"
-      @mouseleave="onAvatarHover(false)"
-      @focus="onAvatarHover(true)"
-      @blur="onAvatarHover(false)"
       @click="handleAvatarClick"
     >
-      <span
-        class="ds-hero-spectrum-ring pointer-events-none absolute -inset-[5.5px] rounded-full"
-        :style="ringStyle"
-        aria-hidden="true"
-      />
       <span
         class="relative flex size-full items-center justify-center overflow-hidden rounded-full bg-(--md-sys-color-primary-container) text-(--md-sys-color-on-primary-container) transition-transform duration-200 ease-out group-hover:scale-[1.02]"
         :style="avatarClipActive ? { clipPath: `url(#${avatarClipId})` } : undefined"
