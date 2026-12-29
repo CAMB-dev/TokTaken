@@ -20,6 +20,7 @@ const props = defineProps<{
   active: boolean
   interactive: boolean
   magneticOffsetX: number
+  ambientFloat?: 'left' | 'right' | null
 }>()
 
 const emit = defineEmits<{
@@ -89,6 +90,13 @@ const warmOverlayOpacity = computed(() =>
     >
       <span
         class="relative inline-flex size-[64px] items-center justify-center transition-transform duration-200 ease-out"
+        :class="
+          !active && ambientFloat === 'left'
+            ? 'ds-hero-float--left'
+            : !active && ambientFloat === 'right'
+              ? 'ds-hero-float--right'
+              : ''
+        "
         :style="shapeWrapStyle"
       >
         <svg
@@ -133,7 +141,7 @@ const warmOverlayOpacity = computed(() =>
       </span>
 
       <span
-        v-if="interactive"
+        v-if="interactive && item.statValue"
         role="tooltip"
         :class="[
           'ds-hero-motif__pill pointer-events-none absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 whitespace-nowrap',

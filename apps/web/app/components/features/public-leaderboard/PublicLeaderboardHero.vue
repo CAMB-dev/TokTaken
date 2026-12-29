@@ -9,21 +9,7 @@ defineProps<{
 
 <template>
   <section class="flex flex-col items-center pt-6 pb-5 text-center sm:pt-10 sm:pb-6">
-    <div class="flex items-center justify-center gap-4 sm:gap-6" aria-hidden="true">
-      <span class="ds-public-motif ds-public-motif--blue hidden sm:inline-flex">
-        <GoogleIcon name="toll" :size="18" :filled="true" />
-      </span>
-
-      <div
-        class="ds-avatar-scallop flex size-[82px] items-center justify-center bg-(--md-sys-color-primary-container) text-(--md-sys-color-on-primary-container) sm:size-[88px]"
-      >
-        <GoogleIcon name="emoji_events" :size="36" :filled="true" />
-      </div>
-
-      <span class="ds-public-motif ds-public-motif--purple hidden sm:inline-flex">
-        <GoogleIcon name="psychology" :size="18" :filled="true" />
-      </span>
-    </div>
+    <PublicLeaderboardHeroStage :summary="summary" />
 
     <h1
       class="mt-4 text-[28px] font-normal leading-tight tracking-[-0.015em] text-foreground sm:text-[32px]"
